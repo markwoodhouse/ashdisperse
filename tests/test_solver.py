@@ -460,23 +460,23 @@ def test_fft_shell_stopping_rule():
     assert _first_stop(c, 4)[0] == 7 + 3   # window of 4: the tail from s = 7
 
 
-def _kv_params(z=None, f=None, **kw):
+def _kv_params(z=None, values=None, **kw):
     q = _params(**kw)
     if z is not None:
-        q.physical.set_Kappa_v_profile(np.array(z, dtype=np.float64), np.array(f, dtype=np.float64))
+        ad.update_parameters(q, Kappa_v=values, Kappa_v_z=z)
     return q
 
 
-# boundary-layer-like profile: 5x Kappa_v below 1 km, 1x above 2.5 km
-_BL = ([0.0, 1000.0, 2500.0, 40000.0], [5.0, 5.0, 1.0, 1.0])
+# boundary-layer-like profile: 50 m^2/s below 1 km, 10 above 2.5 km
+_BL = ([0.0, 1000.0, 2500.0, 40000.0], [50.0, 50.0, 10.0, 10.0])
 
 
-def test_kappa_v_constant_factor_equals_scaled_kappa_v(met):
-    # a constant factor c is Kappa_v -> c Kappa_v
+def test_kappa_v_constant_profile_equals_constant(met):
+    # a profile with one value everywhere is that constant Kappa_v
     set_num_threads(2)
-    a = ad.solve(_kv_params([0.0, 40000.0], [2.0, 2.0], Nx_log2=4, Ny_log2=4), met)
+    a = ad.solve(_kv_params([0.0, 40000.0], [20.0, 20.0], Nx_log2=4, Ny_log2=4), met)
     q = _params(Nx_log2=4, Ny_log2=4)
-    q.physical.Kappa_v = 20.0
+    ad.update_parameters(q, Kappa_v=20.0)
     b = ad.solve(q, met)
     assert np.array_equal(a.params.model.xScale, b.params.model.xScale)
     assert np.max(np.abs(a.C0_FT - b.C0_FT)) < 1e-7 * np.abs(b.C0_FT).max()
@@ -485,8 +485,8 @@ def test_kappa_v_constant_factor_equals_scaled_kappa_v(met):
 
 def test_kappa_v_profile_consistent(met):
     # a height-varying profile: mass conserved, converged, the same with
-    # both upper maps and with a tightly converged single lower domain, and
-    # different from constant Kappa_v
+    # both upper maps, with a tightly converged single lower domain and with
+    # another reference scale Kappa_v, and different from constant Kappa_v
     # (Tolerance 1e-6, not epsilon: the 1 mm deposit is 8.6e-8 short at both
     # epsilon = 1e-8 and 1e-10, the vertical series being accepted at N = 256
     # while the interface fluxes, which use derivatives, are less accurate;
@@ -495,6 +495,7 @@ def test_kappa_v_profile_consistent(met):
     set_num_threads(2)
     kw = dict(Nx_log2=4, Ny_log2=4)
     r = ad.solve(_kv_params(*_BL, **kw), met)
+    assert r.params.physical.Kappa_v == 50.0      # the reference: the first value
     assert r.converged
     assert np.allclose(_mass_ratio(r), 1.0, rtol=0, atol=1e-6)
     s = np.abs(r.Cz_FT).max()
@@ -503,22 +504,44 @@ def test_kappa_v_profile_consistent(met):
     ref = ad.solve(_kv_params(*_BL, element_factor=0.0, epsilon=1e-12, maxN_log2=9, **kw), met)
     assert np.allclose(_mass_ratio(ref), 1.0, rtol=0, atol=_MASS_TOL)
     assert np.max(np.abs(ref.Cz_FT - r.Cz_FT)) < 1e-6 * s
+    # the reference scale only scales the equations
+    q = _kv_params(*_BL, **kw)
+    q.physical.Kappa_v = 7.0
+    other = ad.solve(q, met)
+    assert np.max(np.abs(other.Cz_FT - r.Cz_FT)) < 1e-7 * s
     const = ad.solve(_params(**kw), met)
     # (coarse grains: settling dominates, the profile changes Cz by ~8e-4)
     assert np.max(np.abs(const.Cz_FT - r.Cz_FT)) > 1e-4 * s
 
 
-def test_kappa_v_profile_parameter_file_roundtrip(tmp_path, met):
+def test_kappa_v_profile_parameters(tmp_path, met):
     from ashdisperse.params import load_parameters, save_parameters
     p = _kv_params(*_BL)
     f = tmp_path / "p.toml"
     save_parameters(p, file=str(f))
     q = load_parameters(str(f))
-    assert np.array_equal(q.physical.Kappa_v_z, _BL[0]) and np.array_equal(q.physical.Kappa_v_factor, _BL[1])
+    assert np.array_equal(q.physical.Kappa_v_z, _BL[0]) and np.array_equal(q.physical.Kappa_v_values, _BL[1])
+    assert q.physical.Kappa_v == 50.0
+    # one value is a constant, with or without heights
+    for z in (None, [500.0]):
+        ad.update_parameters(q, Kappa_v=[3.0], Kappa_v_z=z)
+        assert q.physical.Kappa_v == 3.0 and q.physical.Kappa_v_z.size == 0
+        assert not q.physical.has_Kappa_v_profile()
+    with pytest.raises(ValueError, match="needs Kappa_v_z"):
+        ad.update_parameters(q, Kappa_v=[1.0, 2.0])
+    with pytest.raises(ValueError, match="needs Kappa_v"):
+        ad.update_parameters(q, Kappa_v_z=[0.0, 1.0])
+    with pytest.raises(ValueError, match="equal sizes"):
+        ad.update_parameters(q, Kappa_v=[1.0, 2.0], Kappa_v_z=[0.0, 1.0, 2.0])
     with pytest.raises(ValueError, match="increasing"):
-        ad.solve(_kv_params([0.0, 0.0], [1.0, 1.0]), met)
+        ad.update_parameters(q, Kappa_v=[1.0, 1.0], Kappa_v_z=[0.0, 0.0])
     with pytest.raises(ValueError, match="positive"):
-        ad.solve(_kv_params([0.0, 1000.0], [1.0, 0.0]), met)
+        ad.update_parameters(q, Kappa_v=[1.0, 0.0], Kappa_v_z=[0.0, 1000.0])
+    # the old factor form is refused with a pointer to the new one
+    txt = f.read_text().replace("Kappa_v_z", "Kappa_v_factor = [1.0, 1.0, 1.0, 1.0]\nKappa_v_z")
+    f.write_text(txt)
+    with pytest.raises(ValueError, match="Kappa_v_factor is no longer used"):
+        load_parameters(str(f))
 
 
 # ---------------------------------------------------------------- Kappa_v models
@@ -564,7 +587,7 @@ def test_local_K_closure():
 
 def _kvm_params(model="boundary-layer+local", **kw):
     q = _params(Nx_log2=4, Ny_log2=4, **kw)
-    q.physical.Kappa_v = 2.0
+    ad.update_parameters(q, Kappa_v=2.0)
     q.physical.set_Kappa_v_model(model, 1200.0, 0.4, 150.0, 150.0, "long")  # blh, u*, H, lambda, tail
     return q
 
@@ -572,19 +595,32 @@ def _kvm_params(model="boundary-layer+local", **kw):
 def test_kappa_v_model_solve(met, tmp_path):
     from ashdisperse.met.diffusivity import Kappa_v_model_table
     set_num_threads(2)
-    r = ad.solve(_kvm_params(), met)
-    # the table is generated from the met at solve time and recorded
-    z, f = Kappa_v_model_table(r.params.physical, met)
-    assert np.array_equal(r.params.physical.Kappa_v_z, z) and np.array_equal(r.params.physical.Kappa_v_factor, f)
-    assert f.max() > 20.0 and f[-1] >= 1.0          # convective boundary layer: K ~ 100 m^2/s
+    p = _kvm_params()
+    r = ad.solve(p, met)
+    # the profile is built from the met at solve time and recorded; the
+    # given Kappa_v is kept
+    z, kv = Kappa_v_model_table(r.params.physical, met)
+    ph = r.params.physical
+    assert np.array_equal(ph.Kappa_v_model_z, z) and np.array_equal(ph.Kappa_v_model_values, kv)
+    assert ph.Kappa_v == 2.0 and ph.Kappa_v_z.size == 0
+    assert kv.max() > 40.0 and kv[-1] >= 2.0          # convective boundary layer: K ~ 100 m^2/s
     assert r.converged
     assert np.allclose(_mass_ratio(r), 1.0, rtol=0, atol=1e-6)
-    # the same as giving the table directly
-    q = _params(Nx_log2=4, Ny_log2=4)
-    q.physical.Kappa_v = 2.0
-    q.physical.set_Kappa_v_profile(z, f)
-    t = ad.solve(q, met)
+    # solving again gives the same (the model adds to the given Kappa_v,
+    # not to its own profile)
+    assert np.array_equal(ad.solve(p, met).C0_FT, r.C0_FT)
+    # the same as giving the profile directly
+    t = ad.solve(_kv_params(z, kv, Nx_log2=4, Ny_log2=4), met)
     assert np.array_equal(t.C0_FT, r.C0_FT)
+    # a background profile: the model adds to it
+    pb = _kvm_params()
+    ad.update_parameters(pb, Kappa_v=[2.0, 2.0, 0.5], Kappa_v_z=[0.0, 10000.0, 15000.0])
+    zb, kvb = Kappa_v_model_table(pb.physical, met)
+    assert 10000.0 in zb and 15000.0 in zb
+    # (the same turbulent part, K = Kappa_v - background, where both have points)
+    Kb = (kvb - pb.physical.Kappa_v_background(zb))[np.isin(zb, z)]
+    assert np.allclose(Kb, (kv - 2.0)[np.isin(z, zb)], rtol=1e-13, atol=1e-13)
+    assert abs(kvb[-1] - 0.5) < 1e-6
     # result files keep the model
     fn = str(tmp_path / "r.nc")
     r.to_netcdf(fn)
@@ -592,7 +628,23 @@ def test_kappa_v_model_solve(met, tmp_path):
     ph = b.params.physical
     assert (ph.Kappa_v_model, ph.blh, ph.u_star, ph.heat_flux, ph.mixing_length, ph.stable_tail) == \
         ("boundary-layer+local", 1200.0, 0.4, 150.0, 150.0, "long")
-    assert np.allclose(ph.Kappa_v_factor, f)
+    assert np.array_equal(ph.Kappa_v_model_z, z) and np.allclose(ph.Kappa_v_model_values, kv)
+    assert ph.Kappa_v == 2.0 and ph.Kappa_v_z.size == 0
+    # files written with the earlier factor form still load
+    import xarray as xr
+    ds = xr.load_dataset(fn)
+    ds.attrs.update(Kappa_v=2.0, Kappa_v_z=list(z), Kappa_v_factor=list(kv / 2.0))
+    for k in ("Kappa_v_model_z", "Kappa_v_model_values"):
+        del ds.attrs[k]
+    old = str(tmp_path / "old_model.nc")
+    ds.to_netcdf(old)
+    ph = ad.load_result(old).params.physical
+    assert ph.Kappa_v_model == "boundary-layer+local" and ph.Kappa_v == 2.0 and ph.Kappa_v_z.size == 0
+    ds.attrs.update(Kappa_v_model="table", Kappa_v=10.0, Kappa_v_z=[0.0, 1000.0], Kappa_v_factor=[5.0, 1.0])
+    old = str(tmp_path / "old_table.nc")
+    ds.to_netcdf(old)
+    ph = ad.load_result(old).params.physical
+    assert ph.Kappa_v_model == "none" and np.array_equal(ph.Kappa_v_values, [50.0, 10.0])
 
 
 def test_kappa_v_model_parameters(met, tmp_path):

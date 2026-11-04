@@ -7,18 +7,21 @@ from numba.experimental import jitclass
 
 phys_spec = OrderedDict()
 phys_spec["Kappa_h"] = float64  # Horizontal diffusion coefficient
-phys_spec["Kappa_v"] = float64  # Vertical diffusion coefficient
+phys_spec["Kappa_v"] = float64  # Vertical diffusion coefficient (the value, or the reference scale of a profile)
 phys_spec["g"] = float64  # Gravitational acceleration
 phys_spec["mu"] = float64  # Viscosity of air
-# Optional height profile of the vertical diffusivity: Kappa_v(z) =
-# Kappa_v * factor(z), factor interpolated linearly in z (m) and held
-# constant beyond the ends; empty arrays: factor = 1 (constant Kappa_v).
+# Optional height profile of the vertical diffusivity: values Kappa_v_values
+# (m^2/s) at heights Kappa_v_z (m), interpolated linearly and held constant
+# beyond the ends; empty arrays: the constant Kappa_v.
 phys_spec["Kappa_v_z"] = float64[::1]
-phys_spec["Kappa_v_factor"] = float64[::1]
-# Model that builds the table from the met data at solve time
-# (ashdisperse.met.diffusivity): "table" (use Kappa_v_z, Kappa_v_factor as
-# given), "boundary-layer", "local" or "boundary-layer+local".
+phys_spec["Kappa_v_values"] = float64[::1]
+# Model that adds a turbulent part from the met data at solve time
+# (ashdisperse.met.diffusivity): "none", "boundary-layer", "local" or
+# "boundary-layer+local".  The resulting profile, background + K(z), is
+# Kappa_v_model_z, Kappa_v_model_values (filled by apply_Kappa_v_model).
 phys_spec["Kappa_v_model"] = unicode_type
+phys_spec["Kappa_v_model_z"] = float64[::1]
+phys_spec["Kappa_v_model_values"] = float64[::1]
 phys_spec["blh"] = float64           # boundary-layer height (m)
 phys_spec["u_star"] = float64        # friction velocity (m/s)
 phys_spec["heat_flux"] = float64     # surface sensible heat flux, upward (W/m^2)
@@ -34,8 +37,10 @@ class PhysicalParameters:
         self.g = np.float64(g)
         self.mu = np.float64(mu)
         self.Kappa_v_z = np.zeros(0, dtype=np.float64)
-        self.Kappa_v_factor = np.zeros(0, dtype=np.float64)
-        self.Kappa_v_model = "table"
+        self.Kappa_v_values = np.zeros(0, dtype=np.float64)
+        self.Kappa_v_model = "none"
+        self.Kappa_v_model_z = np.zeros(0, dtype=np.float64)
+        self.Kappa_v_model_values = np.zeros(0, dtype=np.float64)
         self.blh = 0.0
         self.u_star = 0.0
         self.heat_flux = 0.0
@@ -50,32 +55,57 @@ class PhysicalParameters:
         heat_flux), "local" (Richardson-number closure from the met profile,
         asymptotic mixing length mixing_length, stable_tail "long" for the
         Louis (1979) function or "short" for none above Ri = 0.25) or
-        "boundary-layer+local";
-        "table" uses the Kappa_v_z, Kappa_v_factor table as given.  Kappa_v
-        is the background value the turbulent part is added to."""
+        "boundary-layer+local"; "none" uses Kappa_v as given.  Kappa_v
+        (constant or profile) is the background the turbulent part is
+        added to."""
         self.Kappa_v_model = model
+        self.clear_Kappa_v_model_table()
         self.blh = np.float64(blh)
         self.u_star = np.float64(u_star)
         self.heat_flux = np.float64(heat_flux)
         self.mixing_length = np.float64(mixing_length)
         self.stable_tail = stable_tail
 
-    def set_Kappa_v_profile(self, z, factor):
-        """Height profile of the vertical diffusivity, Kappa_v(z) = Kappa_v *
-        factor(z): altitudes z (m, increasing) and positive factors; empty
-        arrays restore a constant Kappa_v."""
+    def set_Kappa_v_profile(self, z, values):
+        """Height profile of the vertical diffusivity: values (m^2/s, positive)
+        at heights z (m, strictly increasing), interpolated linearly and held
+        constant beyond the ends.  Kappa_v becomes values[0], the reference
+        scale.  Empty arrays restore the constant Kappa_v."""
         self.Kappa_v_z = np.asarray(z, dtype=np.float64).copy()
-        self.Kappa_v_factor = np.asarray(factor, dtype=np.float64).copy()
+        self.Kappa_v_values = np.asarray(values, dtype=np.float64).copy()
+        if self.Kappa_v_values.size > 0:
+            self.Kappa_v = self.Kappa_v_values[0]
+        self.clear_Kappa_v_model_table()
+
+    def set_Kappa_v_model_table(self, z, values):
+        """The profile built by the Kappa_v_model (apply_Kappa_v_model)."""
+        self.Kappa_v_model_z = np.asarray(z, dtype=np.float64).copy()
+        self.Kappa_v_model_values = np.asarray(values, dtype=np.float64).copy()
+
+    def clear_Kappa_v_model_table(self):
+        self.Kappa_v_model_z = np.zeros(0, dtype=np.float64)
+        self.Kappa_v_model_values = np.zeros(0, dtype=np.float64)
 
     def has_Kappa_v_profile(self):
-        return self.Kappa_v_z.size > 0
+        """Whether Kappa_v varies with height (a given profile, or one built
+        by the Kappa_v_model)."""
+        return self.Kappa_v_model_z.size > 0 or self.Kappa_v_z.size > 0
+
+    def Kappa_v_background(self, z):
+        """The given Kappa_v (m^2/s) at heights z (m): the profile, or the
+        constant."""
+        if self.Kappa_v_z.size == 0:
+            return np.full(z.size, self.Kappa_v, dtype=np.float64)
+        return np.interp(z, self.Kappa_v_z, self.Kappa_v_values)
 
     def Kappa_v_shape(self, z):
-        """factor(z) at altitudes z (m): linear interpolation of the profile,
-        constant beyond its ends; 1 without a profile."""
+        """Kappa_v(z)/Kappa_v at heights z (m), from the Kappa_v_model's
+        profile if built, else the given profile; 1 for a constant."""
+        if self.Kappa_v_model_z.size > 0:
+            return np.interp(z, self.Kappa_v_model_z, self.Kappa_v_model_values) / self.Kappa_v
         if self.Kappa_v_z.size == 0:
             return np.ones(z.size, dtype=np.float64)
-        return np.interp(z, self.Kappa_v_z, self.Kappa_v_factor)
+        return np.interp(z, self.Kappa_v_z, self.Kappa_v_values) / self.Kappa_v
 
     def validate(self):
         if self.Kappa_h < 0:
@@ -86,19 +116,21 @@ class PhysicalParameters:
             raise ValueError("In PhysicalParameters, g must be positive")
         if self.mu <= 0:
             raise ValueError("In PhysicalParameters, mu must be positive")
-        if self.Kappa_v_z.size != self.Kappa_v_factor.size:
-            raise ValueError("In PhysicalParameters, Kappa_v_z and Kappa_v_factor must have equal sizes")
+        if self.Kappa_v_z.size != self.Kappa_v_values.size:
+            raise ValueError("In PhysicalParameters, Kappa_v and Kappa_v_z must have equal sizes")
+        if self.Kappa_v_z.size > 0 and self.Kappa_v <= 0:
+            raise ValueError("In PhysicalParameters, Kappa_v values must be positive")
         for j in range(self.Kappa_v_z.size):
-            if self.Kappa_v_factor[j] <= 0:
-                raise ValueError("In PhysicalParameters, Kappa_v_factor values must be positive")
+            if self.Kappa_v_values[j] <= 0:
+                raise ValueError("In PhysicalParameters, Kappa_v values must be positive")
             if j > 0 and self.Kappa_v_z[j] <= self.Kappa_v_z[j - 1]:
                 raise ValueError("In PhysicalParameters, Kappa_v_z must be strictly increasing")
-        if not (self.Kappa_v_model == "table" or self.Kappa_v_model == "boundary-layer"
+        if not (self.Kappa_v_model == "none" or self.Kappa_v_model == "boundary-layer"
                 or self.Kappa_v_model == "local" or self.Kappa_v_model == "boundary-layer+local"):
-            raise ValueError("In PhysicalParameters, Kappa_v_model must be table, boundary-layer, local or boundary-layer+local")
-        if self.Kappa_v_model != "table":
+            raise ValueError("In PhysicalParameters, Kappa_v_model must be none, boundary-layer, local or boundary-layer+local")
+        if self.Kappa_v_model != "none":
             if self.Kappa_v <= 0:
-                raise ValueError("In PhysicalParameters, Kappa_v (the background value) must be positive with a Kappa_v_model")
+                raise ValueError("In PhysicalParameters, Kappa_v (the background) must be positive with a Kappa_v_model")
             if self.Kappa_v_model != "local":
                 if self.blh <= 0:
                     raise ValueError("In PhysicalParameters, blh must be positive")
@@ -113,11 +145,12 @@ class PhysicalParameters:
     def describe(self):
         print("Physical parameters for AshDisperse")
         print("  Horizontal diffusion coefficient Kappa_h = ", self.Kappa_h, " m^2/s")
-        print("  Vertical diffusion coefficient Kappa_v = ", self.Kappa_v, " m^2/s")
         if self.Kappa_v_z.size > 0:
-            print("  Kappa_v height profile: z (m) = ", self.Kappa_v_z)
-            print("                          factor  = ", self.Kappa_v_factor)
-        if self.Kappa_v_model != "table":
+            print("  Vertical diffusion coefficient Kappa_v = ", self.Kappa_v_values, " m^2/s")
+            print("    at heights Kappa_v_z = ", self.Kappa_v_z, " m")
+        else:
+            print("  Vertical diffusion coefficient Kappa_v = ", self.Kappa_v, " m^2/s")
+        if self.Kappa_v_model != "none":
             print("  Kappa_v model: ", self.Kappa_v_model)
             if self.Kappa_v_model != "local":
                 print("    boundary-layer height blh = ", self.blh, " m")
@@ -137,14 +170,14 @@ PhysicalParameters_type = PhysicalParameters.class_type.instance_type
 def _physical_dict(self):
         return {
             "Kappa_h": float(self.Kappa_h),
-            "Kappa_v": float(self.Kappa_v),
+            "Kappa_v": (float(self.Kappa_v) if self.Kappa_v_z.size == 0
+                        else [float(v) for v in self.Kappa_v_values]),
             "g": float(self.g),
             "mu": float(self.mu),
             **({} if self.Kappa_v_z.size == 0 else {
                 "Kappa_v_z": [float(v) for v in self.Kappa_v_z],
-                "Kappa_v_factor": [float(v) for v in self.Kappa_v_factor],
             }),
-            **({} if self.Kappa_v_model == "table" else {
+            **({} if self.Kappa_v_model == "none" else {
                 "Kappa_v_model": str(self.Kappa_v_model),
                 "blh": float(self.blh),
                 "u_star": float(self.u_star),
@@ -162,7 +195,7 @@ def _physical_params_equal(p1: PhysicalParameters, p2: PhysicalParameters) -> bo
         (p1.g == p2.g) and
         (p1.mu == p2.mu) and
         (list(p1.Kappa_v_z) == list(p2.Kappa_v_z)) and
-        (list(p1.Kappa_v_factor) == list(p2.Kappa_v_factor)) and
+        (list(p1.Kappa_v_values) == list(p2.Kappa_v_values)) and
         (p1.Kappa_v_model == p2.Kappa_v_model) and
         (p1.blh == p2.blh) and
         (p1.u_star == p2.u_star) and
@@ -171,3 +204,32 @@ def _physical_params_equal(p1: PhysicalParameters, p2: PhysicalParameters) -> bo
         (p1.stable_tail == p2.stable_tail)
     )
     return test
+
+def set_Kappa_v(physical, Kappa_v, Kappa_v_z=None):
+    """Set physical's (PhysicalParameters) vertical diffusivity from Kappa_v,
+    a number (constant) or a list of values (m^2/s) at the heights Kappa_v_z
+    (m, strictly increasing, same length).  One value is a constant
+    whether or not Kappa_v_z is given."""
+    values = np.atleast_1d(np.asarray(Kappa_v, dtype=np.float64))
+    if values.ndim != 1 or values.size == 0:
+        raise ValueError("In PhysicalParameters, Kappa_v must be a number or a list of numbers")
+    if Kappa_v_z is None:
+        if values.size > 1:
+            raise ValueError("In PhysicalParameters, a list of Kappa_v values needs Kappa_v_z (the heights)")
+        z = np.zeros(0, dtype=np.float64)
+    else:
+        z = np.atleast_1d(np.asarray(Kappa_v_z, dtype=np.float64))
+        if z.size != values.size:
+            raise ValueError("In PhysicalParameters, Kappa_v and Kappa_v_z must have equal sizes")
+    if np.any(values < 0):
+        raise ValueError("In PhysicalParameters, Kappa_v must be positive")
+    if values.size == 1:
+        physical.set_Kappa_v_profile(np.zeros(0), np.zeros(0))
+        physical.Kappa_v = np.float64(values[0])
+    else:
+        if np.any(values <= 0):
+            raise ValueError("In PhysicalParameters, Kappa_v values must be positive")
+        if np.any(np.diff(z) <= 0):
+            raise ValueError("In PhysicalParameters, Kappa_v_z must be strictly increasing")
+        physical.set_Kappa_v_profile(z, values)
+    return physical

@@ -17,7 +17,7 @@ from ..params import (EmissionParameters, GrainParameters, MetParameters,
                       ModelParameters, OutputParameters, Parameters,
                       PhysicalParameters, SolverParameters, SourceParameters,
                       Suzuki_k_from_peak, Suzuki_peak_from_k, load_parameters,
-                      save_parameters)
+                      save_parameters, set_Kappa_v)
 from ..queryreport import (print_text, print_title, print_warning,
                            query_change_value, query_choices, query_datetime,
                            query_latlon, query_met_file, query_set_value,
@@ -131,7 +131,9 @@ def print_physical_parameters(physical_params):
     )
     print_text(
         "  Vertical diffusion coefficient Kappa_v = {} m^2/s ".format(
-            physical_params.Kappa_v
+            physical_params.Kappa_v if physical_params.Kappa_v_z.size == 0
+            else "{} at z = {} m".format(list(physical_params.Kappa_v_values),
+                                         list(physical_params.Kappa_v_z))
         )
     )
     print_text("  Gravitational acceleration g = {} m/s^2 ".format(physical_params.g))
@@ -489,11 +491,12 @@ def set_physical_parameters(params_set, printout=False):
         default=params_set.physical.Kappa_h,
         answer_type=float,
     )
-    params_set.physical.Kappa_v = query_change_value(
-        "  Vertical diffusion coefficient, kappa_v",
-        default=params_set.physical.Kappa_v,
-        answer_type=float,
-    )
+    if params_set.physical.Kappa_v_z.size == 0:   # (a profile is kept as it is)
+        set_Kappa_v(params_set.physical, query_change_value(
+            "  Vertical diffusion coefficient, kappa_v",
+            default=params_set.physical.Kappa_v,
+            answer_type=float,
+        ))
     params_set.physical.g = query_change_value(
         "  Gravitational acceleration, g",
         default=params_set.physical.g,

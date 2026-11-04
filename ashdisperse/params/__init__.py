@@ -7,7 +7,7 @@ from .model_params import ModelParameters, ModelParameters_type
 from .output_params import OutputParameters, OutputParameters_type
 from .params import (Parameters, Parameters_type, copy_parameters,
                      load_parameters, save_parameters, update_parameters)
-from .physical_params import (PhysicalParameters, PhysicalParameters_type,
+from .physical_params import (PhysicalParameters, PhysicalParameters_type, set_Kappa_v,
                               _physical_dict)
 from .solver_params import (SolverParameters, SolverParameters_type,
                             _solver_dict)

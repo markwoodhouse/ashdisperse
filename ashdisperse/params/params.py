@@ -18,7 +18,7 @@ from .met_params import MetParameters, MetParameters_type
 from .model_params import ModelParameters, ModelParameters_type
 from .output_params import (OutputParameters, OutputParameters_type,
                             _output_dict)
-from .physical_params import (PhysicalParameters, PhysicalParameters_type,
+from .physical_params import (PhysicalParameters, PhysicalParameters_type, set_Kappa_v,
                               _physical_dict)
 from .solver_params import (SolverParameters, SolverParameters_type,
                             _solver_dict, upper_map_flag)
@@ -143,11 +143,14 @@ def copy_parameters(A):
     new_A.physical = PhysicalParameters(
         A.physical.Kappa_h, A.physical.Kappa_v, A.physical.g, A.physical.mu
     )
-    new_A.physical.set_Kappa_v_profile(A.physical.Kappa_v_z, A.physical.Kappa_v_factor)
+    new_A.physical.set_Kappa_v_profile(A.physical.Kappa_v_z, A.physical.Kappa_v_values)
+    new_A.physical.Kappa_v = A.physical.Kappa_v
     new_A.physical.set_Kappa_v_model(
         A.physical.Kappa_v_model, A.physical.blh, A.physical.u_star,
         A.physical.heat_flux, A.physical.mixing_length, A.physical.stable_tail,
     )
+    new_A.physical.set_Kappa_v_model_table(
+        A.physical.Kappa_v_model_z, A.physical.Kappa_v_model_values)
     if A.met is not None:
         new_A.met = MetParameters(A.met.U_scale, A.met.Ws_scale)
     if A.model is not None:
@@ -207,7 +210,7 @@ def update_parameters(
     upper_map=None,
     emission_breakpoints=None,
     fft_window=None,
-    Kappa_v_profile=None,
+    Kappa_v_z=None,
     Kappa_v_model=None,
     blh=None,
     u_star=None,
@@ -243,14 +246,11 @@ def update_parameters(
         A.solver.emission_breakpoints = bool(emission_breakpoints)
     if fft_window is not None:
         A.solver.fft_window = int(fft_window)
-    if Kappa_v_profile is not None:
-        # (z, factor): Kappa_v(z) = Kappa_v * factor(z); ([], []) for constant
-        A.physical.set_Kappa_v_profile(
-            np.array(Kappa_v_profile[0], dtype=np.float64),
-            np.array(Kappa_v_profile[1], dtype=np.float64),
-        )
+    if Kappa_v_z is not None and Kappa_v is None:
+        raise ValueError("Kappa_v_z needs Kappa_v (the values at those heights)")
     if Kappa_v_model is not None:
         A.physical.Kappa_v_model = str(Kappa_v_model)
+        A.physical.clear_Kappa_v_model_table()
     if blh is not None:
         A.physical.blh = np.float64(blh)
     if u_star is not None:
@@ -395,9 +395,8 @@ def update_parameters(
         A.physical.Kappa_h = np.float64(Kappa_h)
 
     if Kappa_v is not None:
-        if Kappa_v < 0:
-            raise ValueError("In PhysicalParameters, Kappa_v must be positive")
-        A.physical.Kappa_v = np.float64(Kappa_v)
+        # a number (constant) or values at the heights Kappa_v_z
+        set_Kappa_v(A.physical, Kappa_v, Kappa_v_z)
 
     if g is not None:
         if g <= 0:
@@ -541,16 +540,16 @@ def parameters_from_dict(paramset: dict) -> Parameters:
 
     params.physical = PhysicalParameters(
         Kappa_h=paramset["physical"]["Kappa_h"],
-        Kappa_v=paramset["physical"]["Kappa_v"],
         g=paramset["physical"]["g"],
         mu=paramset["physical"]["mu"]
     )
-    params.physical.set_Kappa_v_profile(
-        np.array(paramset["physical"].get("Kappa_v_z", []), dtype=np.float64),
-        np.array(paramset["physical"].get("Kappa_v_factor", []), dtype=np.float64),
-    )
+    if "Kappa_v_factor" in paramset["physical"]:
+        raise ValueError("Kappa_v_factor is no longer used: give Kappa_v as the list of "
+                         "values (m^2/s) at the heights Kappa_v_z")
+    set_Kappa_v(params.physical, paramset["physical"]["Kappa_v"],
+                paramset["physical"].get("Kappa_v_z"))
     params.physical.set_Kappa_v_model(
-        str(paramset["physical"].get("Kappa_v_model", "table")),
+        str(paramset["physical"].get("Kappa_v_model", "none")),
         float(paramset["physical"].get("blh", 0.0)),
         float(paramset["physical"].get("u_star", 0.0)),
         float(paramset["physical"].get("heat_flux", 0.0)),

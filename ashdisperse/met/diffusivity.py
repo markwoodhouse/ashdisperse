@@ -1,7 +1,8 @@
 """Height profiles of the vertical turbulent diffusivity Kappa_v(z).
 
-The solver takes Kappa_v(z) = Kappa_v * factor(z) as a table (Kappa_v_z,
-Kappa_v_factor in PhysicalParameters).  The models here build that table:
+The solver takes Kappa_v(z) as values at heights (Kappa_v, Kappa_v_z in the
+parameters; a single Kappa_v is a constant).  The models here add a
+turbulent part K(z) built from the met data:
 
 * ``"boundary-layer"``: a K-profile in the atmospheric boundary layer
   (Troen & Mahrt 1986; Holtslag & Boville 1993),
@@ -29,10 +30,10 @@ Kappa_v_factor in PhysicalParameters).  The models here build that table:
   rarely below 0.25, which is why operational models use long tails.
 * ``"boundary-layer+local"``: the larger of the two at each height.
 
-In each case the table is Kappa_v(z) = Kappa_v + K(z): Kappa_v is the
-background (free-troposphere) value, and the turbulent part adds to it, so
-factor = 1 + K/Kappa_v >= 1.  z is the model height (z = 0 the ground).
-The Fortran code (ashdisperse__diffusivity) builds the same table.
+In each case Kappa_v(z) = background(z) + K(z), the background being the
+given Kappa_v (constant or profile).  z is the model height (z = 0 the
+ground).  The Fortran code (ashdisperse__diffusivity) builds the same
+profile.
 """
 import numpy as np
 
@@ -42,7 +43,7 @@ R_OVER_CP = 2.0 / 7.0    # Poisson exponent for potential temperature
 RI_CRIT = 0.25           # critical Richardson number of the local closure
 BL_POINTS = 64           # table points across the boundary layer
 
-KAPPA_V_MODELS = ("table", "boundary-layer", "local", "boundary-layer+local")
+KAPPA_V_MODELS = ("none", "boundary-layer", "local", "boundary-layer+local")
 
 
 def boundary_layer_K(z, blh, u_star, heat_flux, T0, rho0, g=9.81):
@@ -137,8 +138,10 @@ def met_levels(met):
 
 
 def Kappa_v_model_table(physical, met):
-    """(z, factor) of the Kappa_v model of physical (PhysicalParameters)
-    with the met data met (MetData)."""
+    """(z, Kappa_v) (m, m^2/s) of the Kappa_v model of physical
+    (PhysicalParameters) with the met data met (MetData): the background
+    (the given Kappa_v) plus the turbulent part, at the model's points and
+    the heights of a given profile."""
     model = physical.Kappa_v_model
     if model not in KAPPA_V_MODELS[1:]:
         raise ValueError(f"Kappa_v_model must be one of {KAPPA_V_MODELS}, not {model!r}")
@@ -154,6 +157,7 @@ def Kappa_v_model_table(physical, met):
         Kl = local_K(zl, U, V, T, p, physical.mixing_length, physical.g,
                      physical.stable_tail)
         pts.append(zl)
+    pts.append(np.asarray(physical.Kappa_v_z, dtype=np.float64))
     z = np.unique(np.concatenate(pts))
 
     K = np.zeros_like(z)
@@ -164,17 +168,19 @@ def Kappa_v_model_table(physical, met):
         rho0 = met.density_value(0.0)
         K = np.maximum(K, boundary_layer_K(z, physical.blh, physical.u_star,
                                            physical.heat_flux, T0, rho0, physical.g))
-    return z, 1.0 + K / physical.Kappa_v
+    return z, physical.Kappa_v_background(z) + K
 
 
 def apply_Kappa_v_model(parameters, met):
-    """Fill parameters.physical's Kappa_v table from its Kappa_v_model (if
-    not "table") and the met data; called by solve and refine."""
+    """Build parameters.physical's Kappa_v_model profile (if the model is
+    not "none") from the met data; called by solve and refine.  The given
+    Kappa_v is left as it is, so repeated calls give the same profile."""
     ph = parameters.physical
-    if ph.Kappa_v_model == "table":
+    if ph.Kappa_v_model == "none":
+        ph.clear_Kappa_v_model_table()
         return parameters
-    z, factor = Kappa_v_model_table(ph, met)
-    ph.set_Kappa_v_profile(z, factor)
+    z, values = Kappa_v_model_table(ph, met)
+    ph.set_Kappa_v_model_table(z, values)
     return parameters
 
 

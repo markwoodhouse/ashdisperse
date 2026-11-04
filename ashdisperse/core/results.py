@@ -47,7 +47,7 @@ from ashdisperse.params.met_params import MetParameters
 from ashdisperse.params.model_params import ModelParameters
 from ashdisperse.params.output_params import OutputParameters
 from ashdisperse.params.params import Parameters, copy_parameters
-from ashdisperse.params.physical_params import PhysicalParameters
+from ashdisperse.params.physical_params import PhysicalParameters, set_Kappa_v
 from ashdisperse.params.solver_params import SolverParameters
 from ashdisperse.params.source_params import SourceParameters
 from ashdisperse.spectral import grid_freq
@@ -882,23 +882,31 @@ class AshDisperseResult:
                 da.emission_profile, 
                 da.Suzuki_k)
 
-        p.physical = PhysicalParameters(
-            Kappa_h=da.Kappa_h,
-            Kappa_v=da.Kappa_v,
-            g=da.g,
-            mu=da.mu,
-        )
-        if "Kappa_v_z" in da.attrs:
-            p.physical.set_Kappa_v_profile(
-                np.atleast_1d(np.asarray(da.Kappa_v_z, dtype=np.float64)),
-                np.atleast_1d(np.asarray(da.Kappa_v_factor, dtype=np.float64)),
-            )
-        if "Kappa_v_model" in da.attrs:
+        p.physical = PhysicalParameters(Kappa_h=da.Kappa_h, g=da.g, mu=da.mu)
+        Kv = np.atleast_1d(np.asarray(da.Kappa_v, dtype=np.float64))
+        if "Kappa_v_factor" in da.attrs:   # files written before Kappa_v values
+            Kv = Kv[0] * np.atleast_1d(np.asarray(da.Kappa_v_factor, dtype=np.float64))
+        Kz = (np.atleast_1d(np.asarray(da.Kappa_v_z, dtype=np.float64))
+              if "Kappa_v_z" in da.attrs else None)
+        model = str(da.attrs.get("Kappa_v_model", "none"))
+        if model == "table":          # files written before "none"
+            model = "none"
+        if model != "none" and "Kappa_v_factor" in da.attrs:
+            # files written before Kappa_v values: the table was the model's
+            # and Kappa_v the background
+            Kz, Kv = None, np.atleast_1d(np.asarray(da.Kappa_v, dtype=np.float64))[:1]
+        set_Kappa_v(p.physical, Kv, Kz)
+        if model != "none":
             p.physical.set_Kappa_v_model(
-                str(da.Kappa_v_model), float(da.blh), float(da.u_star),
+                model, float(da.blh), float(da.u_star),
                 float(da.heat_flux), float(da.mixing_length),
                 str(da.attrs.get("stable_tail", "long")),
             )
+            if "Kappa_v_model_z" in da.attrs:
+                p.physical.set_Kappa_v_model_table(
+                    np.atleast_1d(np.asarray(da.Kappa_v_model_z, dtype=np.float64)),
+                    np.atleast_1d(np.asarray(da.Kappa_v_model_values, dtype=np.float64)),
+                )
 
         p.met = MetParameters(da.U_scale, np.atleast_1d(da.Ws_scale))
 
@@ -1068,13 +1076,17 @@ class AshDisperseResult:
                 emission_profile=list(self.params.emission.profile),
                 Suzuki_k=list(self.params.emission.Suzuki_k),
                 Kappa_h=self.params.physical.Kappa_h,
-                Kappa_v=self.params.physical.Kappa_v,
-                **({} if self.params.physical.Kappa_v_z.size == 0 else dict(
+                **(dict(Kappa_v=self.params.physical.Kappa_v)
+                   if self.params.physical.Kappa_v_z.size == 0 else dict(
+                    Kappa_v=list(self.params.physical.Kappa_v_values),
                     Kappa_v_z=list(self.params.physical.Kappa_v_z),
-                    Kappa_v_factor=list(self.params.physical.Kappa_v_factor),
                 )),
-                **({} if self.params.physical.Kappa_v_model == "table" else dict(
+                **({} if self.params.physical.Kappa_v_model == "none" else dict(
                     Kappa_v_model=str(self.params.physical.Kappa_v_model),
+                    **({} if self.params.physical.Kappa_v_model_z.size == 0 else dict(
+                        Kappa_v_model_z=list(self.params.physical.Kappa_v_model_z),
+                        Kappa_v_model_values=list(self.params.physical.Kappa_v_model_values),
+                    )),
                     blh=self.params.physical.blh,
                     u_star=self.params.physical.u_star,
                     heat_flux=self.params.physical.heat_flux,

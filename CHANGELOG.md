@@ -29,21 +29,27 @@ All notable changes to this project will be documented in this file.
   ends of the emission profile inside the plume, as in the Fortran code.
   Profiles that end inside the plume now converge (they were unconverged at
   N = 256 and ~7x slower).
-- `[physical] Kappa_v_z`, `Kappa_v_factor`: height profile of the vertical
-  diffusivity, Kappa_v(z) = Kappa_v * factor(z) (linear in z, constant beyond
-  the ends, smoothed like the met profiles).  Without it results are
-  unchanged bit for bit.  `PhysicalParameters.set_Kappa_v_profile(z, factor)`,
-  `update_parameters(..., Kappa_v_profile=(z, factor))`.
-- `[physical] Kappa_v_model`: build the Kappa_v profile from the met data at
-  solve time (`ashdisperse.met.diffusivity`): `"boundary-layer"` (K-profile
-  from `blh`, `u_star`, `heat_flux`; Troen & Mahrt 1986, Holtslag & Boville
-  1993), `"local"` (Richardson-number closure on the met levels,
-  `mixing_length`, `stable_tail = "long"` (Louis 1979) or `"short"`), or
-  `"boundary-layer+local"`.  Kappa_v is the background value the turbulent
-  part adds to.  `surface_layer_from_netcdf` reads `blh`, `zust` and the
-  surface sensible heat flux from an ERA5 single-level file
-  (`download_era5_surface_layer` fetches one from the CDS).  The default
-  `"table"` is unchanged.
+- `[physical] Kappa_v` may be a list of values (m^2/s) at the heights
+  `[physical] Kappa_v_z` (m): a height profile of the vertical diffusivity
+  (linear in z, constant beyond the ends, smoothed like the met profiles).
+  A number is a constant as before, and gives results unchanged bit for bit.
+  `update_parameters(..., Kappa_v=[...], Kappa_v_z=[...])`,
+  `set_Kappa_v(physical, Kappa_v, Kappa_v_z)`,
+  `PhysicalParameters.set_Kappa_v_profile(z, values)`.  With a profile,
+  `PhysicalParameters.Kappa_v` is its first value, used only as the scale of
+  the equations.
+- `[physical] Kappa_v_model`: add a turbulent part built from the met data at
+  solve time (`ashdisperse.met.diffusivity`) to the given Kappa_v (constant
+  or profile): `"boundary-layer"` (K-profile from `blh`, `u_star`,
+  `heat_flux`; Troen & Mahrt 1986, Holtslag & Boville 1993), `"local"`
+  (Richardson-number closure on the met levels, `mixing_length`,
+  `stable_tail = "long"` (Louis 1979) or `"short"`), or
+  `"boundary-layer+local"`.  The resulting profile is
+  `PhysicalParameters.Kappa_v_model_z`, `Kappa_v_model_values` and is written
+  to result files; the given Kappa_v is kept.  `surface_layer_from_netcdf`
+  reads `blh`, `zust` and the surface sensible heat flux from an ERA5
+  single-level file (`download_era5_surface_layer` fetches one from the CDS).
+  The default `"none"` is unchanged.
 - Mass-balance tests: every emission profile, solver option and derived
   result deposits the emitted mass.  The tests run with NUMBA_BOUNDSCHECK=1.
 
