@@ -278,3 +278,24 @@ def test_upper_maps_agree(met, tmp_path):
     assert not load_parameters(str(f)).solver.upper_map_exponential
     with pytest.raises(ValueError):
         _params(upper_map="linear")
+
+
+def test_source_profile_normalised(met):
+    # The source profile integrates to 1 over z/H for every emission range
+    # and profile shape, so the (0, 0) mode at the ground (total deposit)
+    # does not depend on the profile.  (Kinked profiles converge slowly in
+    # z on a single element, hence the looser tolerance for lower > 0.)
+    set_num_threads(2)
+
+    def p(**em):
+        q = _params(Nx_log2=4, Ny_log2=4)
+        for j in range(2):
+            for key, v in em.items():
+                getattr(q.emission, key)[j] = v
+        return q
+
+    base = ad.solve(p(), met).C0_FT[0, 0, :].real
+    uni = ad.solve(p(profile=1), met).C0_FT[0, 0, :].real
+    assert np.allclose(uni, base, rtol=1e-9, atol=0)
+    low = ad.solve(p(lower=2000.0), met).C0_FT[0, 0, :].real
+    assert np.allclose(low, base, rtol=1e-4, atol=0)

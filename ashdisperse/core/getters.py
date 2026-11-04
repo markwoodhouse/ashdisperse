@@ -212,15 +212,21 @@ def Ws_surface(velocities, k):
 # @cc.export('Source_z_dimless', float64[::1](float64[::1], float64))
 @jit(float64[::1](float64[::1], int64, float64, float64, float64, float64), nopython=True, cache=True, fastmath=True)
 def Source_z_dimless(z, profile, Suzuki_k, lower, upper, H):
+    """Source profile per unit z/H at dimensionless heights z (= z/H).
 
+    Integrates to 1 over z/H for both profiles: the Suzuki profile is a
+    density in xi = (z - lower)/(upper - lower), so it is scaled by
+    dxi/d(z/H) = H/(upper - lower); the uniform profile is H/(upper - lower).
+    """
     xi = (H*z-lower)/(upper-lower)
+    scale = H / (upper - lower)
 
     if profile==0: # Suzuki profile
         k = Suzuki_k
 
-        fz = k * k * (1 - xi) * np.exp(-k * (1 - xi)) / (1 - (1 + k) * np.exp(-k))
+        fz = scale * (k * k * (1 - xi) * np.exp(-k * (1 - xi)) / (1 - (1 + k) * np.exp(-k)))
     else: # Uniform profile
-        fz = np.ones_like(z)/(upper - lower)
+        fz = scale * np.ones_like(z)
     fz[xi>1] = 0
     fz[xi<0] = 0
 
@@ -237,11 +243,12 @@ def Source_z_dimless_value(z, profile, Suzuki_k, lower, upper, H):
     elif xi < 0:
         return 0.0
 
+    scale = H / (upper - lower)  # per unit z/H, see Source_z_dimless
     if profile==0: # Suzuki profile
         k = Suzuki_k
-        fz = k * k * (1 - xi) * np.exp(-k * (1 - xi)) / (1 - (1 + k) * np.exp(-k))
+        fz = scale * (k * k * (1 - xi) * np.exp(-k * (1 - xi)) / (1 - (1 + k) * np.exp(-k)))
     else: # Uniform profile
-        fz = 1.0/(upper - lower)
+        fz = scale
 
     return fz
 
