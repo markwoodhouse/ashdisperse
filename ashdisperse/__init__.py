@@ -8,6 +8,8 @@ from ashdisperse.interface import (advected_settling_trajectories,
                                    estimate_dispersal_distance, load_inputs,
                                    save_inputs, set_met, set_parameters)
 from ashdisperse.met import load_met, save_met, wind_plot
+from ashdisperse.met.diffusivity import (Kappa_v_model_table,
+                                        surface_layer_from_netcdf)
 from ashdisperse.params import EmissionParameters as _EmissionParameters
 from ashdisperse.params import GrainParameters as _GrainParameters
 from ashdisperse.params import OutputParameters as _OutputParameters

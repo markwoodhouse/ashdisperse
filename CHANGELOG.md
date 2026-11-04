@@ -34,6 +34,16 @@ All notable changes to this project will be documented in this file.
   the ends, smoothed like the met profiles).  Without it results are
   unchanged bit for bit.  `PhysicalParameters.set_Kappa_v_profile(z, factor)`,
   `update_parameters(..., Kappa_v_profile=(z, factor))`.
+- `[physical] Kappa_v_model`: build the Kappa_v profile from the met data at
+  solve time (`ashdisperse.met.diffusivity`): `"boundary-layer"` (K-profile
+  from `blh`, `u_star`, `heat_flux`; Troen & Mahrt 1986, Holtslag & Boville
+  1993), `"local"` (Richardson-number closure on the met levels,
+  `mixing_length`, `stable_tail = "long"` (Louis 1979) or `"short"`), or
+  `"boundary-layer+local"`.  Kappa_v is the background value the turbulent
+  part adds to.  `surface_layer_from_netcdf` reads `blh`, `zust` and the
+  surface sensible heat flux from an ERA5 single-level file
+  (`download_era5_surface_layer` fetches one from the CDS).  The default
+  `"table"` is unchanged.
 - Mass-balance tests: every emission profile, solver option and derived
   result deposits the emitted mass.  The tests run with NUMBA_BOUNDSCHECK=1.
 

@@ -519,3 +519,125 @@ def test_kappa_v_profile_parameter_file_roundtrip(tmp_path, met):
         ad.solve(_kv_params([0.0, 0.0], [1.0, 1.0]), met)
     with pytest.raises(ValueError, match="positive"):
         ad.solve(_kv_params([0.0, 1000.0], [1.0, 0.0]), met)
+
+
+# ---------------------------------------------------------------- Kappa_v models
+
+def test_boundary_layer_K_profile():
+    from ashdisperse.met.diffusivity import VON_KARMAN as k, CP_AIR, boundary_layer_K
+    h, us, T0, rho0, g = 1000.0, 0.3, 290.0, 1.2, 9.81
+    z = np.array([-10.0, 50.0, 100.0, 333.0, 700.0, 1000.0, 1500.0])
+    neutral = boundary_layer_K(z, h, us, 0.0, T0, rho0, g)
+    inside = (z > 0) & (z < h)
+    assert np.allclose(neutral[inside], k * us * z[inside] * (1 - z[inside] / h) ** 2, rtol=1e-14)
+    assert np.all(neutral[~inside] == 0.0)
+    # unstable: w_m^3 = u*^3 + 15 k B min(z, h/10) -> u*^3 + 0.6 w*^3 above h/10
+    H = 200.0
+    B = g * H / (rho0 * CP_AIR * T0)
+    conv = boundary_layer_K(z, h, us, H, T0, rho0, g)
+    wstar3 = B * h
+    zz = z[3:5]
+    assert np.allclose(conv[3:5], k * np.cbrt(us**3 + 0.6 * wstar3) * zz * (1 - zz / h) ** 2, rtol=1e-12)
+    assert np.all(conv[inside] > neutral[inside])
+    # stable: phi_m = 1 + 5 z/L reduces K
+    stab = boundary_layer_K(z, h, us, -20.0, T0, rho0, g)
+    assert np.all(stab[inside] < neutral[inside]) and np.all(stab[inside] > 0)
+
+
+def test_local_K_closure():
+    from ashdisperse.met.diffusivity import VON_KARMAN as k, local_K
+    # linear shear S and constant potential-temperature gradient: Ri known
+    z = np.linspace(100.0, 5000.0, 50)
+    S, g, lam = 0.01, 9.81, 150.0
+    U, V = S * z * 0.6, S * z * 0.8
+    p = 1e5 * np.ones_like(z)               # theta = T
+    ell = k * z / (1 + k * z / lam)
+    for Ri in (-0.5, 0.1, 2.0):
+        T = 290.0 * np.exp(Ri * S**2 / g * z)   # N^2 = (g/theta) dtheta/dz = Ri S^2
+        f_long = np.sqrt(1 - 16 * Ri) if Ri < 0 else 1 / (1 + 10 * Ri / np.sqrt(1 + 5 * Ri))
+        f_short = np.sqrt(1 - 16 * Ri) if Ri < 0 else max(0.0, 1 - Ri / 0.25) ** 2
+        for tail, f in (("long", f_long), ("short", f_short)):
+            K = local_K(z, U, V, T, p, lam, g, tail)
+            # (second-order differences: exact for linear U, V; exp(T) in the interior)
+            assert np.allclose(K[1:-1], ell[1:-1] ** 2 * S * f, rtol=1e-4, atol=1e-12), (Ri, tail)
+
+
+def _kvm_params(model="boundary-layer+local", **kw):
+    q = _params(Nx_log2=4, Ny_log2=4, **kw)
+    q.physical.Kappa_v = 2.0
+    q.physical.set_Kappa_v_model(model, 1200.0, 0.4, 150.0, 150.0, "long")  # blh, u*, H, lambda, tail
+    return q
+
+
+def test_kappa_v_model_solve(met, tmp_path):
+    from ashdisperse.met.diffusivity import Kappa_v_model_table
+    set_num_threads(2)
+    r = ad.solve(_kvm_params(), met)
+    # the table is generated from the met at solve time and recorded
+    z, f = Kappa_v_model_table(r.params.physical, met)
+    assert np.array_equal(r.params.physical.Kappa_v_z, z) and np.array_equal(r.params.physical.Kappa_v_factor, f)
+    assert f.max() > 20.0 and f[-1] >= 1.0          # convective boundary layer: K ~ 100 m^2/s
+    assert r.converged
+    assert np.allclose(_mass_ratio(r), 1.0, rtol=0, atol=1e-6)
+    # the same as giving the table directly
+    q = _params(Nx_log2=4, Ny_log2=4)
+    q.physical.Kappa_v = 2.0
+    q.physical.set_Kappa_v_profile(z, f)
+    t = ad.solve(q, met)
+    assert np.array_equal(t.C0_FT, r.C0_FT)
+    # result files keep the model
+    fn = str(tmp_path / "r.nc")
+    r.to_netcdf(fn)
+    b = ad.load_result(fn)
+    ph = b.params.physical
+    assert (ph.Kappa_v_model, ph.blh, ph.u_star, ph.heat_flux, ph.mixing_length, ph.stable_tail) == \
+        ("boundary-layer+local", 1200.0, 0.4, 150.0, 150.0, "long")
+    assert np.allclose(ph.Kappa_v_factor, f)
+
+
+def test_kappa_v_model_parameters(met, tmp_path):
+    from ashdisperse.params import load_parameters, save_parameters
+    p = _kvm_params("local")
+    p.physical.stable_tail = "short"
+    fn = tmp_path / "p.toml"
+    save_parameters(p, file=str(fn))
+    q = load_parameters(str(fn))
+    assert (q.physical.Kappa_v_model, q.physical.stable_tail) == ("local", "short")
+    ad.update_parameters(q, Kappa_v_model="boundary-layer", blh=800.0, u_star=0.2, heat_flux=-10.0)
+    assert (q.physical.Kappa_v_model, q.physical.blh, q.physical.heat_flux) == ("boundary-layer", 800.0, -10.0)
+    with pytest.raises(ValueError, match="Kappa_v_model must be"):
+        ad.solve(_kvm_params("nonlocal"), met)
+    bad = _kvm_params("boundary-layer")
+    bad.physical.blh = 0.0
+    with pytest.raises(ValueError, match="blh must be positive"):
+        ad.solve(bad, met)
+    bad = _kvm_params("local")
+    bad.physical.stable_tail = "medium"
+    with pytest.raises(ValueError, match="stable_tail"):
+        ad.solve(bad, met)
+
+
+def test_surface_layer_from_netcdf(tmp_path):
+    import xarray as xr
+    from datetime import datetime
+    from ashdisperse.met.diffusivity import surface_layer_from_netcdf
+    t = np.array(["2026-01-01T11:00", "2026-01-01T12:00"], dtype="datetime64[ns]")
+    lat, lon = np.array([64.0, 63.75]), np.array([-19.75, -19.5])
+    shape = (2, 2, 2)
+    blh = np.full(shape, 100.0); blh[1] = [[400.0, 600.0], [800.0, 1000.0]]
+    ds = xr.Dataset(
+        {"blh": (("valid_time", "latitude", "longitude"), blh),
+         "zust": (("valid_time", "latitude", "longitude"), np.full(shape, 0.3)),
+         "ishf": (("valid_time", "latitude", "longitude"), np.full(shape, -50.0))},
+        coords={"valid_time": t, "latitude": lat, "longitude": lon})
+    fn = str(tmp_path / "sl.nc")
+    ds.to_netcdf(fn)
+    out = surface_layer_from_netcdf(fn, 63.875, -19.625, datetime(2026, 1, 1, 11, 50))
+    assert np.isclose(out["blh"], 700.0) and np.isclose(out["u_star"], 0.3)
+    assert np.isclose(out["heat_flux"], 50.0)          # ERA5 fluxes are positive downwards
+    # 0-360 longitudes, accumulated sshf (J/m^2 over the hour)
+    ds2 = ds.drop_vars("ishf").assign(sshf=ds["ishf"] * 3600.0).assign_coords(longitude=lon % 360.0)
+    fn2 = str(tmp_path / "sl2.nc")
+    ds2.to_netcdf(fn2)
+    out2 = surface_layer_from_netcdf(fn2, 63.875, -19.625, datetime(2026, 1, 1, 12))
+    assert np.isclose(out2["blh"], 700.0) and np.isclose(out2["heat_flux"], 50.0)

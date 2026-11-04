@@ -2,6 +2,7 @@ from collections import OrderedDict
 
 import numpy as np
 from numba import float64
+from numba.types import unicode_type
 from numba.experimental import jitclass
 
 phys_spec = OrderedDict()
@@ -14,6 +15,15 @@ phys_spec["mu"] = float64  # Viscosity of air
 # constant beyond the ends; empty arrays: factor = 1 (constant Kappa_v).
 phys_spec["Kappa_v_z"] = float64[::1]
 phys_spec["Kappa_v_factor"] = float64[::1]
+# Model that builds the table from the met data at solve time
+# (ashdisperse.met.diffusivity): "table" (use Kappa_v_z, Kappa_v_factor as
+# given), "boundary-layer", "local" or "boundary-layer+local".
+phys_spec["Kappa_v_model"] = unicode_type
+phys_spec["blh"] = float64           # boundary-layer height (m)
+phys_spec["u_star"] = float64        # friction velocity (m/s)
+phys_spec["heat_flux"] = float64     # surface sensible heat flux, upward (W/m^2)
+phys_spec["mixing_length"] = float64 # asymptotic mixing length of the local closure (m)
+phys_spec["stable_tail"] = unicode_type  # stable Ri function: "long" (Louis 1979) or "short"
 
 
 @jitclass(phys_spec)
@@ -25,6 +35,30 @@ class PhysicalParameters:
         self.mu = np.float64(mu)
         self.Kappa_v_z = np.zeros(0, dtype=np.float64)
         self.Kappa_v_factor = np.zeros(0, dtype=np.float64)
+        self.Kappa_v_model = "table"
+        self.blh = 0.0
+        self.u_star = 0.0
+        self.heat_flux = 0.0
+        self.mixing_length = 150.0
+        self.stable_tail = "long"
+
+    def set_Kappa_v_model(self, model, blh=0.0, u_star=0.0, heat_flux=0.0,
+                          mixing_length=150.0, stable_tail="long"):
+        """Kappa_v(z) from a model, built from the met data at solve time:
+        "boundary-layer" (K-profile from the boundary-layer height blh, the
+        friction velocity u_star and the upward surface sensible heat flux
+        heat_flux), "local" (Richardson-number closure from the met profile,
+        asymptotic mixing length mixing_length, stable_tail "long" for the
+        Louis (1979) function or "short" for none above Ri = 0.25) or
+        "boundary-layer+local";
+        "table" uses the Kappa_v_z, Kappa_v_factor table as given.  Kappa_v
+        is the background value the turbulent part is added to."""
+        self.Kappa_v_model = model
+        self.blh = np.float64(blh)
+        self.u_star = np.float64(u_star)
+        self.heat_flux = np.float64(heat_flux)
+        self.mixing_length = np.float64(mixing_length)
+        self.stable_tail = stable_tail
 
     def set_Kappa_v_profile(self, z, factor):
         """Height profile of the vertical diffusivity, Kappa_v(z) = Kappa_v *
@@ -59,6 +93,21 @@ class PhysicalParameters:
                 raise ValueError("In PhysicalParameters, Kappa_v_factor values must be positive")
             if j > 0 and self.Kappa_v_z[j] <= self.Kappa_v_z[j - 1]:
                 raise ValueError("In PhysicalParameters, Kappa_v_z must be strictly increasing")
+        if not (self.Kappa_v_model == "table" or self.Kappa_v_model == "boundary-layer"
+                or self.Kappa_v_model == "local" or self.Kappa_v_model == "boundary-layer+local"):
+            raise ValueError("In PhysicalParameters, Kappa_v_model must be table, boundary-layer, local or boundary-layer+local")
+        if self.Kappa_v_model != "table":
+            if self.Kappa_v <= 0:
+                raise ValueError("In PhysicalParameters, Kappa_v (the background value) must be positive with a Kappa_v_model")
+            if self.Kappa_v_model != "local":
+                if self.blh <= 0:
+                    raise ValueError("In PhysicalParameters, blh must be positive")
+                if self.u_star < 0:
+                    raise ValueError("In PhysicalParameters, u_star must not be negative")
+            if self.Kappa_v_model != "boundary-layer" and self.mixing_length <= 0:
+                raise ValueError("In PhysicalParameters, mixing_length must be positive")
+            if not (self.stable_tail == "long" or self.stable_tail == "short"):
+                raise ValueError("In PhysicalParameters, stable_tail must be long or short")
         return 1
 
     def describe(self):
@@ -68,6 +117,15 @@ class PhysicalParameters:
         if self.Kappa_v_z.size > 0:
             print("  Kappa_v height profile: z (m) = ", self.Kappa_v_z)
             print("                          factor  = ", self.Kappa_v_factor)
+        if self.Kappa_v_model != "table":
+            print("  Kappa_v model: ", self.Kappa_v_model)
+            if self.Kappa_v_model != "local":
+                print("    boundary-layer height blh = ", self.blh, " m")
+                print("    friction velocity u_star = ", self.u_star, " m/s")
+                print("    surface sensible heat flux (upward) = ", self.heat_flux, " W/m^2")
+            if self.Kappa_v_model != "boundary-layer":
+                print("    mixing length = ", self.mixing_length, " m")
+                print("    stable tail: ", self.stable_tail)
         print("  Gravitational acceleration g = ", self.g, " m/s^2")
         print("  Viscosity of air mu = ", self.mu, " kg/m/s")
         print("********************")
@@ -86,6 +144,14 @@ def _physical_dict(self):
                 "Kappa_v_z": [float(v) for v in self.Kappa_v_z],
                 "Kappa_v_factor": [float(v) for v in self.Kappa_v_factor],
             }),
+            **({} if self.Kappa_v_model == "table" else {
+                "Kappa_v_model": str(self.Kappa_v_model),
+                "blh": float(self.blh),
+                "u_star": float(self.u_star),
+                "heat_flux": float(self.heat_flux),
+                "mixing_length": float(self.mixing_length),
+                "stable_tail": str(self.stable_tail),
+            }),
         }
 
 
@@ -96,6 +162,12 @@ def _physical_params_equal(p1: PhysicalParameters, p2: PhysicalParameters) -> bo
         (p1.g == p2.g) and
         (p1.mu == p2.mu) and
         (list(p1.Kappa_v_z) == list(p2.Kappa_v_z)) and
-        (list(p1.Kappa_v_factor) == list(p2.Kappa_v_factor))
+        (list(p1.Kappa_v_factor) == list(p2.Kappa_v_factor)) and
+        (p1.Kappa_v_model == p2.Kappa_v_model) and
+        (p1.blh == p2.blh) and
+        (p1.u_star == p2.u_star) and
+        (p1.heat_flux == p2.heat_flux) and
+        (p1.mixing_length == p2.mixing_length) and
+        (p1.stable_tail == p2.stable_tail)
     )
     return test

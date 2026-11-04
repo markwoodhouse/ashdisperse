@@ -893,6 +893,12 @@ class AshDisperseResult:
                 np.atleast_1d(np.asarray(da.Kappa_v_z, dtype=np.float64)),
                 np.atleast_1d(np.asarray(da.Kappa_v_factor, dtype=np.float64)),
             )
+        if "Kappa_v_model" in da.attrs:
+            p.physical.set_Kappa_v_model(
+                str(da.Kappa_v_model), float(da.blh), float(da.u_star),
+                float(da.heat_flux), float(da.mixing_length),
+                str(da.attrs.get("stable_tail", "long")),
+            )
 
         p.met = MetParameters(da.U_scale, np.atleast_1d(da.Ws_scale))
 
@@ -1066,6 +1072,14 @@ class AshDisperseResult:
                 **({} if self.params.physical.Kappa_v_z.size == 0 else dict(
                     Kappa_v_z=list(self.params.physical.Kappa_v_z),
                     Kappa_v_factor=list(self.params.physical.Kappa_v_factor),
+                )),
+                **({} if self.params.physical.Kappa_v_model == "table" else dict(
+                    Kappa_v_model=str(self.params.physical.Kappa_v_model),
+                    blh=self.params.physical.blh,
+                    u_star=self.params.physical.u_star,
+                    heat_flux=self.params.physical.heat_flux,
+                    mixing_length=self.params.physical.mixing_length,
+                    stable_tail=str(self.params.physical.stable_tail),
                 )),
                 g=self.params.physical.g,
                 mu=self.params.physical.mu,

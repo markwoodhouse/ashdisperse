@@ -53,6 +53,21 @@ def update_parameters(
     start: float | None = None,
     stop: float | None = None,
     step: float | None = None,
+    met_cheb_N: int | None = None,
+    z_top: float | None = None,
+    upper_map_factor: float | None = None,
+    element_factor: float | None = None,
+    grain_N_log2: list[int] | None = None,
+    upper_map: str | None = None,
+    emission_breakpoints: bool | None = None,
+    fft_window: int | None = None,
+    Kappa_v_profile: tuple[list[float], list[float]] | None = None,
+    Kappa_v_model: str | None = None,
+    blh: float | None = None,
+    u_star: float | None = None,
+    heat_flux: float | None = None,
+    mixing_length: float | None = None,
+    stable_tail: str | None = None,
 ) -> Parameters: ...
 
 def save_parameters(params: Parameters, file: str="parameters.toml") -> None: ...

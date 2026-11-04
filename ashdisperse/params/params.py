@@ -144,6 +144,10 @@ def copy_parameters(A):
         A.physical.Kappa_h, A.physical.Kappa_v, A.physical.g, A.physical.mu
     )
     new_A.physical.set_Kappa_v_profile(A.physical.Kappa_v_z, A.physical.Kappa_v_factor)
+    new_A.physical.set_Kappa_v_model(
+        A.physical.Kappa_v_model, A.physical.blh, A.physical.u_star,
+        A.physical.heat_flux, A.physical.mixing_length, A.physical.stable_tail,
+    )
     if A.met is not None:
         new_A.met = MetParameters(A.met.U_scale, A.met.Ws_scale)
     if A.model is not None:
@@ -204,6 +208,12 @@ def update_parameters(
     emission_breakpoints=None,
     fft_window=None,
     Kappa_v_profile=None,
+    Kappa_v_model=None,
+    blh=None,
+    u_star=None,
+    heat_flux=None,
+    mixing_length=None,
+    stable_tail=None,
 ):
 
     # solver
@@ -239,6 +249,18 @@ def update_parameters(
             np.array(Kappa_v_profile[0], dtype=np.float64),
             np.array(Kappa_v_profile[1], dtype=np.float64),
         )
+    if Kappa_v_model is not None:
+        A.physical.Kappa_v_model = str(Kappa_v_model)
+    if blh is not None:
+        A.physical.blh = np.float64(blh)
+    if u_star is not None:
+        A.physical.u_star = np.float64(u_star)
+    if heat_flux is not None:
+        A.physical.heat_flux = np.float64(heat_flux)
+    if mixing_length is not None:
+        A.physical.mixing_length = np.float64(mixing_length)
+    if stable_tail is not None:
+        A.physical.stable_tail = str(stable_tail)
     if element_factor is not None:
         A.solver.element_factor = element_factor
     if grain_N_log2 is not None:
@@ -526,6 +548,14 @@ def parameters_from_dict(paramset: dict) -> Parameters:
     params.physical.set_Kappa_v_profile(
         np.array(paramset["physical"].get("Kappa_v_z", []), dtype=np.float64),
         np.array(paramset["physical"].get("Kappa_v_factor", []), dtype=np.float64),
+    )
+    params.physical.set_Kappa_v_model(
+        str(paramset["physical"].get("Kappa_v_model", "table")),
+        float(paramset["physical"].get("blh", 0.0)),
+        float(paramset["physical"].get("u_star", 0.0)),
+        float(paramset["physical"].get("heat_flux", 0.0)),
+        float(paramset["physical"].get("mixing_length", 150.0)),
+        str(paramset["physical"].get("stable_tail", "long")),
     )
 
     params.output = OutputParameters(

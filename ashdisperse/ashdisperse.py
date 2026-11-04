@@ -40,6 +40,7 @@ from .containers import ChebContainer, VelocityContainer
 from .core import AshDisperseResult
 from .interface import (set_met, set_met_parameters, set_model_parameters,
                         set_parameters)
+from .met.diffusivity import apply_Kappa_v_model
 from .solver import ade_ft_refine, ade_ft_system, source_xy_dimless
 from .spectral import grid_freq
 
@@ -115,6 +116,8 @@ def solve(parameters, met_data, timer=False, square_grid=False):
     if timer:
         timer_start = time.time()
 
+    parameters = apply_Kappa_v_model(parameters, met_data)
+
     parameters = set_met_parameters(parameters, met_data)
 
     parameters = set_model_parameters(parameters, met_data, square=square_grid)
@@ -160,6 +163,8 @@ def refine(results, parameters, met_data, timer=False, full=False):
 
     if timer:
         timer_start = time.time()
+
+    parameters = apply_Kappa_v_model(parameters, met_data)
 
     parameters = set_met_parameters(parameters, met_data)
 
