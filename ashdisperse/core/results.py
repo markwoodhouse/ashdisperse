@@ -61,6 +61,24 @@ from ..utilities import (lin_levels, log_levels, log_steps, nice_round_down,
                          nice_round_up, pad_window, plot_rowscols)
 
 
+#: Written to result files: the source profile integrates to 1 over z/H.
+#: Files without it predate the fix (see legacy_normalisation_factors).
+SOURCE_NORMALISATION = "per unit z/H"
+
+
+def legacy_normalisation_factors(lower, upper, profile, PlumeHeight):
+    """Factor per grain class that corrects a result computed before the
+    source profile was normalised per unit z/H.  The old profile integrated
+    to (upper - lower)/H (Suzuki) or 1/H, with H in metres (uniform), so the
+    concentrations, which are linear in the source, are corrected by
+    H/(upper - lower) or H; 1 for a Suzuki profile over the whole plume."""
+    lower = np.atleast_1d(np.asarray(lower, dtype=np.float64))
+    upper = np.atleast_1d(np.asarray(upper, dtype=np.float64))
+    profile = np.atleast_1d(np.asarray(profile))
+    H = float(PlumeHeight)
+    return np.where(profile == 0, H / (upper - lower), H)
+
+
 def compat_warning(message: str, category: type[Warning], filename:str, lineno, file=None, line=None) -> str:
     return f"{str(category.__name__)}: {message}"
 
@@ -807,6 +825,21 @@ class AshDisperseResult:
             warnings.formatwarning = compat_warning
             warnings.warn(f"Loading AshDisperse results from version {da.version}. Current version is {__version__}. \n There may be incompatibilities.\n")
 
+        if da.attrs.get("source_normalisation") != SOURCE_NORMALISATION:
+            factors = legacy_normalisation_factors(
+                da.emission_lower, da.emission_upper, da.emission_profile, da.PlumeHeight
+            )
+            if np.any(np.abs(factors - 1.0) > 1e-12):
+                warnings.formatwarning = compat_warning
+                warnings.warn(
+                    f"{filename} was computed before the source profile was "
+                    "normalised per unit z/H: for emission profiles with lower > 0, "
+                    "upper < PlumeHeight or a uniform profile its concentrations are "
+                    "too small.  Multiply grain class j by "
+                    f"{np.array2string(factors, precision=6)}[j] to correct "
+                    "(legacy_normalisation_factors).\n"
+                )
+
         p = Parameters()
         p.solver = SolverParameters(
             domX=da.domX,
@@ -998,6 +1031,7 @@ class AshDisperseResult:
             attrs=dict(
                 description="AshDisperse results",
                 version=__version__,
+                source_normalisation=SOURCE_NORMALISATION,
                 domX=self.params.solver.domX,
                 domY=self.params.solver.domY,
                 minN_log2=self.params.solver.minN_log2,

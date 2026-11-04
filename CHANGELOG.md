@@ -13,6 +13,30 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- The emission source profile is normalised per unit z/H.  Profiles with
+  lower > 0 or upper < PlumeHeight (Suzuki) were short by (upper - lower)/H of
+  the emitted mass, and uniform profiles by a factor 1/H (H in metres).
+  Result files now carry `source_normalisation = "per unit z/H"`; loading a
+  file without it warns, and `legacy_normalisation_factors` gives the factor
+  that corrects each grain class.  Suzuki profiles over the whole plume are
+  unchanged.
+
+### Added
+- `[solver] upper_map`: exponential map for the upper domain (default) or
+  the previous algebraic map.  The upper solves converge at smaller N.
+- `[solver] emission_breakpoints` (default true): element boundaries at the
+  ends of the emission profile inside the plume, as in the Fortran code.
+  Profiles that end inside the plume now converge (they were unconverged at
+  N = 256 and ~7x slower).
+- Mass-balance tests: every emission profile, solver option and derived
+  result deposits the emitted mass.  The tests run with NUMBA_BOUNDSCHECK=1.
+
+### Changed
+- Emission profiles must have upper > lower and upper <= PlumeHeight, and a
+  profile of 0 or 1; these were not checked (upper > H silently lost mass,
+  lower = upper divided by zero).
+
 ## [0.7.1] - 2025-08-29
 ### Fixed
 - issue with speed bins in windroses

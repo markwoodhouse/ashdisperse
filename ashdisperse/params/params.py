@@ -63,6 +63,16 @@ class Parameters:
         _ = self.source.validate()
         _ = self.grains.validate()
         _ = self.emission.validate()
+        # The source is defined in the plume, 0 <= z <= PlumeHeight: a profile
+        # reaching above it would lose the mass emitted there.
+        if self.emission.len() != self.grains.bins:
+            raise ValueError("In EmissionParameters: need one emission profile per grain class")
+        for j in range(self.emission.len()):
+            if self.emission.upper[j] > self.source.PlumeHeight * (1.0 + 1e-12):
+                raise ValueError(
+                    "In EmissionParameters: upper must not exceed the plume height "
+                    "(PlumeHeight); lower the emission top or raise PlumeHeight"
+                )
         _ = self.solver.validate()
         if self.solver.grain_N_log2.size > 0 and self.solver.grain_N_log2.size != self.grains.bins:
             raise ValueError("solver.grain_N_log2 must have one entry per grain class")

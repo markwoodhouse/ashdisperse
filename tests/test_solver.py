@@ -280,28 +280,74 @@ def test_upper_maps_agree(met, tmp_path):
         _params(upper_map="linear")
 
 
-def test_source_profile_normalised(met):
-    # The source profile integrates to 1 over z/H for every emission range
-    # and profile shape, so the (0, 0) mode at the ground (total deposit)
-    # does not depend on the profile.  Profiles that end inside the plume
-    # rely on the emission breakpoints to converge.
+def _mass_ratio(r):
+    """Deposited / emitted mass for each grain class of a result: the ash
+    load summed over the (periodic) domain against MER x duration x
+    proportion.  Mass that leaves one side of the domain re-enters at the
+    other, so this is 1 whatever the resolution and truncation."""
+    P = r.params
+    out = np.zeros(P.grains.bins)
+    for g in range(P.grains.bins):
+        x = r.x[:, g]
+        y = r.y[:, g]
+        load = r.SettlingFlux[:, :, g] * P.source.duration
+        emitted = P.source.MER * P.source.duration * P.grains.proportion[g]
+        out[g] = load.sum() * (x[1] - x[0]) * (y[1] - y[0]) / emitted
+    return out
+
+
+def _with_emission(q, **em):
+    for j in range(q.grains.bins):
+        for key, v in em.items():
+            getattr(q.emission, key)[j] = v
+    return q
+
+
+_MASS_TOL = 1e-8   # epsilon of the test case
+
+
+@pytest.mark.parametrize("em", [
+    {},
+    dict(lower=2000.0),
+    dict(upper=8000.0, Suzuki_k=4.0),
+    dict(profile=1),
+    dict(profile=1, lower=3000.0, upper=7000.0),
+])
+def test_mass_conserved_for_emission_profiles(met, em):
+    # every emission profile deposits exactly the emitted mass (this caught
+    # the source normalisation per unit xi instead of z/H)
     set_num_threads(2)
+    r = ad.solve(_with_emission(_params(Nx_log2=4, Ny_log2=4), **em), met)
+    assert r.converged
+    assert np.allclose(_mass_ratio(r), 1.0, rtol=0, atol=_MASS_TOL)
 
-    def p(**em):
-        q = _params(Nx_log2=4, Ny_log2=4)
-        for j in range(2):
-            for key, v in em.items():
-                getattr(q.emission, key)[j] = v
-        return q
 
-    base = ad.solve(p(), met).C0_FT[0, 0, :].real
-    uni = ad.solve(p(profile=1), met).C0_FT[0, 0, :].real
-    assert np.allclose(uni, base, rtol=1e-9, atol=0)
-    for em in (dict(lower=2000.0), dict(upper=8000.0, Suzuki_k=4.0),
-               dict(profile=1, lower=3000.0, upper=7000.0)):
-        r = ad.solve(p(**em), met)
-        assert r.converged
-        assert np.allclose(r.C0_FT[0, 0, :].real, base, rtol=1e-8, atol=0)
+@pytest.mark.parametrize("solver", [
+    dict(upper_map="algebraic"),
+    pytest.param(dict(element_factor=0.0), marks=pytest.mark.xfail(
+        strict=True,
+        reason="single lower domain: standard_chop accepts the 1 mm series at "
+               "epsilon = 1e-8 while the deposit is 2.2e-6 short (right at 1e-12)")),
+    dict(emission_breakpoints=False),
+    dict(fft_tol=1e-4),
+    dict(Nx_log2=5, Ny_log2=5, grain_N_log2=[5, 3]),
+    dict(Nx_log2=5, Ny_log2=4),
+])
+def test_mass_conserved_for_solver_options(met, solver):
+    set_num_threads(2)
+    kw = dict(Nx_log2=4, Ny_log2=4)
+    kw.update(solver)
+    r = ad.solve(_params(**kw), met)
+    assert np.allclose(_mass_ratio(r), 1.0, rtol=0, atol=_MASS_TOL)
+
+
+def test_mass_conserved_by_derived_results(met):
+    set_num_threads(2)
+    r = ad.solve(_with_emission(_params(Nx_log2=4, Ny_log2=4), lower=2000.0), met)
+    for d in (r.change_MER(3.7e6), r.change_duration(1234.0),
+              r.change_grain_proportions([0.2, 0.8]), r.linear_interp(5, 5),
+              ad.refine(r, _with_emission(_params(Nx_log2=5, Ny_log2=5), lower=2000.0), met)):
+        assert np.allclose(_mass_ratio(d), 1.0, rtol=0, atol=_MASS_TOL)
 
 
 def test_element_layout():
@@ -337,3 +383,33 @@ def test_emission_breakpoints(met):
     with pytest.warns(ad.SolverConvergenceWarning):
         b = ad.solve(p(False), met)
     assert np.max(np.abs(a.C0_FT - b.C0_FT)) < 1e-4 * np.abs(a.C0_FT).max()
+
+
+@pytest.mark.parametrize("em, msg", [
+    (dict(upper=10500.0), "plume height"),
+    (dict(lower=4000.0, upper=4000.0), "larger than lower"),
+    (dict(profile=2), "profile"),
+])
+def test_emission_geometry_validated(met, em, msg):
+    with pytest.raises(ValueError, match=msg):
+        ad.solve(_with_emission(_params(Nx_log2=4, Ny_log2=4), **em), met)
+
+
+def test_source_normalisation_tag(met, tmp_path):
+    from ashdisperse.core.results import SOURCE_NORMALISATION
+    import xarray as xa
+    set_num_threads(2)
+    r = ad.solve(_with_emission(_params(Nx_log2=4, Ny_log2=4), lower=2000.0, profile=1), met)
+    f = tmp_path / "r.nc"
+    r.to_netcdf(str(f))
+    assert xa.load_dataset(f).attrs["source_normalisation"] == SOURCE_NORMALISATION
+    # a file without the tag predates the fix: warned, with the factors
+    ds = xa.load_dataset(f)
+    del ds.attrs["source_normalisation"]
+    old = tmp_path / "old.nc"
+    ds.to_netcdf(old)
+    with pytest.warns(UserWarning, match="normalised per unit z/H"):
+        ad.load_result(str(old))
+    fac = ad.legacy_normalisation_factors([2000.0, 0.0, 3000.0], [10000.0, 10000.0, 7000.0],
+                                          [0, 0, 1], 10000.0)
+    assert np.allclose(fac, [1.25, 1.0, 10000.0])

@@ -78,10 +78,12 @@ class EmissionParameters:
                 raise ValueError("In EmissionParameters: lower values must be non-negative")
             if (self.upper[j]<0):
                 raise ValueError("In EmissionParameters: upper values must be non-negative")
-            if (self.upper[j] - self.lower[j]<0):
+            if (self.upper[j] - self.lower[j]<=0):
                 raise ValueError("In EmissionParameters: upper values must be larger than lower values")
             if (self.Suzuki_k[j]<=0):
                 raise ValueError("In EmissionParameters: Suzuki_k values must be positive")
+            if (self.profile[j] != 0) and (self.profile[j] != 1):
+                raise ValueError("In EmissionParameters: profile must be 0 (Suzuki) or 1 (uniform)")
         return 1
 
     def from_values(self, lower, upper, profile, Suzuki_k):
