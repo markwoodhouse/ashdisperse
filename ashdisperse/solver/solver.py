@@ -296,34 +296,76 @@ def _axis_modes(Nx, Ny):
     return ii, jj, line
 
 
-@njit(
-    Tuple((int64[::1], int64[::1]))(complex128[:, :, ::1], float64, int64, int64),
-    cache=True,
-)
-def _adaptive_stops(conc_0_fft, fft_tol, Nx, Ny):
-    """Truncation indices from the axis modes (computed beforehand).
+@njit(cache=True)
+def _shell_modes(s, capX, capY, g, li, lj, lg, n):
+    """Append the interior modes of shell s, max(i, j) = s, of grain class g
+    to (li, lj, lg)[:n]: kx index i = 1 .. capX and pair index j = 1 .. capY
+    (rows j and Ny - 1 - j).  Returns the new length."""
+    if s <= capX:
+        for j in range(1, min(s, capY) + 1):
+            li[n] = s
+            lj[n] = j
+            lg[n] = g
+            n += 1
+    if s <= capY:
+        for i in range(1, min(s - 1, capX) + 1):
+            li[n] = i
+            lj[n] = s
+            lg[n] = g
+            n += 1
+    return n
 
-    Ystop[k]: first j along kx = 0 where the pair (j, Ny - 1 - j) is below
-    fft_tol.  Xstop[k]: first i along ky = 0 with 0 < |C| < fft_tol.  These
-    are the rules of the original single-pass loop, applied once all axis
-    modes are known, so the result does not depend on thread scheduling.
-    """
-    Ng = conc_0_fft.shape[2]
-    half_Ny = (Ny + 1) // 2
-    Xstop = (Nx // 2 + 1) * np.ones(Ng, dtype=np.int64)
-    Ystop = Ny // 2 * np.ones(Ng, dtype=np.int64)
+
+@njit(cache=True)
+def _shell_max(c, s, capX, capY, Ny):
+    """Largest |C0| on shell s (max(i, j) = s, pair index j), axis modes
+    included, of one grain class's coefficients c[j, i]."""
+    m = 0.0
+    if s <= capX:
+        for j in range(0, min(s, capY) + 1):
+            m = max(m, abs(c[j, s]), abs(c[Ny - 1 - j, s]))
+    if s <= capY:
+        for i in range(0, min(s - 1, capX) + 1):
+            m = max(m, abs(c[s, i]), abs(c[Ny - 1 - s, i]))
+    return m
+
+
+@njit(cache=True)
+def _shell_setup(capX, capY, Nx, Ny):
+    """Largest shell per grain class and the initial stopping state."""
+    Ng = capX.size
+    nI = Nx // 2
+    nJ = (Ny + 1) // 2 - 1
+    smax = np.empty(Ng, dtype=np.int64)
     for k in range(Ng):
-        for j in range(half_Ny):
-            j_upper = Ny - j - 1
-            if np.abs(conc_0_fft[j, 0, k]) < fft_tol and np.abs(conc_0_fft[j_upper, 0, k]) < fft_tol:
-                Ystop[k] = j
-                break
-        for i in range(Nx // 2 + 1):
-            a = np.abs(conc_0_fft[0, i, k])
-            if 0.0 < a < fft_tol:
-                Xstop[k] = i
-                break
-    return Xstop, Ystop
+        smax[k] = max(min(capX[k], nI), min(capY[k], nJ))
+    active = smax >= 1
+    run = np.zeros(Ng, dtype=np.int64)
+    return smax, active, run
+
+
+@njit(cache=True)
+def _shell_update(conc_0_fft, s, capX, capY, smax, active, run, fft_tol, window, Nx, Ny):
+    """Fourier truncation after shell s: a grain class stops after window
+    consecutive shells whose largest |C0| is below fft_tol.  Testing whole
+    shells, rather than stopping at the first small axis mode, keeps spectra
+    elongated off the axes (a plume at an angle to the grid) and spectra
+    that oscillate (same rule as the Fortran shell_stops)."""
+    nI = Nx // 2
+    nJ = (Ny + 1) // 2 - 1
+    for k in range(active.size):
+        if not active[k]:
+            continue
+        if s > smax[k]:
+            active[k] = False
+            continue
+        m = _shell_max(conc_0_fft[:, :, k], s, min(capX[k], nI), min(capY[k], nJ), Ny)
+        if m < fft_tol:
+            run[k] += 1
+        else:
+            run[k] = 0
+        if run[k] >= window or s >= smax[k]:
+            active[k] = False
 
 
 @njit(
@@ -342,10 +384,12 @@ def _adaptive_stops(conc_0_fft, fft_tol, Nx, Ny):
 def ade_ft_system(kx, ky, fxy_f, cheby, params, velocities):
     """Solve every retained Fourier mode for every grain class.
 
-    Two parallel passes make the result independent of thread scheduling:
-      1. modes on the kx = 0 and ky = 0 axes, which set the adaptive
-         truncation indices Xstop/Ystop (per grain);
-      2. interior modes, skipped beyond the truncation indices.
+    Two passes make the result independent of thread scheduling:
+      1. modes on the kx = 0 and ky = 0 axes (in parallel), which give the
+         start levels of the interior modes;
+      2. interior modes shell by shell, max(i, j) = s (each shell in
+         parallel), until fft_window consecutive shells have every |C0|
+         below fft_tol (per grain).
 
     Returns the ground and level coefficients and a mask (Ny, Nx/2+1, Ng)
     of modes whose vertical solve did not converge at the largest
@@ -390,41 +434,46 @@ def ade_ft_system(kx, ky, fxy_f, cheby, params, velocities):
         lev_up[j, i, k] = kup
         unconv[j, i, k] = (klo >= nlev) or (kup >= nlev)
 
-    Xstop, Ystop = _adaptive_stops(conc_0_fft, fft_tol, Nx, Ny)
-    for k in range(Ng):
-        Xstop[k] = min(Xstop[k], capX[k])
-        Ystop[k] = min(Ystop[k], capY[k])
-
-    # Pass 2: interior modes, in pairs (j, Ny - 1 - j) for j >= 1
+    # Pass 2: interior modes, in pairs (j, Ny - 1 - j) for j >= 1, shell by
+    # shell (max(i, j) = s) until fft_window shells are below fft_tol
     half_Ny = (Ny + 1) // 2
     nI = Nx // 2
     nJ = half_Ny - 1
-    N = nI * nJ * Ng
-    for idx in prange(N):
-        i = 1 + idx // (nJ * Ng)
-        j = 1 + (idx // Ng) % nJ
-        k = Ng - 1 - (idx % Ng)  # coarse-to-fine order spreads the work
-        j_upper = Ny - j - 1
+    window = params.solver.fft_window
+    smax, active, run = _shell_setup(capX, capY, Nx, Ny)
+    li = np.empty(max(1, nI * nJ * Ng), dtype=np.int64)
+    lj = np.empty_like(li)
+    lg = np.empty_like(li)
+    s = 0
+    while active.any():
+        s += 1
+        n = 0
+        for k in range(Ng):
+            if active[k] and s <= smax[k]:
+                n = _shell_modes(s, min(capX[k], nI), min(capY[k], nJ), k, li, lj, lg, n)
+        for idx in prange(n):
+            i = li[idx]
+            j = lj[idx]
+            k = lg[idx]
+            j_upper = Ny - j - 1
 
-        if (i > Xstop[k]) or (j > Ystop[k]):
-            continue  # arrays are zero-initialised
-
-        c0, cz, klo, kup = ade_mode_solve_grain_from(
-            k, kx[i], ky[j], fxy_f[j, i, k], cheby, params, velocities,
-            _start_level(lev_lo, j, i, k, Ny), _start_level(lev_up, j, i, k, Ny),
-        )
-        conc_0_fft[j, i, k] = c0
-        conc_z_fft[j, i, :, k] = cz
-        unconv[j, i, k] = (klo >= nlev) or (kup >= nlev)
-
-        if j_upper != j:
             c0, cz, klo, kup = ade_mode_solve_grain_from(
-                k, kx[i], ky[j_upper], fxy_f[j_upper, i, k], cheby, params, velocities,
-                _start_level(lev_lo, j_upper, i, k, Ny), _start_level(lev_up, j_upper, i, k, Ny),
+                k, kx[i], ky[j], fxy_f[j, i, k], cheby, params, velocities,
+                _start_level(lev_lo, j, i, k, Ny), _start_level(lev_up, j, i, k, Ny),
             )
-            conc_0_fft[j_upper, i, k] = c0
-            conc_z_fft[j_upper, i, :, k] = cz
-            unconv[j_upper, i, k] = (klo >= nlev) or (kup >= nlev)
+            conc_0_fft[j, i, k] = c0
+            conc_z_fft[j, i, :, k] = cz
+            unconv[j, i, k] = (klo >= nlev) or (kup >= nlev)
+
+            if j_upper != j:
+                c0, cz, klo, kup = ade_mode_solve_grain_from(
+                    k, kx[i], ky[j_upper], fxy_f[j_upper, i, k], cheby, params, velocities,
+                    _start_level(lev_lo, j_upper, i, k, Ny), _start_level(lev_up, j_upper, i, k, Ny),
+                )
+                conc_0_fft[j_upper, i, k] = c0
+                conc_z_fft[j_upper, i, :, k] = cz
+                unconv[j_upper, i, k] = (klo >= nlev) or (kup >= nlev)
+        _shell_update(conc_0_fft, s, capX, capY, smax, active, run, fft_tol, window, Nx, Ny)
 
     return conc_0_fft, conc_z_fft, unconv
 
@@ -496,53 +545,58 @@ def ade_ft_refine(conc_0_fft_old, conc_z_fft_old, unconv_old, kx, ky, fxy_f, che
         lev_up[j, i, k] = kup
         unconv[j, i, k] = (klo >= nlev) or (kup >= nlev)
 
-    Xstop, Ystop = _adaptive_stops(conc_0_fft, fft_tol, Nx, Ny)
-    for k in range(Ng):
-        Xstop[k] = min(Xstop[k], capX[k])
-        Ystop[k] = min(Ystop[k], capY[k])
-
+    # interior modes shell by shell, as in ade_ft_system
     nI = half_Nx
     nJ = half_Ny - 1
-    N_total = nI * nJ * Ng
-    for idx in prange(N_total):
-        i = 1 + idx // (nJ * Ng)
-        j = 1 + (idx // Ng) % nJ
-        k = Ng - 1 - (idx % Ng)
-        j_upper = Ny - j - 1
-        j_upper_old = Ny_old - j - 1
+    window = params.solver.fft_window
+    smax, active, run = _shell_setup(capX, capY, Nx, Ny)
+    li = np.empty(max(1, nI * nJ * Ng), dtype=np.int64)
+    lj = np.empty_like(li)
+    lg = np.empty_like(li)
+    s = 0
+    while active.any():
+        s += 1
+        n = 0
+        for k in range(Ng):
+            if active[k] and s <= smax[k]:
+                n = _shell_modes(s, min(capX[k], nI), min(capY[k], nJ), k, li, lj, lg, n)
+        for idx in prange(n):
+            i = li[idx]
+            j = lj[idx]
+            k = lg[idx]
+            j_upper = Ny - j - 1
+            j_upper_old = Ny_old - j - 1
 
-        if (i > Xstop[k]) or (j > Ystop[k]):
-            continue
+            use_old = False
+            if (not full) and (i < half_Nx_old) and (j < half_Ny_old):
+                if np.abs(conc_0_fft_old[j, i, k]) >= fft_tol:
+                    use_old = True
 
-        use_old = False
-        if (not full) and (i < half_Nx_old) and (j < half_Ny_old):
-            if np.abs(conc_0_fft_old[j, i, k]) >= fft_tol:
-                use_old = True
-
-        if use_old:
-            conc_0_fft[j, i, k] = conc_0_fft_old[j, i, k]
-            conc_z_fft[j, i, :, k] = conc_z_fft_old[j, i, :, k]
-            unconv[j, i, k] = unconv_old[j, i, k]
-            if j_upper != j:
-                conc_0_fft[j_upper, i, k] = conc_0_fft_old[j_upper_old, i, k]
-                conc_z_fft[j_upper, i, :, k] = conc_z_fft_old[j_upper_old, i, :, k]
-                unconv[j_upper, i, k] = unconv_old[j_upper_old, i, k]
-        else:
-            c0, cz, klo, kup = ade_mode_solve_grain_from(
-                k, kx[i], ky[j], fxy_f[j, i, k], cheby, params, velocities,
-                _start_level(lev_lo, j, i, k, Ny), _start_level(lev_up, j, i, k, Ny),
-            )
-            conc_0_fft[j, i, k] = c0
-            conc_z_fft[j, i, :, k] = cz
-            unconv[j, i, k] = (klo >= nlev) or (kup >= nlev)
-            if j_upper != j:
+            if use_old:
+                conc_0_fft[j, i, k] = conc_0_fft_old[j, i, k]
+                conc_z_fft[j, i, :, k] = conc_z_fft_old[j, i, :, k]
+                unconv[j, i, k] = unconv_old[j, i, k]
+                if j_upper != j:
+                    conc_0_fft[j_upper, i, k] = conc_0_fft_old[j_upper_old, i, k]
+                    conc_z_fft[j_upper, i, :, k] = conc_z_fft_old[j_upper_old, i, :, k]
+                    unconv[j_upper, i, k] = unconv_old[j_upper_old, i, k]
+            else:
                 c0, cz, klo, kup = ade_mode_solve_grain_from(
-                    k, kx[i], ky[j_upper], fxy_f[j_upper, i, k], cheby, params, velocities,
-                    _start_level(lev_lo, j_upper, i, k, Ny), _start_level(lev_up, j_upper, i, k, Ny),
+                    k, kx[i], ky[j], fxy_f[j, i, k], cheby, params, velocities,
+                    _start_level(lev_lo, j, i, k, Ny), _start_level(lev_up, j, i, k, Ny),
                 )
-                conc_0_fft[j_upper, i, k] = c0
-                conc_z_fft[j_upper, i, :, k] = cz
-                unconv[j_upper, i, k] = (klo >= nlev) or (kup >= nlev)
+                conc_0_fft[j, i, k] = c0
+                conc_z_fft[j, i, :, k] = cz
+                unconv[j, i, k] = (klo >= nlev) or (kup >= nlev)
+                if j_upper != j:
+                    c0, cz, klo, kup = ade_mode_solve_grain_from(
+                        k, kx[i], ky[j_upper], fxy_f[j_upper, i, k], cheby, params, velocities,
+                        _start_level(lev_lo, j_upper, i, k, Ny), _start_level(lev_up, j_upper, i, k, Ny),
+                    )
+                    conc_0_fft[j_upper, i, k] = c0
+                    conc_z_fft[j_upper, i, :, k] = cz
+                    unconv[j_upper, i, k] = (klo >= nlev) or (kup >= nlev)
+        _shell_update(conc_0_fft, s, capX, capY, smax, active, run, fft_tol, window, Nx, Ny)
 
     return conc_0_fft, conc_z_fft, unconv
 

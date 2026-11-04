@@ -33,6 +33,13 @@ All notable changes to this project will be documented in this file.
   result deposits the emitted mass.  The tests run with NUMBA_BOUNDSCHECK=1.
 
 ### Changed
+- Fourier truncation: the interior modes are solved shell by shell,
+  max(i, j) = s, until `[solver] fft_window` (default 4) consecutive shells are
+  below `fft_tol`.  The previous rule stopped at the first axis mode below
+  `fft_tol` and dropped spectra lying off the axes (a plume at an angle to the
+  grid): up to 70% error in fine classes at fft_tol = 1e-6, 9e-8 at the
+  default 1e-10.  Solves at the default tolerance take ~13% (128²) to ~33%
+  (256²) longer, all of it in modes the old rule wrongly dropped.
 - Emission profiles must have upper > lower and upper <= PlumeHeight, and a
   profile of 0 or 1; these were not checked (upper > H silently lost mass,
   lower = upper divided by zero).

@@ -15,6 +15,7 @@ solver_spec["Ny_log2"] = int64  # log2 of number of points in y
 solver_spec["epsilon"] = float64  # tolerance for converged spectral series
 solver_spec["plateau_factor"] = float64  # factor above noise plateau to treat as meaningful (e.g. 10 for conservative, 3 for aggressive)
 solver_spec["fft_tol"] = float64  # tolerance for fft terms
+solver_spec["fft_window"] = int64  # truncate after this many shells below fft_tol
 solver_spec["meps"] = float64  # Machine epsilon
 solver_spec["met_cheb_N"] = int64  # points for Chebyshev smoothing of met profiles
 solver_spec["z_top"] = float64  # altitude (m) above which met profiles are held constant
@@ -44,6 +45,7 @@ class SolverParameters:
         element_factor=30.0,
         upper_map_exponential=True,
         emission_breakpoints=True,
+        fft_window=4,
     ):
         self.meps = np.finfo(np.float64).eps
 
@@ -59,6 +61,10 @@ class SolverParameters:
         self.epsilon = np.float64(epsilon)
         self.plateau_factor = np.float64(plateau_factor)
         self.fft_tol = np.float64(fft_tol)
+        # Fourier truncation: the interior modes are solved shell by shell,
+        # max(i, j) = s, and a grain class stops after fft_window
+        # consecutive shells whose largest |C0| is below fft_tol.
+        self.fft_window = np.int64(fft_window)
 
         # Met profiles (winds, settling speed) enter the vertical ODEs as
         # coefficients.  They are represented by a Chebyshev interpolant on
@@ -133,6 +139,8 @@ class SolverParameters:
             raise ValueError("In SolverParameters, must have Nx_log2>0")
         if self.Ny_log2 < 0:
             raise ValueError("In SolverParameters, must have Ny_log2>0")
+        if self.fft_window < 1:
+            raise ValueError("In SolverParameters, must have fft_window >= 1")
         if self.epsilon < 0:
             raise ValueError("In SolverParameters, must have epsilon>0")
         if self.plateau_factor < 1:
@@ -203,6 +211,7 @@ class SolverParameters:
         print("  Tolerance for Chebyshev series, epsilon = ", self.epsilon)
         print("  Noise plateau factor for Chebyshev series, plateau_factor = ", self.plateau_factor)
         print("  Tolerance for FFT terms, fft_tol = ", self.fft_tol)
+        print("  Shells below fft_tol before truncating, fft_window = ", self.fft_window)
         print("  Chebyshev points for met profiles, met_cheb_N = ", self.met_cheb_N)
         print("  Met profiles held constant above z_top (m) = ", self.z_top)
         print("  Upper-domain map factor, upper_map_factor = ", self.upper_map_factor)
@@ -247,6 +256,7 @@ def _solver_dict(p):
         'epsilon': float(p.epsilon),
         'plateau_factor': float(p.plateau_factor),
         'fft_tol': float(p.fft_tol),
+        'fft_window': int(p.fft_window),
         'met_cheb_N': int(p.met_cheb_N),
         'z_top': float(p.z_top),
         'upper_map_factor': float(p.upper_map_factor),
@@ -267,6 +277,7 @@ def _solver_params_equal(p1: SolverParameters, p2: SolverParameters) -> bool:
         (p1.epsilon == p2.epsilon) and
         (p1.plateau_factor == p2.plateau_factor) and
         (p1.fft_tol == p2.fft_tol) and
+        (p1.fft_window == p2.fft_window) and
         (p1.met_cheb_N == p2.met_cheb_N) and
         (p1.z_top == p2.z_top) and
         (p1.upper_map_factor == p2.upper_map_factor) and

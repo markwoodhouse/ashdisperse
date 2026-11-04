@@ -59,7 +59,7 @@ def test_solution_is_finite_and_conserves_mass(met):
 
 def test_reproducible_across_threads_with_truncation(met):
     # a large fft_tol makes the adaptive truncation skip many modes
-    kw = dict(Nx_log2=6, Ny_log2=6, fft_tol=1e-6)
+    kw = dict(Nx_log2=6, Ny_log2=6, fft_tol=1e-4)
     r1 = _solve(met, 1, **kw)
     assert np.any(r1.C0_FT == 0), "test needs truncation to be active"
     for threads in (2, 4):
@@ -413,3 +413,48 @@ def test_source_normalisation_tag(met, tmp_path):
     fac = ad.legacy_normalisation_factors([2000.0, 0.0, 3000.0], [10000.0, 10000.0, 7000.0],
                                           [0, 0, 1], 10000.0)
     assert np.allclose(fac, [1.25, 1.0, 10000.0])
+
+
+def test_fft_truncation_keeps_off_axis_spectrum(met):
+    # Fine grains in the veering wind: the spectrum lies along a ridge off
+    # the kx and ky axes.  Truncating where the axis modes first drop below
+    # fft_tol lost 19% of the 30 um ground concentration at fft_tol = 1e-6
+    # (same case as the Fortran test); the shell test keeps it.
+    set_num_threads(2)
+    g = dict(diameter=[3e-5, 7e-5], density=[2400.0, 2200.0])
+    a = ad.solve(_params(Nx_log2=6, Ny_log2=6, fft_tol=1e-6, grains=g), met)
+    b = ad.solve(_params(Nx_log2=6, Ny_log2=6, fft_tol=0.0, grains=g), met)
+    for k in range(2):
+        fa = np.fft.irfft2(a.C0_FT[:, :, k], s=(64, 64))
+        fb = np.fft.irfft2(b.C0_FT[:, :, k], s=(64, 64))
+        assert np.abs(fa - fb).max() < 1e-6 * np.abs(fb).max()
+
+
+def _first_stop(c, window, tol=1e-6):
+    from ashdisperse.solver.solver import _shell_setup, _shell_update
+    Ny = c.shape[0]
+    Nx = 2 * (c.shape[1] - 1)
+    capX = np.array([Nx // 2])
+    capY = np.array([Ny // 2 - 1])
+    smax, active, run = _shell_setup(capX, capY, Nx, Ny)
+    for s in range(1, smax[0] + 1):
+        _shell_update(c, s, capX, capY, smax, active, run, tol, window, Nx, Ny)
+        if not active[0]:
+            return s, smax[0]
+    return None, smax[0]
+
+
+def test_fft_shell_stopping_rule():
+    Ny, Nx = 32, 32
+    i = np.arange(Nx // 2 + 1)[None, :]
+    jp = np.minimum(np.arange(Ny), Ny - 1 - np.arange(Ny))[:, None]   # pair index
+    # a ridge along i = j, below 1e-6 on both axes from index 3: kept to the end
+    c = (1e-3 * np.exp(-((i - jp) ** 2.0)) * np.exp(-0.1 * i) + 1e-14).astype(np.complex128)[:, :, None]
+    assert np.abs(c[0, 3:, 0]).max() < 1e-6 and np.abs(c[3:Ny // 2, 0, 0]).max() < 1e-6
+    stop, smax = _first_stop(c, 4)
+    assert stop == smax
+    # isotropic decay below 1e-6 from shell 7, with one empty shell at s = 4
+    sh = np.maximum(i, jp)
+    c = (1e-3 * np.exp(-1.0 * sh) * (sh != 4) + 1e-14).astype(np.complex128)[:, :, None]
+    assert _first_stop(c, 1)[0] == 4       # one shell: stops at the zero
+    assert _first_stop(c, 4)[0] == 7 + 3   # window of 4: the tail from s = 7
