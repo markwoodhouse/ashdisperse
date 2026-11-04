@@ -29,6 +29,11 @@ All notable changes to this project will be documented in this file.
   ends of the emission profile inside the plume, as in the Fortran code.
   Profiles that end inside the plume now converge (they were unconverged at
   N = 256 and ~7x slower).
+- `[physical] Kappa_v_z`, `Kappa_v_factor`: height profile of the vertical
+  diffusivity, Kappa_v(z) = Kappa_v * factor(z) (linear in z, constant beyond
+  the ends, smoothed like the met profiles).  Without it results are
+  unchanged bit for bit.  `PhysicalParameters.set_Kappa_v_profile(z, factor)`,
+  `update_parameters(..., Kappa_v_profile=(z, factor))`.
 - Mass-balance tests: every emission profile, solver option and derived
   result deposits the emitted mass.  The tests run with NUMBA_BOUNDSCHECK=1.
 

@@ -888,6 +888,11 @@ class AshDisperseResult:
             g=da.g,
             mu=da.mu,
         )
+        if "Kappa_v_z" in da.attrs:
+            p.physical.set_Kappa_v_profile(
+                np.atleast_1d(np.asarray(da.Kappa_v_z, dtype=np.float64)),
+                np.atleast_1d(np.asarray(da.Kappa_v_factor, dtype=np.float64)),
+            )
 
         p.met = MetParameters(da.U_scale, np.atleast_1d(da.Ws_scale))
 
@@ -1058,6 +1063,10 @@ class AshDisperseResult:
                 Suzuki_k=list(self.params.emission.Suzuki_k),
                 Kappa_h=self.params.physical.Kappa_h,
                 Kappa_v=self.params.physical.Kappa_v,
+                **({} if self.params.physical.Kappa_v_z.size == 0 else dict(
+                    Kappa_v_z=list(self.params.physical.Kappa_v_z),
+                    Kappa_v_factor=list(self.params.physical.Kappa_v_factor),
+                )),
                 g=self.params.physical.g,
                 mu=self.params.physical.mu,
                 U_scale=self.params.met.U_scale,

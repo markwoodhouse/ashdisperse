@@ -143,6 +143,7 @@ def copy_parameters(A):
     new_A.physical = PhysicalParameters(
         A.physical.Kappa_h, A.physical.Kappa_v, A.physical.g, A.physical.mu
     )
+    new_A.physical.set_Kappa_v_profile(A.physical.Kappa_v_z, A.physical.Kappa_v_factor)
     if A.met is not None:
         new_A.met = MetParameters(A.met.U_scale, A.met.Ws_scale)
     if A.model is not None:
@@ -202,6 +203,7 @@ def update_parameters(
     upper_map=None,
     emission_breakpoints=None,
     fft_window=None,
+    Kappa_v_profile=None,
 ):
 
     # solver
@@ -231,6 +233,12 @@ def update_parameters(
         A.solver.emission_breakpoints = bool(emission_breakpoints)
     if fft_window is not None:
         A.solver.fft_window = int(fft_window)
+    if Kappa_v_profile is not None:
+        # (z, factor): Kappa_v(z) = Kappa_v * factor(z); ([], []) for constant
+        A.physical.set_Kappa_v_profile(
+            np.array(Kappa_v_profile[0], dtype=np.float64),
+            np.array(Kappa_v_profile[1], dtype=np.float64),
+        )
     if element_factor is not None:
         A.solver.element_factor = element_factor
     if grain_N_log2 is not None:
@@ -514,6 +522,10 @@ def parameters_from_dict(paramset: dict) -> Parameters:
         Kappa_v=paramset["physical"]["Kappa_v"],
         g=paramset["physical"]["g"],
         mu=paramset["physical"]["mu"]
+    )
+    params.physical.set_Kappa_v_profile(
+        np.array(paramset["physical"].get("Kappa_v_z", []), dtype=np.float64),
+        np.array(paramset["physical"].get("Kappa_v_factor", []), dtype=np.float64),
     )
 
     params.output = OutputParameters(

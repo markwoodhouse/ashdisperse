@@ -458,3 +458,64 @@ def test_fft_shell_stopping_rule():
     c = (1e-3 * np.exp(-1.0 * sh) * (sh != 4) + 1e-14).astype(np.complex128)[:, :, None]
     assert _first_stop(c, 1)[0] == 4       # one shell: stops at the zero
     assert _first_stop(c, 4)[0] == 7 + 3   # window of 4: the tail from s = 7
+
+
+def _kv_params(z=None, f=None, **kw):
+    q = _params(**kw)
+    if z is not None:
+        q.physical.set_Kappa_v_profile(np.array(z, dtype=np.float64), np.array(f, dtype=np.float64))
+    return q
+
+
+# boundary-layer-like profile: 5x Kappa_v below 1 km, 1x above 2.5 km
+_BL = ([0.0, 1000.0, 2500.0, 40000.0], [5.0, 5.0, 1.0, 1.0])
+
+
+def test_kappa_v_constant_factor_equals_scaled_kappa_v(met):
+    # a constant factor c is Kappa_v -> c Kappa_v
+    set_num_threads(2)
+    a = ad.solve(_kv_params([0.0, 40000.0], [2.0, 2.0], Nx_log2=4, Ny_log2=4), met)
+    q = _params(Nx_log2=4, Ny_log2=4)
+    q.physical.Kappa_v = 20.0
+    b = ad.solve(q, met)
+    assert np.array_equal(a.params.model.xScale, b.params.model.xScale)
+    assert np.max(np.abs(a.C0_FT - b.C0_FT)) < 1e-7 * np.abs(b.C0_FT).max()
+    assert np.max(np.abs(a.Cz_FT - b.Cz_FT)) < 1e-7 * np.abs(b.Cz_FT).max()
+
+
+def test_kappa_v_profile_consistent(met):
+    # a height-varying profile: mass conserved, converged, the same with
+    # both upper maps and with a tightly converged single lower domain, and
+    # different from constant Kappa_v
+    # (Tolerance 1e-6, not epsilon: the 1 mm deposit is 8.6e-8 short at both
+    # epsilon = 1e-8 and 1e-10, the vertical series being accepted at N = 256
+    # while the interface fluxes, which use derivatives, are less accurate;
+    # epsilon = 1e-12 with N <= 512 gives 5e-15.  See the element_factor = 0
+    # case of test_mass_conserved_for_solver_options.)
+    set_num_threads(2)
+    kw = dict(Nx_log2=4, Ny_log2=4)
+    r = ad.solve(_kv_params(*_BL, **kw), met)
+    assert r.converged
+    assert np.allclose(_mass_ratio(r), 1.0, rtol=0, atol=1e-6)
+    s = np.abs(r.Cz_FT).max()
+    alg = ad.solve(_kv_params(*_BL, upper_map="algebraic", **kw), met)
+    assert np.max(np.abs(alg.Cz_FT - r.Cz_FT)) < 1e-7 * s
+    ref = ad.solve(_kv_params(*_BL, element_factor=0.0, epsilon=1e-12, maxN_log2=9, **kw), met)
+    assert np.allclose(_mass_ratio(ref), 1.0, rtol=0, atol=_MASS_TOL)
+    assert np.max(np.abs(ref.Cz_FT - r.Cz_FT)) < 1e-6 * s
+    const = ad.solve(_params(**kw), met)
+    # (coarse grains: settling dominates, the profile changes Cz by ~8e-4)
+    assert np.max(np.abs(const.Cz_FT - r.Cz_FT)) > 1e-4 * s
+
+
+def test_kappa_v_profile_parameter_file_roundtrip(tmp_path, met):
+    from ashdisperse.params import load_parameters, save_parameters
+    p = _kv_params(*_BL)
+    f = tmp_path / "p.toml"
+    save_parameters(p, file=str(f))
+    q = load_parameters(str(f))
+    assert np.array_equal(q.physical.Kappa_v_z, _BL[0]) and np.array_equal(q.physical.Kappa_v_factor, _BL[1])
+    with pytest.raises(ValueError, match="increasing"):
+        ad.solve(_kv_params([0.0, 0.0], [1.0, 1.0]), met)
+    with pytest.raises(ValueError, match="positive"):
+        ad.solve(_kv_params([0.0, 1000.0], [1.0, 0.0]), met)

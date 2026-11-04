@@ -24,6 +24,10 @@ Vel_spec["U"] = float64[:, :, :, ::1]
 Vel_spec["V"] = float64[:, :, :, ::1]
 Vel_spec["Ws"] = float64[:, :, :, ::1]
 Vel_spec["dWs"] = float64[:, :, :, ::1]
+# vertical-diffusivity shape Kappa_v(z)/Kappa_v and its derivative in z/H
+# (1 and 0 without a profile), structured as Ws
+Vel_spec["Kf"] = float64[:, :, :, ::1]
+Vel_spec["dKf"] = float64[:, :, :, ::1]
 Vel_spec["ell"] = float64[::1]  # upper-domain map scale for each grain class
 Vel_spec["Cheb_upper"] = complex128[:, :, ::1]  # (grain, output z > H, maxN)
 # Lower-domain spectral elements (see element_breakpoints)
@@ -35,6 +39,8 @@ Vel_spec["el_U"] = float64[:, :, :, ::1]
 Vel_spec["el_V"] = float64[:, :, :, ::1]
 Vel_spec["el_Ws"] = float64[:, :, :, ::1]
 Vel_spec["el_dWs"] = float64[:, :, :, ::1]  # d Ws / d(z/H)
+Vel_spec["el_Kf"] = float64[:, :, :, ::1]
+Vel_spec["el_dKf"] = float64[:, :, :, ::1]  # d Kf / d(z/H)
 
 # Largest layer-element thickness (z/H); fine grains are split into thirds.
 ELEMENT_MAX_FRACTION = 1.0 / 3.0
@@ -216,6 +222,8 @@ class VelocityContainer:
         self.V = -999 * np.ones((maxN, 2, chebIts, bins), dtype=np.float64)
         self.Ws = -999 * np.ones((maxN, 2, chebIts, bins), dtype=np.float64)
         self.dWs = -999 * np.ones((maxN, 2, chebIts, bins), dtype=np.float64)
+        self.Kf = np.ones((maxN, 2, chebIts, bins), dtype=np.float64)
+        self.dKf = np.zeros((maxN, 2, chebIts, bins), dtype=np.float64)
 
         minN_log2 = parameters.solver.minN_log2
         U_scale = parameters.met.U_scale
@@ -250,6 +258,16 @@ class VelocityContainer:
         cV_u = cheb_fit(np.ascontiguousarray(Met.wind_V_array(zu_ref, U_scale)))
         Ws_u = Met.settling_speed_array(parameters, zu_ref, Ws_scale)
 
+        # Vertical-diffusivity shape, smoothed like the met profiles (lower
+        # fit in x, upper fit in xr; both interpolate at z = H, so the shape
+        # is continuous there).  Without a profile it is exactly 1.
+        has_K = parameters.physical.has_Kappa_v_profile()
+        cK_l = cheb_fit(np.ascontiguousarray(parameters.physical.Kappa_v_shape(zl)))
+        cdK_l = cheb_deriv(cK_l)
+        cK_u = cheb_fit(np.ascontiguousarray(parameters.physical.Kappa_v_shape(zu_ref)))
+        cdK_u = cheb_deriv(cK_u)
+        K_H = parameters.physical.Kappa_v_shape(np.array([H]))[0] if has_K else 1.0
+
         # Upper domain: z/H = 1 - ell log((1 - x)/2) (exponential, default)
         # or z/H = 1 + ell (1 + x) / (1 - x) (algebraic), one ell per grain.
         # Above the plume, concentration decays over the settling-diffusion
@@ -257,11 +275,12 @@ class VelocityContainer:
         # map to that length clusters collocation points where the solution
         # varies.  Algebraic with ell = 1 is the original map z = 2H / (1 - x).
         expmap = parameters.solver.upper_map_exponential
-        self.ell = upper_map_scales(parameters, Ws_l[M - 1, :])
+        # (the settling-diffusion length uses the diffusivity at z = H)
+        self.ell = upper_map_scales(parameters, Ws_l[M - 1, :] / K_H)
 
         # Lower-domain elements: met coefficients at the element nodes,
         # evaluated from the same smoothed profiles as the single domain.
-        delta = settling_lengths(parameters, Ws_l[M - 1, :])
+        delta = settling_lengths(parameters, Ws_l[M - 1, :] / K_H)
         self.n_el, self.bps = element_breakpoints(parameters, delta)
         n_max = np.max(self.n_el)
         self.el_z = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
@@ -269,6 +288,8 @@ class VelocityContainer:
         self.el_V = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
         self.el_Ws = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
         self.el_dWs = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
+        self.el_Kf = np.ones((maxN, n_max, chebIts, bins), dtype=np.float64)
+        self.el_dKf = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
         for ig in range(bins):
             if self.n_el[ig] == 1:
                 continue
@@ -287,6 +308,9 @@ class VelocityContainer:
                     self.el_V[:N, e, k, ig] = cheb_eval(cV_l, xr)
                     self.el_Ws[:N, e, k, ig] = cheb_eval(cW, xr)
                     self.el_dWs[:N, e, k, ig] = 2.0 * cheb_eval(cdW, xr)
+                    if has_K:
+                        self.el_Kf[:N, e, k, ig] = cheb_eval(cK_l, xr)
+                        self.el_dKf[:N, e, k, ig] = 2.0 * cheb_eval(cdK_l, xr)
 
         for k in range(0, chebIts):
             N = 2 ** (k + minN_log2)
@@ -330,6 +354,9 @@ class VelocityContainer:
                 self.Ws[:N, 0, k, ig] = cheb_eval(cW_l, xl)
                 # d/dz (dimensionless z/H) = 2 d/dx in the lower domain
                 self.dWs[:N, 0, k, ig] = 2.0 * cheb_eval(cdW_l, xl)
+                if has_K:
+                    self.Kf[:N, 0, k, ig] = cheb_eval(cK_l, xl)
+                    self.dKf[:N, 0, k, ig] = 2.0 * cheb_eval(cdK_l, xl)
 
                 # computational x -> z/H -> reference coordinate xr
                 if expmap:
@@ -345,6 +372,9 @@ class VelocityContainer:
                 self.dWs[: N - 1, 1, k, ig] = 0.5 * (1 - xr) ** 2 * cheb_eval(
                     cdW_u, xr
                 )
+                if has_K:
+                    self.Kf[: N - 1, 1, k, ig] = cheb_eval(cK_u, xr)
+                    self.dKf[: N - 1, 1, k, ig] = 0.5 * (1 - xr) ** 2 * cheb_eval(cdK_u, xr)
 
             # Chebyshev polynomials at the output altitudes above the plume
             if expmap:

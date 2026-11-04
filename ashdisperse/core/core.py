@@ -86,11 +86,14 @@ def LowerODE_from(kx, ky, fxy_ij, grain_i, cheby, parameters, velocities, k_star
 
         # Coefficients read straight from the (dimensionless) velocity
         # container in one pass, without per-mode copies or temporaries.
-        c2 = np.full(N, 4.0 * rPe * Vratio / R, dtype=np.float64)
+        # d/dz(a Kf C' + Ws C): c2 = 4 a Kf, c1 = 2 (Ws + a dKf), a = rPe Vratio / R
+        a_diff = rPe * Vratio / R
+        c2 = np.empty(N, dtype=np.float64)
         c1 = np.empty(N, dtype=np.float64)
         c0 = np.empty(N, dtype=np.complex128)
         for r in range(N):
-            c1[r] = 2.0 * velocities.Ws[r, 0, k, grain_i]
+            c2[r] = 4.0 * rPe * Vratio / R * velocities.Kf[r, 0, k, grain_i]
+            c1[r] = 2.0 * (velocities.Ws[r, 0, k, grain_i] + a_diff * velocities.dKf[r, 0, k, grain_i])
             c0[r] = complex(
                 velocities.dWs[r, 0, k, grain_i] + kk,
                 -pi * (kxL * velocities.U[r, 0, k, 0] + kyL * velocities.V[r, 0, k, 0]),
@@ -194,15 +197,16 @@ def UpperODE_from(kx, ky, grain_i, cheby, parameters, velocities, k_start):
         c1 = np.zeros(N, dtype=np.float64)
         c0 = np.zeros(N, dtype=np.complex128)
         for r in range(N - 1):
+            # a Kf C_zz + (Ws + a dKf) C_z, with d/dz = J d/dx, d2/dz2 = J^2 d2/dx2 + J' d/dx
             omx = 1.0 - x[r]
+            Kf = velocities.Kf[r, 1, k, grain_i]
+            Wk = velocities.Ws[r, 1, k, grain_i] + a_diff * velocities.dKf[r, 1, k, grain_i]
             if expmap:
-                c2[r] = omx * omx / (ell * ell) * a_diff
-                c1[r] = omx / ell * velocities.Ws[r, 1, k, grain_i] - omx * a_diff / (ell * ell)
+                c2[r] = omx * omx / (ell * ell) * a_diff * Kf
+                c1[r] = omx / ell * Wk - Kf * (omx * a_diff / (ell * ell))
             else:
-                c2[r] = omx ** 4 / (4 * ell * ell) * a_diff
-                c1[r] = omx * omx / (2 * ell) * (
-                    velocities.Ws[r, 1, k, grain_i] - omx * a_diff / ell
-                )
+                c2[r] = omx ** 4 / (4 * ell * ell) * a_diff * Kf
+                c1[r] = omx * omx / (2 * ell) * (Wk - Kf * (omx * a_diff / ell))
             c0[r] = complex(
                 velocities.dWs[r, 1, k, grain_i] + kk,
                 -pi * (kxL * velocities.U[r, 1, k, grain_i] + kyL * velocities.V[r, 1, k, grain_i]),
@@ -387,8 +391,8 @@ def LowerElements(kx, ky, fxy_ij, grain_i, cheby, parameters, velocities, k_star
             V = velocities.el_V[:N, e, k, grain_i]
             Ws = velocities.el_Ws[:N, e, k, grain_i]
             dWs = velocities.el_dWs[:N, e, k, grain_i]
-            c2 = a_diff / (J * J) * np.ones(N, dtype=np.float64)
-            c1 = Ws / J
+            c2 = a_diff / (J * J) * velocities.el_Kf[:N, e, k, grain_i]
+            c1 = (Ws + a_diff * velocities.el_dKf[:N, e, k, grain_i]) / J
             c0 = -1j * pi * (kx / Lx * U + ky / Ly * V) + dWs + kk
             L = assemble_operator(c2, np.ascontiguousarray(c1), c0, Tn, dTn, d2Tn)
             b = np.zeros((3, N), dtype=np.complex128)  # one right-hand side per row
