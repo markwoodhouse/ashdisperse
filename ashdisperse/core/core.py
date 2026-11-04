@@ -345,8 +345,8 @@ def LowerElements(kx, ky, fxy_ij, grain_i, cheby, parameters, velocities, k_star
     individual homogeneous solutions contain settling layers that the sum
     does not), and only unresolved elements are refined.
 
-    Returns combined coefficients (3, maxN), the number of coefficients of
-    each element, the interface values (3) and the lowest level used; the
+    Returns combined coefficients (E, maxN), the number of coefficients of
+    each element, the interface values (E) and the lowest level used; the
     level is cheby.N.size if an element did not converge at the largest N.
     """
     pi = np.pi
@@ -362,17 +362,17 @@ def LowerElements(kx, ky, fxy_ij, grain_i, cheby, parameters, velocities, k_star
     a_diff = rPe * Vratio / R
     kk = -pi * pi * rPe / Vratio * ((kx / Lx) ** 2 + (ky / Ly) ** 2)
 
-    raw = np.zeros((3, 3, maxN), dtype=np.complex128)  # (element, column, coeff)
-    comb = np.zeros((3, maxN), dtype=np.complex128)
-    sizes = np.zeros(3, dtype=np.int64)
-    Js = np.zeros(3, dtype=np.float64)
-    ks = np.zeros(3, dtype=np.int64)
-    need = np.zeros(3, dtype=boolean)
+    raw = np.zeros((E, 3, maxN), dtype=np.complex128)  # (element, column, coeff)
+    comb = np.zeros((E, maxN), dtype=np.complex128)
+    sizes = np.zeros(E, dtype=np.int64)
+    Js = np.zeros(E, dtype=np.float64)
+    ks = np.zeros(E, dtype=np.int64)
+    need = np.zeros(E, dtype=boolean)
     for e in range(E):
         ks[e] = min(k_start, nlev - 1)
         need[e] = True
         Js[e] = 0.5 * (velocities.bps[grain_i, e + 1] - velocities.bps[grain_i, e])
-    Vv = np.zeros(3, dtype=np.complex128)
+    Vv = np.zeros(E, dtype=np.complex128)
 
     while True:
         for e in range(E):

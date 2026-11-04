@@ -124,6 +124,7 @@ def copy_parameters(A):
         upper_map_factor=A.solver.upper_map_factor,
         element_factor=A.solver.element_factor,
         upper_map_exponential=A.solver.upper_map_exponential,
+        emission_breakpoints=A.solver.emission_breakpoints,
         Nx_log2=A.solver.Nx_log2,
         Ny_log2=A.solver.Ny_log2,
     )
@@ -188,6 +189,7 @@ def update_parameters(
     stop=None,
     step=None,
     upper_map=None,
+    emission_breakpoints=None,
 ):
 
     # solver
@@ -213,6 +215,8 @@ def update_parameters(
         A.solver.upper_map_factor = upper_map_factor
     if upper_map is not None:
         A.solver.upper_map_exponential = upper_map_flag(upper_map)
+    if emission_breakpoints is not None:
+        A.solver.emission_breakpoints = bool(emission_breakpoints)
     if element_factor is not None:
         A.solver.element_factor = element_factor
     if grain_N_log2 is not None:
@@ -480,6 +484,7 @@ def parameters_from_dict(paramset: dict) -> Parameters:
         upper_map_exponential=upper_map_flag(
             paramset["solver"].get("upper_map", "exponential")
         ),
+        emission_breakpoints=bool(paramset["solver"].get("emission_breakpoints", True)),
         Nx_log2=paramset["solver"]["Nx_log2"],
         Ny_log2=paramset["solver"]["Ny_log2"],
     )

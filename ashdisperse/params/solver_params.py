@@ -21,6 +21,7 @@ solver_spec["z_top"] = float64  # altitude (m) above which met profiles are held
 solver_spec["upper_map_factor"] = float64  # upper-domain map scale / settling-diffusion length
 solver_spec["upper_map_exponential"] = boolean  # upper-domain map: exponential (True) or algebraic
 solver_spec["element_factor"] = float64  # lower-domain element size / settling-diffusion length
+solver_spec["emission_breakpoints"] = boolean  # element boundaries at emission ends inside the plume
 solver_spec["grain_N_log2"] = int64[::1]  # optional per-grain horizontal resolution (log2); empty = global
 
 
@@ -42,6 +43,7 @@ class SolverParameters:
         upper_map_factor=10.0,
         element_factor=30.0,
         upper_map_exponential=True,
+        emission_breakpoints=True,
     ):
         self.meps = np.finfo(np.float64).eps
 
@@ -84,6 +86,13 @@ class SolverParameters:
         # ground and below the plume top each get their own element.
         # element_factor <= 0 keeps a single lower domain.
         self.element_factor = np.float64(element_factor)
+        # With element_factor > 0, also put element boundaries at the bottom
+        # and top of the emission profile when they lie inside the plume
+        # (0 < lower, upper < H), with layers either side.  The source has a
+        # jump or a kink there, which otherwise limits the Chebyshev series
+        # of the element holding it to algebraic convergence.  Profiles over
+        # the whole plume get the three-element layout either way.
+        self.emission_breakpoints = emission_breakpoints
         # Optional per-grain horizontal resolution, log2 of the number of
         # Fourier modes in each direction (empty: every grain uses
         # Nx_log2/Ny_log2).  Set with set_grain_N_log2().  A grain with
@@ -202,6 +211,7 @@ class SolverParameters:
         else:
             print("  Upper-domain map, upper_map = algebraic")
         print("  Lower-domain element factor, element_factor = ", self.element_factor)
+        print("  Element boundaries at emission ends, emission_breakpoints = ", self.emission_breakpoints)
         if self.grain_N_log2.size > 0:
             print("  Per-grain resolution (log2), grain_N_log2 = ", self.grain_N_log2)
         print("  Resolution in x, Nx = ", self.Nx, " (Nx_log2 = ", self.Nx_log2, ")")
@@ -242,6 +252,7 @@ def _solver_dict(p):
         'upper_map_factor': float(p.upper_map_factor),
         'upper_map': 'exponential' if p.upper_map_exponential else 'algebraic',
         'element_factor': float(p.element_factor),
+        'emission_breakpoints': bool(p.emission_breakpoints),
         'grain_N_log2': [int(n) for n in p.grain_N_log2],
     }
 
@@ -261,6 +272,7 @@ def _solver_params_equal(p1: SolverParameters, p2: SolverParameters) -> bool:
         (p1.upper_map_factor == p2.upper_map_factor) and
         (p1.upper_map_exponential == p2.upper_map_exponential) and
         (p1.element_factor == p2.element_factor) and
+        (p1.emission_breakpoints == p2.emission_breakpoints) and
         (list(p1.grain_N_log2) == list(p2.grain_N_log2))
     )
     return test

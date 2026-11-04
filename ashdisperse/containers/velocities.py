@@ -27,8 +27,8 @@ Vel_spec["dWs"] = float64[:, :, :, ::1]
 Vel_spec["ell"] = float64[::1]  # upper-domain map scale for each grain class
 Vel_spec["Cheb_upper"] = complex128[:, :, ::1]  # (grain, output z > H, maxN)
 # Lower-domain spectral elements (see element_breakpoints)
-Vel_spec["n_el"] = int64[::1]  # number of lower-domain elements per grain (1 if element_factor == 0, else 3)
-Vel_spec["bps"] = float64[:, ::1]  # (grain, 4) element breakpoints in z/H
+Vel_spec["n_el"] = int64[::1]  # number of lower-domain elements per grain (1 if element_factor == 0)
+Vel_spec["bps"] = float64[:, ::1]  # (grain, max(n_el) + 1) element breakpoints in z/H
 # coefficients at element nodes: (maxN, element, level, grain)
 Vel_spec["el_z"] = float64[:, :, :, ::1]  # z/H
 Vel_spec["el_U"] = float64[:, :, :, ::1]
@@ -38,6 +38,9 @@ Vel_spec["el_dWs"] = float64[:, :, :, ::1]  # d Ws / d(z/H)
 
 # Largest layer-element thickness (z/H); fine grains are split into thirds.
 ELEMENT_MAX_FRACTION = 1.0 / 3.0
+
+# Most lower-domain elements of a grain class (as in the Fortran code).
+MAX_ELEMENTS = 48
 
 
 @njit(cache=True)
@@ -58,28 +61,90 @@ def settling_lengths(parameters, Ws_H):
 
 
 @njit(cache=True)
+def element_layout(eta, zl, zu):
+    """Element breakpoints 0 = b[0] < ... < b[n] = 1 (z/H) of the lower
+    domain for layer thickness eta and emission profiles on [zl[m], zu[m]]
+    (z/H).  Fixed points: 0, 1 and every end of a profile inside (0, 1),
+    where the source has a jump or a kink.  Layer points: eta above the
+    ground, eta either side of each such end, and 1 - eta when a profile
+    reaches z = H; each is kept only if it is at least eta/2 from every
+    point already kept.  With zl = 0 and zu = 1 this is the three-element
+    split 0, eta, 1 - eta, 1.  Same layout as the Fortran element_layout.
+    """
+    tiny_gap = 1e-6
+    cand = np.zeros(2 + 4 * zl.size, dtype=np.float64)
+    pts = np.zeros(2 + 2 * zl.size + cand.size, dtype=np.float64)  # fixed + layer points
+    pts[0] = 0.0
+    pts[1] = 1.0
+    n_p = 2
+    cand[0] = eta
+    n_c = 1
+    for m in range(zu.size):
+        if zu[m] >= 1.0 - tiny_gap:
+            cand[n_c] = 1.0 - eta
+            n_c += 1
+            break
+    for m in range(zl.size):
+        for end in range(2):
+            z = zu[m] if end == 0 else zl[m]
+            if z <= tiny_gap or z >= 1.0 - tiny_gap:
+                continue
+            if np.min(np.abs(pts[:n_p] - z)) <= tiny_gap:
+                continue
+            pts[n_p] = z
+            n_p += 1
+            cand[n_c] = z - eta
+            cand[n_c + 1] = z + eta
+            n_c += 2
+    for i in range(n_c):
+        t = cand[i]
+        if t <= 0.0 or t >= 1.0:
+            continue
+        if np.min(np.abs(pts[:n_p] - t)) < 0.5 * eta:
+            continue
+        pts[n_p] = t
+        n_p += 1
+    return np.sort(pts[:n_p])
+
+
+@njit(cache=True)
 def element_breakpoints(parameters, delta):
     """Lower-domain element layout per grain: (n_el, breakpoints).
 
-    With element_factor > 0 the lower domain is split into three elements
-    at z/H = eta and 1 - eta, eta = min(element_factor * delta,
-    ELEMENT_MAX_FRACTION).  For coarse grains eta is small and the thin
-    layers at the ground and below the plume top lie in their own elements;
-    for fine grains the equal split still pays, because the dense solve
-    cost grows as N^3.  element_factor = 0 gives a single element."""
+    With element_factor > 0 the lower domain is split into elements with
+    layers of thickness eta = min(element_factor * delta,
+    ELEMENT_MAX_FRACTION) at the ground and below the plume top, and, with
+    solver.emission_breakpoints, element boundaries at the ends of the
+    emission profile inside the plume (element_layout).  For coarse grains
+    eta is small and the thin layers lie in their own elements; for fine
+    grains the equal split still pays, because the dense solve cost grows as
+    N^3.  element_factor = 0 gives a single element.  bps has one row per
+    grain and max(n_el) + 1 columns; row ig holds n_el[ig] + 1 points."""
     bins = parameters.grains.bins
+    H = parameters.source.PlumeHeight
     n_el = np.ones(bins, dtype=np.int64)
-    bps = np.zeros((bins, 4), dtype=np.float64)
+    tmp = np.zeros((bins, MAX_ELEMENTS + 1), dtype=np.float64)
     c = parameters.solver.element_factor
+    zl = np.zeros(1, dtype=np.float64)
+    zu = np.ones(1, dtype=np.float64)
     for ig in range(bins):
         if c > 0:
             eta = min(c * delta[ig], ELEMENT_MAX_FRACTION)
-            n_el[ig] = 3
-            bps[ig, 1] = eta
-            bps[ig, 2] = 1.0 - eta
-            bps[ig, 3] = 1.0
+            if parameters.solver.emission_breakpoints:
+                zl[0] = parameters.emission.lower[ig] / H
+                zu[0] = parameters.emission.upper[ig] / H
+            else:
+                zl[0] = 0.0
+                zu[0] = 1.0
+            b = element_layout(eta, zl, zu)
+            if b.size - 1 > MAX_ELEMENTS:
+                raise ValueError("too many lower-domain elements for the emission breakpoints")
+            n_el[ig] = b.size - 1
+            tmp[ig, : b.size] = b
         else:
-            bps[ig, 1] = 1.0
+            tmp[ig, 1] = 1.0
+    nmax = np.max(n_el)
+    bps = np.ascontiguousarray(tmp[:, : nmax + 1])
     return n_el, bps
 
 
@@ -198,11 +263,12 @@ class VelocityContainer:
         # evaluated from the same smoothed profiles as the single domain.
         delta = settling_lengths(parameters, Ws_l[M - 1, :])
         self.n_el, self.bps = element_breakpoints(parameters, delta)
-        self.el_z = np.zeros((maxN, 3, chebIts, bins), dtype=np.float64)
-        self.el_U = np.zeros((maxN, 3, chebIts, bins), dtype=np.float64)
-        self.el_V = np.zeros((maxN, 3, chebIts, bins), dtype=np.float64)
-        self.el_Ws = np.zeros((maxN, 3, chebIts, bins), dtype=np.float64)
-        self.el_dWs = np.zeros((maxN, 3, chebIts, bins), dtype=np.float64)
+        n_max = np.max(self.n_el)
+        self.el_z = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
+        self.el_U = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
+        self.el_V = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
+        self.el_Ws = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
+        self.el_dWs = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
         for ig in range(bins):
             if self.n_el[ig] == 1:
                 continue

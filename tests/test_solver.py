@@ -283,8 +283,8 @@ def test_upper_maps_agree(met, tmp_path):
 def test_source_profile_normalised(met):
     # The source profile integrates to 1 over z/H for every emission range
     # and profile shape, so the (0, 0) mode at the ground (total deposit)
-    # does not depend on the profile.  (Kinked profiles converge slowly in
-    # z on a single element, hence the looser tolerance for lower > 0.)
+    # does not depend on the profile.  Profiles that end inside the plume
+    # rely on the emission breakpoints to converge.
     set_num_threads(2)
 
     def p(**em):
@@ -297,5 +297,43 @@ def test_source_profile_normalised(met):
     base = ad.solve(p(), met).C0_FT[0, 0, :].real
     uni = ad.solve(p(profile=1), met).C0_FT[0, 0, :].real
     assert np.allclose(uni, base, rtol=1e-9, atol=0)
-    low = ad.solve(p(lower=2000.0), met).C0_FT[0, 0, :].real
-    assert np.allclose(low, base, rtol=1e-4, atol=0)
+    for em in (dict(lower=2000.0), dict(upper=8000.0, Suzuki_k=4.0),
+               dict(profile=1, lower=3000.0, upper=7000.0)):
+        r = ad.solve(p(**em), met)
+        assert r.converged
+        assert np.allclose(r.C0_FT[0, 0, :].real, base, rtol=1e-8, atol=0)
+
+
+def test_element_layout():
+    # same cases as the Fortran test 'element layout'
+    from ashdisperse.containers.velocities import element_layout
+    b = element_layout(0.1, np.array([0.0]), np.array([1.0]))
+    assert np.allclose(b, [0.0, 0.1, 0.9, 1.0], rtol=0, atol=1e-15)
+    b = element_layout(0.01, np.array([0.2]), np.array([0.9]))
+    assert b.size == 9 and 0.2 in b and 0.9 in b and np.all(np.diff(b) > 0)
+    b = element_layout(0.01, np.array([0.0, 0.0]), np.array([0.9, 1.0]))
+    assert b.size == 7 and 0.9 in b and np.any(np.abs(b - 0.99) < 1e-15)
+
+
+def test_emission_breakpoints(met):
+    # An emission top inside the plume (a kink of the Suzuki profile)
+    # converges with breakpoints at the emission ends, and agrees with the
+    # slowly converging solve without them.
+    set_num_threads(2)
+
+    def p(bp):
+        q = _params(emission_breakpoints=bp)
+        q.emission.upper[0] = 9000.0
+        q.emission.upper[1] = 9500.0
+        return q
+
+    a = ad.solve(p(True), met)
+    assert a.converged
+    from ashdisperse.containers import ChebContainer, VelocityContainer
+    vel = VelocityContainer(a.params, met, ChebContainer(a.params).x)
+    assert np.all(vel.n_el > 3)
+    for g, zu in enumerate((0.9, 0.95)):
+        assert np.any(vel.bps[g, : vel.n_el[g] + 1] == zu)
+    with pytest.warns(ad.SolverConvergenceWarning):
+        b = ad.solve(p(False), met)
+    assert np.max(np.abs(a.C0_FT - b.C0_FT)) < 1e-4 * np.abs(a.C0_FT).max()
