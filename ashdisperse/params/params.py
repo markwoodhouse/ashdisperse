@@ -21,7 +21,7 @@ from .output_params import (OutputParameters, OutputParameters_type,
 from .physical_params import (PhysicalParameters, PhysicalParameters_type,
                               _physical_dict)
 from .solver_params import (SolverParameters, SolverParameters_type,
-                            _solver_dict)
+                            _solver_dict, upper_map_flag)
 from .source_params import (SourceParameters, SourceParameters_type,
                             _source_dict)
 
@@ -123,6 +123,7 @@ def copy_parameters(A):
         z_top=A.solver.z_top,
         upper_map_factor=A.solver.upper_map_factor,
         element_factor=A.solver.element_factor,
+        upper_map_exponential=A.solver.upper_map_exponential,
         Nx_log2=A.solver.Nx_log2,
         Ny_log2=A.solver.Ny_log2,
     )
@@ -186,6 +187,7 @@ def update_parameters(
     start=None,
     stop=None,
     step=None,
+    upper_map=None,
 ):
 
     # solver
@@ -209,6 +211,8 @@ def update_parameters(
         A.solver.z_top = z_top
     if upper_map_factor is not None:
         A.solver.upper_map_factor = upper_map_factor
+    if upper_map is not None:
+        A.solver.upper_map_exponential = upper_map_flag(upper_map)
     if element_factor is not None:
         A.solver.element_factor = element_factor
     if grain_N_log2 is not None:
@@ -473,6 +477,9 @@ def parameters_from_dict(paramset: dict) -> Parameters:
         z_top=paramset["solver"].get("z_top", 50e3),
         upper_map_factor=paramset["solver"].get("upper_map_factor", 10.0),
         element_factor=paramset["solver"].get("element_factor", 30.0),
+        upper_map_exponential=upper_map_flag(
+            paramset["solver"].get("upper_map", "exponential")
+        ),
         Nx_log2=paramset["solver"]["Nx_log2"],
         Ny_log2=paramset["solver"]["Ny_log2"],
     )

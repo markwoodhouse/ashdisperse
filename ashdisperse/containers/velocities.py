@@ -85,7 +85,8 @@ def element_breakpoints(parameters, delta):
 
 @njit(cache=True)
 def upper_map_scales(parameters, Ws_H):
-    """Scale ell of the upper-domain map z/H = 1 + ell (1 + x) / (1 - x).
+    """Scale ell of the upper-domain map, z/H = 1 - ell log((1 - x)/2)
+    (exponential) or z/H = 1 + ell (1 + x) / (1 - x) (algebraic).
 
     The concentration above the plume decays over the dimensionless length
     a / Ws(H), with a = kappa_v / (Ws_scale H) the vertical diffusivity in
@@ -184,11 +185,13 @@ class VelocityContainer:
         cV_u = cheb_fit(np.ascontiguousarray(Met.wind_V_array(zu_ref, U_scale)))
         Ws_u = Met.settling_speed_array(parameters, zu_ref, Ws_scale)
 
-        # Upper domain: z/H = 1 + ell (1 + x) / (1 - x), one ell per grain.
+        # Upper domain: z/H = 1 - ell log((1 - x)/2) (exponential, default)
+        # or z/H = 1 + ell (1 + x) / (1 - x) (algebraic), one ell per grain.
         # Above the plume, concentration decays over the settling-diffusion
         # length kappa_v / Ws, which for coarse grains is metres.  Scaling the
         # map to that length clusters collocation points where the solution
-        # varies.  ell = 1 recovers the original map z = 2H / (1 - x).
+        # varies.  Algebraic with ell = 1 is the original map z = 2H / (1 - x).
+        expmap = parameters.solver.upper_map_exponential
         self.ell = upper_map_scales(parameters, Ws_l[M - 1, :])
 
         # Lower-domain elements: met coefficients at the element nodes,
@@ -263,7 +266,10 @@ class VelocityContainer:
                 self.dWs[:N, 0, k, ig] = 2.0 * cheb_eval(cdW_l, xl)
 
                 # computational x -> z/H -> reference coordinate xr
-                ztu = 1 + ell * (1 + xu) / (1 - xu)
+                if expmap:
+                    ztu = 1 - ell * np.log(0.5 * (1 - xu))
+                else:
+                    ztu = 1 + ell * (1 + xu) / (1 - xu)
                 xr = 1 - 2 / ztu
                 self.z[: N - 1, 1, k, ig] = H * ztu
                 self.U[: N - 1, 1, k, ig] = cheb_eval(cU_u, xr)
@@ -275,7 +281,10 @@ class VelocityContainer:
                 )
 
             # Chebyshev polynomials at the output altitudes above the plume
-            x_out = (z_out_up - 1 - ell) / (z_out_up - 1 + ell)
+            if expmap:
+                x_out = 1 - 2 * np.exp(-(z_out_up - 1) / ell)
+            else:
+                x_out = (z_out_up - 1 - ell) / (z_out_up - 1 + ell)
             self.Cheb_upper[ig, :, :] = ChebMat(maxN, x_out)
 
 

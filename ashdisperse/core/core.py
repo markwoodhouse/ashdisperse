@@ -172,9 +172,13 @@ def UpperODE_from(kx, ky, grain_i, cheby, parameters, velocities, k_start):
     rPe = 1.0 / parameters.model.Peclet_number # reciprocal Peclet number
     Vratio = parameters.model.Velocity_ratio[grain_i]
     R = parameters.model.Diffusion_ratio
-    # map z/H = 1 + ell (1 + x)/(1 - x): d/dz = (1-x)^2/(2 ell) d/dx,
-    # d2/dz2 = (1-x)^4/(4 ell^2) d2/dx2 - (1-x)^3/(2 ell^2) d/dx
+    # Upper-domain map, J = dx/dz (z in units of H):
+    #   exponential z/H = 1 - ell log((1-x)/2): J = (1-x)/ell, J' = -(1-x)/ell^2
+    #   algebraic   z/H = 1 + ell (1+x)/(1-x):  J = (1-x)^2/(2 ell),
+    #                                           J' = -(1-x)^3/(2 ell^2)
+    # d/dz = J d/dx, d2/dz2 = J^2 d2/dx2 + J' d/dx.
     ell = velocities.ell[grain_i]
+    expmap = parameters.solver.upper_map_exponential
     a_diff = rPe * Vratio / R
     kxL = kx / Lx
     kyL = ky / Ly
@@ -191,10 +195,14 @@ def UpperODE_from(kx, ky, grain_i, cheby, parameters, velocities, k_start):
         c0 = np.zeros(N, dtype=np.complex128)
         for r in range(N - 1):
             omx = 1.0 - x[r]
-            c2[r] = omx ** 4 / (4 * ell * ell) * a_diff
-            c1[r] = omx * omx / (2 * ell) * (
-                velocities.Ws[r, 1, k, grain_i] - omx * a_diff / ell
-            )
+            if expmap:
+                c2[r] = omx * omx / (ell * ell) * a_diff
+                c1[r] = omx / ell * velocities.Ws[r, 1, k, grain_i] - omx * a_diff / (ell * ell)
+            else:
+                c2[r] = omx ** 4 / (4 * ell * ell) * a_diff
+                c1[r] = omx * omx / (2 * ell) * (
+                    velocities.Ws[r, 1, k, grain_i] - omx * a_diff / ell
+                )
             c0[r] = complex(
                 velocities.dWs[r, 1, k, grain_i] + kk,
                 -pi * (kxL * velocities.U[r, 1, k, grain_i] + kyL * velocities.V[r, 1, k, grain_i]),

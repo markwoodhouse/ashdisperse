@@ -255,3 +255,26 @@ def test_unconverged_modes_flagged_and_warned(met, tmp_path):
     with pytest.warns(ad.SolverConvergenceWarning):
         ref = ad.refine(r, _params(Nx_log2=6, Ny_log2=6, minN_log2=4, maxN_log2=4), met)
     assert ref.converged is False
+
+
+def test_upper_maps_agree(met, tmp_path):
+    # The exponential upper-domain map is the default; the algebraic map is
+    # the earlier one.  Both discretise the same ODE and must agree to the
+    # solver tolerance, at the ground and at the levels above the plume.
+    set_num_threads(2)
+    p = _params()
+    assert p.solver.upper_map_exponential
+    ex = ad.solve(p, met)
+    al = ad.solve(_params(upper_map="algebraic"), met)
+    assert ex.converged and al.converged
+    for k in range(2):
+        scale = np.abs(al.C0_FT[..., k]).max()
+        assert np.max(np.abs(ex.C0_FT[..., k] - al.C0_FT[..., k])) < 1e-9 * scale
+    assert np.max(np.abs(ex.Cz_FT - al.Cz_FT)) < 1e-9 * np.abs(al.Cz_FT).max()
+
+    from ashdisperse.params import load_parameters, save_parameters
+    f = tmp_path / "p.toml"
+    save_parameters(_params(upper_map="algebraic"), file=str(f))
+    assert not load_parameters(str(f)).solver.upper_map_exponential
+    with pytest.raises(ValueError):
+        _params(upper_map="linear")

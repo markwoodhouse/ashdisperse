@@ -19,6 +19,7 @@ solver_spec["meps"] = float64  # Machine epsilon
 solver_spec["met_cheb_N"] = int64  # points for Chebyshev smoothing of met profiles
 solver_spec["z_top"] = float64  # altitude (m) above which met profiles are held constant
 solver_spec["upper_map_factor"] = float64  # upper-domain map scale / settling-diffusion length
+solver_spec["upper_map_exponential"] = boolean  # upper-domain map: exponential (True) or algebraic
 solver_spec["element_factor"] = float64  # lower-domain element size / settling-diffusion length
 solver_spec["grain_N_log2"] = int64[::1]  # optional per-grain horizontal resolution (log2); empty = global
 
@@ -40,6 +41,7 @@ class SolverParameters:
         z_top=50e3,
         upper_map_factor=10.0,
         element_factor=30.0,
+        upper_map_exponential=True,
     ):
         self.meps = np.finfo(np.float64).eps
 
@@ -65,10 +67,17 @@ class SolverParameters:
         # upper (semi-infinite) domain samples altitudes up to ~1e8 m where the
         # settling speed of coarse grains overflows.
         self.z_top = np.float64(z_top)
-        # The upper (z > H) domain uses z/H = 1 + ell (1 + x)/(1 - x) with
-        # ell = upper_map_factor * (settling-diffusion length), clipped to
-        # [1e-4, 1].  upper_map_factor <= 0 restores ell = 1.
+        # The upper (z > H) domain is mapped to x in [-1, 1) by
+        #   exponential (default): z/H = 1 - ell log((1 - x)/2)
+        #   algebraic:             z/H = 1 + ell (1 + x)/(1 - x)
+        # with ell = upper_map_factor * (settling-diffusion length), clipped
+        # to [1e-4, 1].  upper_map_factor <= 0 gives ell = 1.  The solution
+        # above the plume decays like exp(-(z - H)/delta); the exponential
+        # map turns that into ((1 - x)/2)^(ell/delta), nearly a polynomial,
+        # so the upper solves converge at smaller N.  The two maps agree to
+        # the solver tolerance; the algebraic map is the earlier behaviour.
         self.upper_map_factor = np.float64(upper_map_factor)
+        self.upper_map_exponential = upper_map_exponential
         # For grains whose settling-diffusion length delta is small, the lower
         # domain is split into elements [0, c delta], [c delta, 1 - c delta],
         # [1 - c delta, 1] (z/H, c = element_factor) so that the layers at the
@@ -188,6 +197,10 @@ class SolverParameters:
         print("  Chebyshev points for met profiles, met_cheb_N = ", self.met_cheb_N)
         print("  Met profiles held constant above z_top (m) = ", self.z_top)
         print("  Upper-domain map factor, upper_map_factor = ", self.upper_map_factor)
+        if self.upper_map_exponential:
+            print("  Upper-domain map, upper_map = exponential")
+        else:
+            print("  Upper-domain map, upper_map = algebraic")
         print("  Lower-domain element factor, element_factor = ", self.element_factor)
         if self.grain_N_log2.size > 0:
             print("  Per-grain resolution (log2), grain_N_log2 = ", self.grain_N_log2)
@@ -198,6 +211,20 @@ class SolverParameters:
 
 # pylint: disable=E1101
 SolverParameters_type = SolverParameters.class_type.instance_type
+
+def upper_map_flag(upper_map) -> bool:
+    """True for the exponential upper-domain map, False for the algebraic one."""
+    if isinstance(upper_map, (bool, np.bool_)):
+        return bool(upper_map)
+    name = str(upper_map).strip().lower()
+    if name == "exponential":
+        return True
+    if name == "algebraic":
+        return False
+    raise ValueError(
+        f"upper_map must be 'exponential' or 'algebraic', not {upper_map!r}"
+    )
+
 
 def _solver_dict(p):
     return {
@@ -213,6 +240,7 @@ def _solver_dict(p):
         'met_cheb_N': int(p.met_cheb_N),
         'z_top': float(p.z_top),
         'upper_map_factor': float(p.upper_map_factor),
+        'upper_map': 'exponential' if p.upper_map_exponential else 'algebraic',
         'element_factor': float(p.element_factor),
         'grain_N_log2': [int(n) for n in p.grain_N_log2],
     }
@@ -231,6 +259,7 @@ def _solver_params_equal(p1: SolverParameters, p2: SolverParameters) -> bool:
         (p1.met_cheb_N == p2.met_cheb_N) and
         (p1.z_top == p2.z_top) and
         (p1.upper_map_factor == p2.upper_map_factor) and
+        (p1.upper_map_exponential == p2.upper_map_exponential) and
         (p1.element_factor == p2.element_factor) and
         (list(p1.grain_N_log2) == list(p2.grain_N_log2))
     )
