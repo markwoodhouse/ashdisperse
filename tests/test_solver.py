@@ -324,10 +324,7 @@ def test_mass_conserved_for_emission_profiles(met, em):
 
 @pytest.mark.parametrize("solver", [
     dict(upper_map="algebraic"),
-    pytest.param(dict(element_factor=0.0), marks=pytest.mark.xfail(
-        strict=True,
-        reason="single lower domain: standard_chop accepts the 1 mm series at "
-               "epsilon = 1e-8 while the deposit is 2.2e-6 short (right at 1e-12)")),
+    dict(element_factor=0.0),
     dict(emission_breakpoints=False),
     dict(fft_tol=1e-4),
     dict(Nx_log2=5, Ny_log2=5, grain_N_log2=[5, 3]),
@@ -487,17 +484,12 @@ def test_kappa_v_profile_consistent(met):
     # a height-varying profile: mass conserved, converged, the same with
     # both upper maps, with a tightly converged single lower domain and with
     # another reference scale Kappa_v, and different from constant Kappa_v
-    # (Tolerance 1e-6, not epsilon: the 1 mm deposit is 8.6e-8 short at both
-    # epsilon = 1e-8 and 1e-10, the vertical series being accepted at N = 256
-    # while the interface fluxes, which use derivatives, are less accurate;
-    # epsilon = 1e-12 with N <= 512 gives 5e-15.  See the element_factor = 0
-    # case of test_mass_conserved_for_solver_options.)
     set_num_threads(2)
     kw = dict(Nx_log2=4, Ny_log2=4)
     r = ad.solve(_kv_params(*_BL, **kw), met)
     assert r.params.physical.Kappa_v == 50.0      # the reference: the first value
     assert r.converged
-    assert np.allclose(_mass_ratio(r), 1.0, rtol=0, atol=1e-6)
+    assert np.allclose(_mass_ratio(r), 1.0, rtol=0, atol=_MASS_TOL)
     s = np.abs(r.Cz_FT).max()
     alg = ad.solve(_kv_params(*_BL, upper_map="algebraic", **kw), met)
     assert np.max(np.abs(alg.Cz_FT - r.Cz_FT)) < 1e-7 * s
@@ -585,8 +577,10 @@ def test_local_K_closure():
             assert np.allclose(K[1:-1], ell[1:-1] ** 2 * S * f, rtol=1e-4, atol=1e-12), (Ri, tail)
 
 
-def _kvm_params(model="boundary-layer+local", **kw):
-    q = _params(Nx_log2=4, Ny_log2=4, **kw)
+def _kvm_params(model="boundary-layer+local", maxN_log2=9, **kw):
+    # (the model profile has kinks at the boundary-layer top and the met
+    # levels, so its series converge slowly: N = 512 for epsilon = 1e-8)
+    q = _params(Nx_log2=4, Ny_log2=4, maxN_log2=maxN_log2, **kw)
     ad.update_parameters(q, Kappa_v=2.0)
     q.physical.set_Kappa_v_model(model, 1200.0, 0.4, 150.0, 150.0, "long")  # blh, u*, H, lambda, tail
     return q
@@ -605,12 +599,12 @@ def test_kappa_v_model_solve(met, tmp_path):
     assert ph.Kappa_v == 2.0 and ph.Kappa_v_z.size == 0
     assert kv.max() > 40.0 and kv[-1] >= 2.0          # convective boundary layer: K ~ 100 m^2/s
     assert r.converged
-    assert np.allclose(_mass_ratio(r), 1.0, rtol=0, atol=1e-6)
+    assert np.allclose(_mass_ratio(r), 1.0, rtol=0, atol=_MASS_TOL)
     # solving again gives the same (the model adds to the given Kappa_v,
     # not to its own profile)
     assert np.array_equal(ad.solve(p, met).C0_FT, r.C0_FT)
     # the same as giving the profile directly
-    t = ad.solve(_kv_params(z, kv, Nx_log2=4, Ny_log2=4), met)
+    t = ad.solve(_kv_params(z, kv, Nx_log2=4, Ny_log2=4, maxN_log2=9), met)
     assert np.array_equal(t.C0_FT, r.C0_FT)
     # a background profile: the model adds to it
     pb = _kvm_params()
@@ -727,7 +721,7 @@ def test_given_settling_speed(met):
     # in the standard atmosphere: converged, mass conserved, differs from the drag law
     r = ad.solve(q, met)
     assert r.converged
-    assert np.allclose(_mass_ratio(r), 1.0, rtol=0, atol=1e-6)
+    assert np.allclose(_mass_ratio(r), 1.0, rtol=0, atol=_MASS_TOL)
     assert np.max(np.abs(r.C0_FT - ad.solve(_params(Nx_log2=4, Ny_log2=4), met).C0_FT)) > 1e-4 * np.abs(r.C0_FT).max()
 
 

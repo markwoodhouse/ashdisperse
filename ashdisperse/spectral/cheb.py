@@ -124,6 +124,14 @@ def standard_chop(a_abs, tol):
     coefficients, returns the number of coefficients to keep.  If the series
     shows no plateau of size ~tol (i.e. it is not resolved), returns
     a_abs.size, which callers treat as "not converged".
+
+    One change from Chebfun: a plateau counts only at or below tol.
+    Chebfun also accepts flat stretches up to ~tol^(2/3) as noise, which
+    suits sampled data, but here the noise is roundoff, far below tol, and
+    a flat stretch above tol is real structure: a settling layer at the
+    ground that N does not yet resolve (1 mm grains, single lower domain:
+    flat at 1.5e-6 for N = 128, the deposit 2.2e-6 short) or the kinks of a
+    piecewise linear Kappa_v profile (errors 4e-7 at epsilon = 1e-8).
     """
     n = a_abs.size
     cutoff = n
@@ -152,7 +160,7 @@ def standard_chop(a_abs, tol):
         e1 = env[j]
         e2 = env[j2]
         r = 3.0 * (1.0 - np.log(e1) / logtol) if e1 > 0.0 else 0.0
-        if e1 == 0.0 or e2 / e1 > r:
+        if e1 == 0.0 or (e1 <= tol and e2 / e1 > r):  # (Chebfun: no e1 <= tol)
             plateau_point = j - 1
             break
     if plateau_point < 0:

@@ -21,6 +21,14 @@ All notable changes to this project will be documented in this file.
   file without it warns, and `legacy_normalisation_factors` gives the factor
   that corrects each grain class.  Suzuki profiles over the whole plume are
   unchanged.
+- The Chebyshev convergence test no longer accepts a flat coefficient tail
+  above epsilon.  Chebfun's standardChop takes tails up to ~epsilon^(2/3)
+  for noise; here they were unresolved structure, and solves reported
+  convergence while missing epsilon: 1 mm grains with a single lower domain
+  (`element_factor = 0`) deposited 2.2e-6 too little at epsilon = 1e-8, and
+  Kappa_v model profiles were 4e-7 out.  Such solves now refine N, or
+  report the modes as unconverged (Kappa_v model profiles may need
+  `maxN_log2 = 9`).
 
 ### Added
 - `[solver] upper_map`: exponential map for the upper domain (default) or
