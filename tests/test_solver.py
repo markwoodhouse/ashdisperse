@@ -105,8 +105,10 @@ def test_refine(met):
 def test_lower_elements_match_single_domain_reference(met):
     # 1 mm grains use three lower-domain elements by default; compare with a
     # tightly converged single-domain solve (elements disabled, N <= 512).
+    # (met_elements off: with it the elements use the met data, not the
+    # single domain's met_cheb_N fit; see test_met_elements.)
     set_num_threads(2)
-    el = ad.solve(_params(), met)
+    el = ad.solve(_params(met_elements=False), met)
     from ashdisperse.containers import ChebContainer, VelocityContainer
     p = el.params
     vel = VelocityContainer(p, met, ChebContainer(p).x)
@@ -123,7 +125,7 @@ def test_fine_grain_elements_split_into_thirds(met):
     # thirds, and must agree with a tightly converged single-domain solve.
     set_num_threads(2)
     g = dict(diameter=[3e-5, 3e-5], density=[2400.0, 2400.0])
-    el = ad.solve(_params(grains=g), met)
+    el = ad.solve(_params(grains=g, met_elements=False), met)
     from ashdisperse.containers import ChebContainer, VelocityContainer
     vel = VelocityContainer(el.params, met, ChebContainer(el.params).x)
     assert np.all(vel.n_el == 3)
@@ -132,6 +134,62 @@ def test_fine_grain_elements_split_into_thirds(met):
     scale = np.abs(ref.C0_FT[..., 0]).max()
     assert np.max(np.abs(el.C0_FT[..., 0] - ref.C0_FT[..., 0])) < 1e-8 * scale
     assert np.max(np.abs(el.Cz_FT - ref.Cz_FT)) < 1e-7 * np.abs(ref.Cz_FT).max()
+
+
+def test_met_elements(met):
+    # Elements are split at met levels until the met profiles fitted on each
+    # are within met_fit_tol.  With a tiny tolerance every level (every
+    # 500 m) is a boundary, the coefficients are the data and the result
+    # does not depend on met_cheb_N; one fit over [0, H] converges to it as
+    # met_cheb_N grows.  The error is below met_fit_tol (this smooth profile:
+    # 6.3e-6 at the default 1e-4 with 10 pieces; 6.5e-4 at 1e-3, where one
+    # piece suffices, i.e. the single fit; 3.2e-7 at 1e-5 with 19).
+    from ashdisperse.containers import ChebContainer, VelocityContainer
+    from ashdisperse.containers.velocities import _met_fit_error
+    set_num_threads(2)
+    kw = dict(Nx_log2=4, Ny_log2=4)
+    ex = ad.solve(_params(met_fit_tol=1e-9, **kw), met)
+    vel = VelocityContainer(ex.params, met, ChebContainer(ex.params).x)
+    for g in range(2):
+        b = vel.bps[g, : vel.n_el[g] + 1]
+        assert np.all(np.isin(np.round(np.arange(1, 20) * 0.05, 12), np.round(b, 12)))   # 500 m ... 9500 m
+    assert ex.converged
+    assert np.allclose(_mass_ratio(ex), 1.0, rtol=0, atol=_MASS_TOL)
+    s = np.abs(ex.C0_FT).max()
+    b = ad.solve(_params(met_fit_tol=1e-9, met_cheb_N=17, **kw), met)
+    assert np.max(np.abs(ex.C0_FT - b.C0_FT)) < 1e-7 * s
+    # the default tolerance (1e-4) and a looser one: fewer elements, the fit
+    # on each piece of the partition within the tolerance
+    for tol in (None, 1e-3):
+        d = ad.solve(_params(**kw) if tol is None else _params(met_fit_tol=tol, **kw), met)
+        p = d.params
+        tol = 1e-4 if tol is None else tol
+        assert p.solver.met_fit_tol == tol
+        vd = VelocityContainer(p, met, ChebContainer(p).x)
+        H, M = p.source.PlumeHeight, p.solver.met_cheb_N
+        for g in range(2):
+            assert vd.n_el[g] < vel.n_el[g]
+            for q in range(vd.part.size - 1):
+                assert _met_fit_error(p, met, vd.part[q], vd.part[q + 1], H, vd.M_p[q]) <= tol
+            assert np.all(np.isin(vd.part, vd.bps[g, : vd.n_el[g] + 1]))   # every element in one piece
+        assert d.converged
+        assert np.allclose(_mass_ratio(d), 1.0, rtol=0, atol=_MASS_TOL)
+        assert np.max(np.abs(d.C0_FT - ex.C0_FT)) < tol * s
+    t = ad.solve(_params(met_fit_tol=1e-5, **kw), met)
+    assert np.max(np.abs(t.C0_FT - ex.C0_FT)) < 1e-5 * s
+    err = [np.max(np.abs(ad.solve(_params(met_elements=False, met_cheb_N=M, maxN_log2=10, **kw), met).C0_FT
+                         - ex.C0_FT)) / s for M in (33, 129)]
+    assert err[1] < 0.1 * err[0] and err[1] < 1e-4
+    assert ad.solve(_params(met_elements=False, **kw), met).params.solver.met_elements is False
+    # the coefficients come from the partition, not the element layout:
+    # other layer thicknesses give the same result to the solver tolerance
+    u = ad.solve(_params(met_fit_tol=1e-4, **kw), met)
+    w = ad.solve(_params(met_fit_tol=1e-4, element_factor=60.0, **kw), met)
+    vu = VelocityContainer(u.params, met, ChebContainer(u.params).x)
+    vw = VelocityContainer(w.params, met, ChebContainer(w.params).x)
+    assert vu.part.size == 11 and np.array_equal(vu.part, vw.part)
+    assert not np.array_equal(vu.bps, vw.bps)
+    assert np.max(np.abs(u.C0_FT - w.C0_FT)) < 1e-7 * s
 
 
 def _model_params(met, **kw):
@@ -361,11 +419,12 @@ def test_element_layout():
 def test_emission_breakpoints(met):
     # An emission top inside the plume (a kink of the Suzuki profile)
     # converges with breakpoints at the emission ends, and agrees with the
-    # slowly converging solve without them.
+    # slowly converging solve without them.  (met_elements off: the met
+    # levels, every 500 m, would put boundaries at these ends anyway.)
     set_num_threads(2)
 
     def p(bp):
-        q = _params(emission_breakpoints=bp)
+        q = _params(emission_breakpoints=bp, met_elements=False)
         q.emission.upper[0] = 9000.0
         q.emission.upper[1] = 9500.0
         return q
@@ -490,7 +549,9 @@ def test_kappa_v_profile_consistent(met):
     r = ad.solve(_kv_params(*_BL, **kw), met)
     assert r.params.physical.Kappa_v == 50.0      # the reference: the first value
     assert r.converged
-    assert np.allclose(_mass_ratio(r), 1.0, rtol=0, atol=_MASS_TOL)
+    # (each element is converged to epsilon relative to itself; over the 7
+    # elements here the 1 mm deposit is 1.7e-8 out, about 2 epsilon)
+    assert np.allclose(_mass_ratio(r), 1.0, rtol=0, atol=3 * _MASS_TOL)
     s = np.abs(r.Cz_FT).max()
     alg = ad.solve(_kv_params(*_BL, upper_map="algebraic", **kw), met)
     assert np.max(np.abs(alg.Cz_FT - r.Cz_FT)) < 1e-7 * s

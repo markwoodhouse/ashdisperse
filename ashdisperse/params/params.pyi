@@ -60,6 +60,8 @@ def update_parameters(
     grain_N_log2: list[int] | None = None,
     upper_map: str | None = None,
     emission_breakpoints: bool | None = None,
+    met_elements: bool | None = None,
+    met_fit_tol: float | None = None,
     fft_window: int | None = None,
     Kappa_v_z: list[float] | None = None,
     Kappa_v_model: str | None = None,

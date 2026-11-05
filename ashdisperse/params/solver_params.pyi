@@ -16,6 +16,9 @@ class SolverParameters:
     z_top: float
     upper_map_factor: float
     element_factor: float
+    emission_breakpoints: bool
+    met_elements: bool
+    met_fit_tol: float
     grain_N_log2: NDArray[np.int64]
 
     def __init__(
@@ -33,6 +36,11 @@ class SolverParameters:
         z_top: float=50e3,
         upper_map_factor: float=10.0,
         element_factor: float=30.0,
+        upper_map_exponential: bool=True,
+        emission_breakpoints: bool=True,
+        fft_window: int=4,
+        met_elements: bool=True,
+        met_fit_tol: float=1e-4,
     ): ...
 
     def validate(self) -> int: ...

@@ -41,12 +41,20 @@ Vel_spec["el_Ws"] = float64[:, :, :, ::1]
 Vel_spec["el_dWs"] = float64[:, :, :, ::1]  # d Ws / d(z/H)
 Vel_spec["el_Kf"] = float64[:, :, :, ::1]
 Vel_spec["el_dKf"] = float64[:, :, :, ::1]  # d Kf / d(z/H)
+# Profile partition (profile_partition) and the fits on its pieces, in the
+# piece coordinate: winds (met_elements), settling speeds per grain, Kappa_v
+Vel_spec["part"] = float64[::1]
+Vel_spec["M_p"] = int64[::1]  # interpolation size of each piece (fit_sizes)
+Vel_spec["cU_p"] = float64[:, ::1]  # (piece, M)
+Vel_spec["cV_p"] = float64[:, ::1]
+Vel_spec["cW_p"] = float64[:, :, ::1]  # (grain, piece, M)
+Vel_spec["cK_p"] = float64[:, ::1]
 
 # Largest layer-element thickness (z/H); fine grains are split into thirds.
 ELEMENT_MAX_FRACTION = 1.0 / 3.0
 
 # Most lower-domain elements of a grain class (as in the Fortran code).
-MAX_ELEMENTS = 48
+MAX_ELEMENTS = 128
 
 # Largest error of the Kappa_v shape fitted on an element, relative to the
 # shape (kappa_v_breakpoints).
@@ -203,7 +211,164 @@ def kappa_v_breakpoints(physical, b, H, M):
 
 
 @njit(cache=True)
-def element_breakpoints(parameters, delta):
+def _met_fit_error(parameters, Met, za, zb, H, M):
+    """Largest error of the winds (relative to U_scale) and of every grain's
+    settling speed (relative to itself) interpolated on M Lobatto points of
+    the piece [za, zb] (z/H), at the met levels inside, the midpoints
+    between them and 4 M evenly spaced points."""
+    U_scale = parameters.met.U_scale
+    Ws_scale = parameters.met.Ws_scale
+    xm = cheb_lobatto(M)
+    zm = (za + 0.5 * (zb - za) * (xm + 1)) * H
+    zp = Met.z_data / H
+    inside = zp[(zp > za) & (zp < zb)]
+    n_even = 4 * M
+    zs = np.empty(n_even + 1 + 2 * inside.size, dtype=np.float64)
+    for i in range(n_even + 1):
+        zs[i] = za + (zb - za) * i / n_even
+    n = n_even + 1
+    for i in range(inside.size):
+        zs[n] = inside[i]
+        lo = za if i == 0 else inside[i - 1]
+        zs[n + 1] = 0.5 * (lo + inside[i])
+        n += 2
+    zs = zs[:n]
+    xs = np.ascontiguousarray(2.0 * (zs - za) / (zb - za) - 1.0)
+    zsH = zs * H
+    err = 0.0
+    c = cheb_fit(np.ascontiguousarray(Met.wind_U_array(zm, U_scale)))
+    err = max(err, np.max(np.abs(cheb_eval(c, xs) - Met.wind_U_array(zsH, U_scale))))
+    c = cheb_fit(np.ascontiguousarray(Met.wind_V_array(zm, U_scale)))
+    err = max(err, np.max(np.abs(cheb_eval(c, xs) - Met.wind_V_array(zsH, U_scale))))
+    wm = Met.settling_speed_array(parameters, zm, Ws_scale)
+    ws = Met.settling_speed_array(parameters, zsH, Ws_scale)
+    for ig in range(parameters.grains.bins):
+        c = cheb_fit(np.ascontiguousarray(wm[:, ig]))
+        w = np.ascontiguousarray(ws[:, ig])
+        err = max(err, np.max(np.abs(cheb_eval(c, xs) - w) / w))
+    return err
+
+
+@njit(cache=True)
+def fit_sizes(M):
+    """The interpolation sizes tried on a piece of the partition: 2, 3, 5,
+    9, 17, ... (degree 1, 2, 4, 8, ...) up to M, and M."""
+    out = np.zeros(32, dtype=np.int64)
+    out[0] = 2
+    n = 1
+    m = 3
+    while m < M:
+        out[n] = m
+        n += 1
+        m = 2 * m - 1
+    out[n] = M
+    return out[: n + 1]
+
+
+@njit(cache=True)
+def _piece_fit_size(parameters, Met, za, zb, H, M, met_el, has_K):
+    """The smallest interpolation size (fit_sizes) with which the profiles on
+    [za, zb] are accurate: with met_el the winds and every grain's settling
+    speed within solver.met_fit_tol (_met_fit_error), with has_K the Kappa_v
+    shape positive and within KF_FIT_TOL; 0 if none is."""
+    sizes = fit_sizes(M)
+    for i in range(sizes.size):
+        m = sizes[i]
+        if met_el and _met_fit_error(parameters, Met, za, zb, H, m) > parameters.solver.met_fit_tol:
+            continue
+        if has_K and _kappa_v_fit_error(parameters.physical, za, zb, H, m) > KF_FIT_TOL:
+            continue
+        return m
+    return 0
+
+
+@njit(cache=True)
+def profile_partition(parameters, Met, H, M):
+    """Partition 0 = p[0] < ... < p[n] = 1 (z/H) of the lower domain on which
+    the profiles are represented, and the interpolation size of each piece:
+    (p, sizes).  A piece takes the smallest size in fit_sizes(M) with which
+    the profiles are accurate (_piece_fit_size: with solver.met_elements the
+    winds and every grain's settling speed within solver.met_fit_tol, with a
+    Kappa_v profile its shape positive and within KF_FIT_TOL); a piece that
+    is not accurate even with M points is split at the met level or Kappa_v
+    profile point nearest its middle.  The data are linear between their
+    points, so a piece with none inside is accurate with few points.  Low
+    degrees keep the coefficients easy to resolve, and the partition
+    depends only on the profiles, so every element layout built on it
+    (layers, emission ends, ensembles) has the same coefficients.  Without
+    met_elements the pieces are kappa_v_breakpoints' with M points."""
+    tiny_gap = 1e-6
+    met_el = parameters.solver.met_elements
+    has_K = parameters.physical.has_Kappa_v_profile()
+    if not met_el:
+        if has_K:
+            p = kappa_v_breakpoints(parameters.physical, np.array([0.0, 1.0]), H, M)
+        else:
+            p = np.array([0.0, 1.0])
+        return p, np.full(p.size - 1, M, dtype=np.int64)
+    zk = kappa_v_points(parameters.physical) if has_K else np.zeros(0, dtype=np.float64)
+    zp = np.concatenate((Met.z_data, zk)) / H
+    pts = np.zeros(MAX_ELEMENTS + 1, dtype=np.float64)
+    ms = np.zeros(MAX_ELEMENTS, dtype=np.int64)
+    pts[1] = 1.0
+    n = 2
+    e = 0
+    while e < n - 1:
+        za = pts[e]
+        zb = pts[e + 1]
+        m = _piece_fit_size(parameters, Met, za, zb, H, M, met_el, has_K)
+        if m > 0:
+            ms[e] = m
+            e += 1
+            continue
+        best = -1.0
+        mid = 0.5 * (za + zb)
+        for i in range(zp.size):
+            if zp[i] > za + tiny_gap and zp[i] < zb - tiny_gap:
+                if best < 0.0 or abs(zp[i] - mid) < abs(best - mid):
+                    best = zp[i]
+        if best < 0.0:
+            ms[e] = M
+            e += 1
+            continue
+        if n == MAX_ELEMENTS + 1:
+            raise ValueError("too many lower-domain elements for the met profiles "
+                             "(raise solver.met_fit_tol or met_cheb_N)")
+        pts[e + 2 : n + 1] = pts[e + 1 : n].copy()
+        pts[e + 1] = best
+        n += 1
+    return pts[:n].copy(), ms[: n - 1].copy()
+
+
+@njit(cache=True)
+def merge_breakpoints(b, part):
+    """The breakpoints b with the partition points added (a point of b within
+    1e-6 of a partition point gives way to it)."""
+    tiny_gap = 1e-6
+    out = np.empty(b.size + part.size, dtype=np.float64)
+    n = 0
+    for i in range(part.size):
+        out[n] = part[i]
+        n += 1
+    for i in range(b.size):
+        if np.min(np.abs(part - b[i])) > tiny_gap:
+            out[n] = b[i]
+            n += 1
+    return np.sort(out[:n])
+
+
+@njit(cache=True)
+def piece_of(part, za, zb):
+    """Index of the piece of the partition that holds the element [za, zb]."""
+    mid = 0.5 * (za + zb)
+    q = 0
+    while q < part.size - 2 and mid >= part[q + 1]:
+        q += 1
+    return q
+
+
+@njit(cache=True)
+def element_breakpoints(parameters, delta, part):
     """Lower-domain element layout per grain: (n_el, breakpoints).
 
     With element_factor > 0 the lower domain is split into elements with
@@ -213,8 +378,8 @@ def element_breakpoints(parameters, delta):
     emission profile inside the plume (element_layout).  For coarse grains
     eta is small and the thin layers lie in their own elements; for fine
     grains the equal split still pays, because the dense solve cost grows as
-    N^3.  With a Kappa_v profile, elements are then split at profile points
-    until the shape fitted on each element is accurate (kappa_v_breakpoints).
+    N^3.  The points of the profile partition part (profile_partition)
+    are added, so that every element lies in one piece of it.
     element_factor = 0 gives a single element.  bps has one row per
     grain and max(n_el) + 1 columns; row ig holds n_el[ig] + 1 points."""
     bins = parameters.grains.bins
@@ -236,8 +401,10 @@ def element_breakpoints(parameters, delta):
             b = element_layout(eta, zl, zu)
             if b.size - 1 > MAX_ELEMENTS:
                 raise ValueError("too many lower-domain elements for the emission breakpoints")
-            if parameters.physical.has_Kappa_v_profile():
-                b = kappa_v_breakpoints(parameters.physical, b, H, parameters.solver.met_cheb_N)
+            b = merge_breakpoints(b, part)
+            if b.size - 1 > MAX_ELEMENTS:
+                raise ValueError("too many lower-domain elements for the emission breakpoints "
+                                 "and the profile partition")
             n_el[ig] = b.size - 1
             tmp[ig, : b.size] = b
         else:
@@ -385,7 +552,33 @@ class VelocityContainer:
         # Lower-domain elements: met coefficients at the element nodes,
         # evaluated from the same smoothed profiles as the single domain.
         delta = settling_lengths(parameters, Ws_l[M - 1, :] / K_H)
-        self.n_el, self.bps = element_breakpoints(parameters, delta)
+        # The profiles on the elements: the partition, and the fits of the
+        # met profiles (met_elements) and Kappa_v shape on each piece
+        if parameters.solver.element_factor > 0:
+            self.part, self.M_p = profile_partition(parameters, Met, H, M)
+        else:
+            self.part = np.array([0.0, 1.0])
+            self.M_p = np.full(1, M, dtype=np.int64)
+        n_p = self.part.size - 1
+        met_el = parameters.solver.met_elements and parameters.solver.element_factor > 0
+        self.cU_p = np.zeros((n_p, M), dtype=np.float64)
+        self.cV_p = np.zeros((n_p, M), dtype=np.float64)
+        self.cW_p = np.zeros((bins, n_p, M), dtype=np.float64)
+        self.cK_p = np.zeros((n_p, M), dtype=np.float64)
+        for q in range(n_p):
+            pa = self.part[q]
+            pb = self.part[q + 1]
+            mq = self.M_p[q]
+            zm = (pa + 0.5 * (pb - pa) * (cheb_lobatto(mq) + 1)) * H
+            if met_el:
+                self.cU_p[q, :mq] = cheb_fit(np.ascontiguousarray(Met.wind_U_array(zm, U_scale)))
+                self.cV_p[q, :mq] = cheb_fit(np.ascontiguousarray(Met.wind_V_array(zm, U_scale)))
+                Ws_m = Met.settling_speed_array(parameters, zm, Ws_scale)
+                for ig in range(bins):
+                    self.cW_p[ig, q, :mq] = cheb_fit(np.ascontiguousarray(Ws_m[:, ig]))
+            if has_K:
+                self.cK_p[q, :mq] = kappa_v_fit(parameters.physical, pa, pb, H, mq)
+        self.n_el, self.bps = element_breakpoints(parameters, delta, self.part)
         n_max = np.max(self.n_el)
         self.el_z = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
         self.el_U = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
@@ -402,23 +595,37 @@ class VelocityContainer:
             for e in range(self.n_el[ig]):
                 za = self.bps[ig, e]
                 zb = self.bps[ig, e + 1]
-                # the Kappa_v shape is fitted on each element (its kinks
-                # are element boundaries: kappa_v_breakpoints)
-                cK_e = kappa_v_fit(parameters.physical, za, zb, H, M)
+                # the piece of the partition that holds the element, whose
+                # fits give the met profiles (met_elements) and Kappa_v shape
+                q = piece_of(self.part, za, zb)
+                pa = self.part[q]
+                pb = self.part[q + 1]
+                cK_e = np.ascontiguousarray(self.cK_p[q, :])
                 cdK_e = cheb_deriv(cK_e)
+                cU_e = np.ascontiguousarray(self.cU_p[q, :])
+                cV_e = np.ascontiguousarray(self.cV_p[q, :])
+                cW_e = np.ascontiguousarray(self.cW_p[ig, q, :])
+                cdW_e = cheb_deriv(cW_e)
                 for k in range(chebIts):
                     N = 2 ** (k + minN_log2)
                     xe = np.ascontiguousarray(x[:N, k])
                     zt = za + 0.5 * (zb - za) * (xe + 1)
                     xr = 2 * zt - 1  # reference coordinate of the smoothed profiles
+                    xp = np.ascontiguousarray(2.0 * (zt - pa) / (pb - pa) - 1.0)  # piece coordinate
                     self.el_z[:N, e, k, ig] = zt
-                    self.el_U[:N, e, k, ig] = cheb_eval(cU_l, xr)
-                    self.el_V[:N, e, k, ig] = cheb_eval(cV_l, xr)
-                    self.el_Ws[:N, e, k, ig] = cheb_eval(cW, xr)
-                    self.el_dWs[:N, e, k, ig] = 2.0 * cheb_eval(cdW, xr)
+                    if met_el:
+                        self.el_U[:N, e, k, ig] = cheb_eval(cU_e, xp)
+                        self.el_V[:N, e, k, ig] = cheb_eval(cV_e, xp)
+                        self.el_Ws[:N, e, k, ig] = cheb_eval(cW_e, xp)
+                        self.el_dWs[:N, e, k, ig] = 2.0 / (pb - pa) * cheb_eval(cdW_e, xp)
+                    else:
+                        self.el_U[:N, e, k, ig] = cheb_eval(cU_l, xr)
+                        self.el_V[:N, e, k, ig] = cheb_eval(cV_l, xr)
+                        self.el_Ws[:N, e, k, ig] = cheb_eval(cW, xr)
+                        self.el_dWs[:N, e, k, ig] = 2.0 * cheb_eval(cdW, xr)
                     if has_K:
-                        self.el_Kf[:N, e, k, ig] = cheb_eval(cK_e, xe)
-                        self.el_dKf[:N, e, k, ig] = 2.0 / (zb - za) * cheb_eval(cdK_e, xe)
+                        self.el_Kf[:N, e, k, ig] = cheb_eval(cK_e, xp)
+                        self.el_dKf[:N, e, k, ig] = 2.0 / (pb - pa) * cheb_eval(cdK_e, xp)
 
         for k in range(0, chebIts):
             N = 2 ** (k + minN_log2)

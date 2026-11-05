@@ -23,6 +23,8 @@ solver_spec["upper_map_factor"] = float64  # upper-domain map scale / settling-d
 solver_spec["upper_map_exponential"] = boolean  # upper-domain map: exponential (True) or algebraic
 solver_spec["element_factor"] = float64  # lower-domain element size / settling-diffusion length
 solver_spec["emission_breakpoints"] = boolean  # element boundaries at emission ends inside the plume
+solver_spec["met_elements"] = boolean  # element boundaries at met levels where the met profiles need them
+solver_spec["met_fit_tol"] = float64  # largest error of the met profiles fitted on an element
 solver_spec["grain_N_log2"] = int64[::1]  # optional per-grain horizontal resolution (log2); empty = global
 
 
@@ -46,6 +48,8 @@ class SolverParameters:
         upper_map_exponential=True,
         emission_breakpoints=True,
         fft_window=4,
+        met_elements=True,
+        met_fit_tol=1e-4,
     ):
         self.meps = np.finfo(np.float64).eps
 
@@ -99,6 +103,16 @@ class SolverParameters:
         # of the element holding it to algebraic convergence.  Profiles over
         # the whole plume get the three-element layout either way.
         self.emission_breakpoints = emission_breakpoints
+        # With element_factor > 0, fit the winds, settling speeds and Kappa_v
+        # on each lower element, and split elements at met levels until those
+        # fits (met_cheb_N points) miss the met data by at most met_fit_tol
+        # (winds relative to U_scale, settling speeds relative to themselves).
+        # The data are linear between levels, so small met_fit_tol puts a
+        # boundary at every level and the ODE coefficients are the data
+        # themselves.  One fit over [0, H] (met_elements False, the earlier
+        # treatment) is 0.1-1% out on reanalysis levels.
+        self.met_elements = met_elements
+        self.met_fit_tol = np.float64(met_fit_tol)
         # Optional per-grain horizontal resolution, log2 of the number of
         # Fourier modes in each direction (empty: every grain uses
         # Nx_log2/Ny_log2).  Set with set_grain_N_log2().  A grain with
@@ -161,6 +175,8 @@ class SolverParameters:
                     "increase Nx_log2/Ny_log2 to the largest per-grain value")
         if self.met_cheb_N < 3:
             raise ValueError("In SolverParameters, must have met_cheb_N>=3")
+        if self.met_fit_tol <= 0:
+            raise ValueError("In SolverParameters, must have met_fit_tol>0")
         if self.z_top <= 0:
             raise ValueError("In SolverParameters, must have z_top>0")
         # if self.fft_tol < 10 * self.meps:
@@ -221,6 +237,8 @@ class SolverParameters:
             print("  Upper-domain map, upper_map = algebraic")
         print("  Lower-domain element factor, element_factor = ", self.element_factor)
         print("  Element boundaries at emission ends, emission_breakpoints = ", self.emission_breakpoints)
+        print("  Element boundaries at met levels, met_elements = ", self.met_elements)
+        print("  Met profile fit tolerance on elements, met_fit_tol = ", self.met_fit_tol)
         if self.grain_N_log2.size > 0:
             print("  Per-grain resolution (log2), grain_N_log2 = ", self.grain_N_log2)
         print("  Resolution in x, Nx = ", self.Nx, " (Nx_log2 = ", self.Nx_log2, ")")
@@ -263,6 +281,8 @@ def _solver_dict(p):
         'upper_map': 'exponential' if p.upper_map_exponential else 'algebraic',
         'element_factor': float(p.element_factor),
         'emission_breakpoints': bool(p.emission_breakpoints),
+        'met_elements': bool(p.met_elements),
+        'met_fit_tol': float(p.met_fit_tol),
         'grain_N_log2': [int(n) for n in p.grain_N_log2],
     }
 
@@ -284,6 +304,8 @@ def _solver_params_equal(p1: SolverParameters, p2: SolverParameters) -> bool:
         (p1.upper_map_exponential == p2.upper_map_exponential) and
         (p1.element_factor == p2.element_factor) and
         (p1.emission_breakpoints == p2.emission_breakpoints) and
+        (p1.met_elements == p2.met_elements) and
+        (p1.met_fit_tol == p2.met_fit_tol) and
         (list(p1.grain_N_log2) == list(p2.grain_N_log2))
     )
     return test

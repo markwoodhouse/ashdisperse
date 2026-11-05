@@ -137,6 +137,8 @@ def copy_parameters(A):
         upper_map_exponential=A.solver.upper_map_exponential,
         emission_breakpoints=A.solver.emission_breakpoints,
         fft_window=A.solver.fft_window,
+        met_elements=A.solver.met_elements,
+        met_fit_tol=A.solver.met_fit_tol,
         Nx_log2=A.solver.Nx_log2,
         Ny_log2=A.solver.Ny_log2,
     )
@@ -210,6 +212,8 @@ def update_parameters(
     step=None,
     upper_map=None,
     emission_breakpoints=None,
+    met_elements=None,
+    met_fit_tol=None,
     fft_window=None,
     Kappa_v_z=None,
     Kappa_v_model=None,
@@ -245,6 +249,10 @@ def update_parameters(
         A.solver.upper_map_exponential = upper_map_flag(upper_map)
     if emission_breakpoints is not None:
         A.solver.emission_breakpoints = bool(emission_breakpoints)
+    if met_elements is not None:
+        A.solver.met_elements = bool(met_elements)
+    if met_fit_tol is not None:
+        A.solver.met_fit_tol = float(met_fit_tol)
     if fft_window is not None:
         A.solver.fft_window = int(fft_window)
     if Kappa_v_z is not None and Kappa_v is None:
@@ -538,6 +546,8 @@ def parameters_from_dict(paramset: dict) -> Parameters:
         ),
         emission_breakpoints=bool(paramset["solver"].get("emission_breakpoints", True)),
         fft_window=int(paramset["solver"].get("fft_window", 4)),
+        met_elements=bool(paramset["solver"].get("met_elements", True)),
+        met_fit_tol=float(paramset["solver"].get("met_fit_tol", 1e-4)),
         Nx_log2=paramset["solver"]["Nx_log2"],
         Ny_log2=paramset["solver"]["Ny_log2"],
     )

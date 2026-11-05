@@ -38,6 +38,19 @@ All notable changes to this project will be documented in this file.
   is refused.
 
 ### Added
+- `[solver] met_elements` (default true) and `met_fit_tol` (default 1e-4):
+  the lower domain is partitioned at met levels (and Kappa_v profile points)
+  until the winds, every grain's settling speed and the Kappa_v shape,
+  interpolated on each piece with the fewest of 2, 3, 5, 9, ... met_cheb_N
+  points that suffice, are within met_fit_tol of the data; the elements are
+  built on the partition and evaluate its fits, so the coefficients do not
+  depend on the element layout.  The one met_cheb_N-point fit over [0, H]
+  used before was 0.1-0.9% out on ERA5 levels (Hekla) and converges to the
+  data only as met_cheb_N^-2; the default is 8e-7 to 1e-5 out at 2.5x
+  (epsilon 1e-8, Python) to 2.8x (1e-10) the solve time.  A larger
+  met_fit_tol trades accuracy for speed: 1e-3 is 4e-5 to 2e-4 out at 1.6x
+  to 2.7x, and a smooth profile can then be one piece, i.e. the earlier fit.  MAX_ELEMENTS is
+  now 128.  `met_elements = False` restores the earlier results.
 - `[solver] upper_map`: exponential map for the upper domain (default) or
   the previous algebraic map.  The upper solves converge at smaller N.
 - `[solver] emission_breakpoints` (default true): element boundaries at the
