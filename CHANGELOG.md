@@ -50,6 +50,10 @@ All notable changes to this project will be documented in this file.
   reads `blh`, `zust` and the surface sensible heat flux from an ERA5
   single-level file (`download_era5_surface_layer` fetches one from the CDS).
   The default `"none"` is unchanged.
+- `[grains] settling_speed`: settling speeds (m/s), one per grain class,
+  constant in height, in place of the drag law (for idealised tests).
+  `GrainParameters.set_settling_speed(ws)`, or `settling_speed` in the grain
+  dicts of `update_parameters`.  Written to and read from result files.
 - Mass-balance tests: every emission profile, solver option and derived
   result deposits the emitted mass.  The tests run with NUMBA_BOUNDSCHECK=1.
 

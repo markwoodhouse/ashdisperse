@@ -705,6 +705,8 @@ def set_met(params_set, source="interface", **kwargs):
 
 def set_met_parameters(params_set, met_set):
 
+    params_set.grains.validate()   # (the settling speeds below need valid grains)
+
     wind_speed = met_set.max_wind_speed(params_set.source.PlumeHeight)
 
     settling_speed = met_set.calculate_settling_speed_value(params_set, 0.0)

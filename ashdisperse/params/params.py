@@ -116,6 +116,7 @@ def copy_parameters(A):
         new_A.grains.add_grain(
             A.grains.diameter[j], A.grains.density[j], A.grains.proportion[j]
         )
+    new_A.grains.set_settling_speed(A.grains.settling_speed)
     new_A.emission = EmissionParameters()
     for j in range(A.emission.len()):
         new_A.emission.add_profile(
@@ -291,6 +292,12 @@ def update_parameters(
         density = [g['density'] for g in grains]
         proportion = [g['proportion'] for g in grains]
         A.grains.from_lists(diameter, density, proportion)
+        # optional 'settling_speed' (m/s, constant in height): all classes or none
+        given = ["settling_speed" in g for g in grains]
+        if any(given) and not all(given):
+            raise ValueError("in update parameters, give settling_speed for every grain class or none")
+        if all(given):
+            A.grains.set_settling_speed(np.array([g["settling_speed"] for g in grains], dtype=np.float64))
         A.grains.validate()
 
     if emissions is not None:
@@ -496,6 +503,8 @@ def parameters_from_dict(paramset: dict) -> Parameters:
     props = List()
     [props.append(p) for p in paramset["grains"]["proportion"]]
     params.grains.from_lists(diameters, densities, props)
+    params.grains.set_settling_speed(
+        np.array(paramset["grains"].get("settling_speed", []), dtype=np.float64))
     
     params.emission = EmissionParameters()
     lower = List()

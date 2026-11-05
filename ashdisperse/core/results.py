@@ -856,6 +856,8 @@ class AshDisperseResult:
             p.grains.from_values(da.diameter, da.density, da.proportion)
         else:
             p.grains.from_lists(da.diameter, da.density, da.proportion)
+        if "settling_speed" in da.attrs:
+            p.grains.set_settling_speed(np.atleast_1d(np.asarray(da.settling_speed, dtype=np.float64)))
 
         p.source = SourceParameters(
             latitude=da.latitude,
@@ -1063,6 +1065,8 @@ class AshDisperseResult:
                 diameter=list(self.params.grains.diameter),
                 density=list(self.params.grains.density),
                 proportion=list(self.params.grains.proportion),
+                **({} if self.params.grains.settling_speed.size == 0 else dict(
+                    settling_speed=list(self.params.grains.settling_speed))),
                 name=self.params.source.name,
                 latitude=self.params.source.latitude,
                 longitude=self.params.source.longitude,

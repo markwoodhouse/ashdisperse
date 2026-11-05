@@ -25,6 +25,9 @@ grain_spec["bins"] = int64  # Number of grain classes
 grain_spec["diameter"] = ListType(float64)  # Grain sizes
 grain_spec["density"] = ListType(float64)  # Grain densities
 grain_spec["proportion"] = ListType(float64)  # Grain proportions
+# Optional settling speeds (m/s), one per class, constant in height; empty:
+# from the diameter, density and air density (drag law).
+grain_spec["settling_speed"] = float64[::1]
 """OrderedDict: GrainParameters attribute type specification.
 
 This specification is required for numba jitting.
@@ -44,6 +47,9 @@ class GrainParameters:
         density: A list of floats containing the density of each grain class.
         proportion: A list of floats containing the proportion of each grain
                     class.
+        settling_speed: An array of the settling speed (m/s) of each grain
+                    class, constant in height, or empty (the default) for
+                    the drag law from diameter, density and the air density.
     """
 
     def __init__(self):
@@ -55,6 +61,7 @@ class GrainParameters:
         self.diameter = List.empty_list(np.float64)
         self.density = List.empty_list(np.float64)
         self.proportion = List.empty_list(np.float64)
+        self.settling_speed = np.zeros(0, dtype=np.float64)
 
     def len(self):
         return len(self.diameter)
@@ -84,7 +91,17 @@ class GrainParameters:
         self.diameter = List.empty_list(np.float64)
         self.density = List.empty_list(np.float64)
         self.proportion = List.empty_list(np.float64)
+        self.settling_speed = np.zeros(0, dtype=np.float64)
         self.bins = 0
+
+    def set_settling_speed(self, settling_speed):
+        """Settling speeds (m/s), one per grain class, constant in height,
+        in place of the drag law (diameter and density then only label the
+        classes); an empty array restores the drag law."""
+        self.settling_speed = np.asarray(settling_speed, dtype=np.float64).copy()
+
+    def has_settling_speed(self):
+        return self.settling_speed.size > 0
 
     def add_grain(self, diameter, density, proportion):
         """Add a grain class to the GrainParameters object.
@@ -134,6 +151,10 @@ class GrainParameters:
         self.diameter.pop(grain_i)
         self.density.pop(grain_i)
         self.proportion.pop(grain_i)
+        if self.settling_speed.size > grain_i:
+            keep = np.ones(self.settling_speed.size, dtype=np.bool_)
+            keep[grain_i] = False
+            self.settling_speed = self.settling_speed[keep].copy()
         self.bins -= 1
 
     def validate(self):
@@ -151,6 +172,13 @@ class GrainParameters:
             raise ValueError(
                 "In GrainParameters: number of grain proportion values must equal number of grain classes"
             )
+        if self.settling_speed.size != 0 and self.settling_speed.size != self.bins:
+            raise ValueError(
+                "In GrainParameters: number of settling_speed values must equal number of grain classes"
+            )
+        for j in range(self.settling_speed.size):
+            if self.settling_speed[j] <= 0:
+                raise ValueError("In GrainParameters: settling_speed values must be positive")
         for j in range(self.bins):
             if self.diameter[j]<=0:
                 raise ValueError("In GrainParameters: diameter values must be positive")
@@ -174,6 +202,8 @@ class GrainParameters:
             print("    Grain diameter = ", self.diameter[j], " m")
             print("    Grain density = ", self.density[j], " kg/m^3")
             print("    proportion = ", self.proportion[j])
+            if self.settling_speed.size > j:
+                print("    settling speed (given) = ", self.settling_speed[j], " m/s")
         print("********************")
 
 # pylint: disable=E1101
@@ -185,6 +215,8 @@ def _grains_dict(p):
         'diameter': list(p.diameter),
         'density': list(p.density),
         'proportion': list(p.proportion),
+        **({} if p.settling_speed.size == 0 else {
+            'settling_speed': [float(v) for v in p.settling_speed]}),
     }
 
 def _grain_params_equal(p1: GrainParameters, p2: GrainParameters) -> bool:
@@ -197,4 +229,6 @@ def _grain_params_equal(p1: GrainParameters, p2: GrainParameters) -> bool:
             return False
         if (p1.proportion[i] != p2.proportion[i]):
             return False
+    if list(p1.settling_speed) != list(p2.settling_speed):
+        return False
     return True

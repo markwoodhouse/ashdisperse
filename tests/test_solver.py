@@ -693,3 +693,68 @@ def test_surface_layer_from_netcdf(tmp_path):
     ds2.to_netcdf(fn2)
     out2 = surface_layer_from_netcdf(fn2, 63.875, -19.625, datetime(2026, 1, 1, 12))
     assert np.isclose(out2["blh"], 700.0) and np.isclose(out2["heat_flux"], 50.0)
+
+
+# ---------------------------------------------------------------- given settling speeds
+
+def _uniform_met(rho=1.2):
+    # constant air density: the drag-law settling speed is constant in height
+    from ashdisperse.met.met import MetData
+    m = MetData(source="netCDF")
+    z = np.linspace(0.0, 50e3, 101)
+    one = np.ones_like(z)
+    m.set_zuv_data(z, 10.0 + 1e-3 * z, 2.0 * one)
+    m.temperature_data = 288.0 * one
+    m.pressure_data = 101325.0 * one
+    m.density_data = rho * one
+    return m
+
+
+def test_given_settling_speed(met):
+    set_num_threads(2)
+    um = _uniform_met()
+    p = _params(Nx_log2=4, Ny_log2=4)
+    ws = um.settling_speed_array(p, np.array([0.0]))[0]
+    q = _params(Nx_log2=4, Ny_log2=4)
+    q.grains.set_settling_speed(ws)
+    zz = np.linspace(0.0, 20e3, 5)
+    assert np.all(met.settling_speed_array(q, zz) == ws)          # constant in height
+    assert np.all(met.settling_speed_for_grain_class_array(q, 1, zz)[:, 0] == ws[1])
+    # the same speeds as the drag law gives in uniform air: the same solution
+    a = ad.solve(p, um)
+    b = ad.solve(q, um)
+    assert np.array_equal(a.C0_FT, b.C0_FT)
+    # in the standard atmosphere: converged, mass conserved, differs from the drag law
+    r = ad.solve(q, met)
+    assert r.converged
+    assert np.allclose(_mass_ratio(r), 1.0, rtol=0, atol=1e-6)
+    assert np.max(np.abs(r.C0_FT - ad.solve(_params(Nx_log2=4, Ny_log2=4), met).C0_FT)) > 1e-4 * np.abs(r.C0_FT).max()
+
+
+def test_given_settling_speed_parameters(tmp_path, met):
+    from ashdisperse.params import load_parameters, save_parameters
+    q = _params(Nx_log2=4, Ny_log2=4)
+    q.grains.set_settling_speed(np.array([2.0, 0.3]))
+    fn = tmp_path / "p.toml"
+    save_parameters(q, file=str(fn))
+    assert list(load_parameters(str(fn)).grains.settling_speed) == [2.0, 0.3]
+    from ashdisperse.params import copy_parameters
+    assert list(copy_parameters(q).grains.settling_speed) == [2.0, 0.3]
+    r = ad.solve(q, met)
+    nc = str(tmp_path / "r.nc")
+    r.to_netcdf(nc)
+    assert list(ad.load_result(nc).params.grains.settling_speed) == [2.0, 0.3]
+    g = [dict(**{"class": 0}, diameter=1e-3, density=1400.0, proportion=0.5, settling_speed=1.0),
+         dict(**{"class": 1}, diameter=1e-4, density=2000.0, proportion=0.5, settling_speed=0.1)]
+    ad.update_parameters(q, grains=g, emissions="single")
+    assert list(q.grains.settling_speed) == [1.0, 0.1]
+    with pytest.raises(ValueError, match="every grain class or none"):
+        ad.update_parameters(q, grains=[g[0], {k: v for k, v in g[1].items() if k != "settling_speed"}],
+                             emissions="single")
+    bad = _params()
+    bad.grains.set_settling_speed(np.array([1.0]))
+    with pytest.raises(ValueError, match="settling_speed values must equal"):
+        ad.solve(bad, met)
+    bad.grains.set_settling_speed(np.array([1.0, 0.0]))
+    with pytest.raises(ValueError, match="settling_speed values must be positive"):
+        ad.solve(bad, met)

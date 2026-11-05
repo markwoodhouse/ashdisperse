@@ -334,6 +334,10 @@ class MetData:
     def calculate_settling_speed_array(self, params, z):
 
         ws = np.empty((z.size, params.grains.bins), dtype=np.float64)
+        if params.grains.settling_speed.size > 0:   # given, constant in height
+            for j in range(params.grains.bins):
+                ws[:, j] = params.grains.settling_speed[j]
+            return ws
 
         rho_a = np.empty((z.size, 1), dtype=np.float64)
         rho_a = self.density_array(z)
@@ -358,6 +362,10 @@ class MetData:
     def calculate_settling_speed_value(self, params, z):
 
         ws = np.empty((params.grains.bins), dtype=np.float64)
+        if params.grains.settling_speed.size > 0:   # given, constant in height
+            for j in range(params.grains.bins):
+                ws[j] = params.grains.settling_speed[j]
+            return ws
 
         rho_a = self.density_value(z)
 
@@ -379,6 +387,9 @@ class MetData:
     def calculate_settling_speed_for_grain_class_array(self, params, grain_i, z):
 
         ws = np.empty((z.size, 1), dtype=np.float64)
+        if params.grains.settling_speed.size > 0:   # given, constant in height
+            ws[:, 0] = params.grains.settling_speed[grain_i]
+            return ws
 
         rho_a = np.empty((z.size, 1), dtype=np.float64)
         rho_a = self.density_array(z)
@@ -400,6 +411,9 @@ class MetData:
         return ws
 
     def calculate_settling_speed_for_grain_class_value(self, params, grain_i, z):
+
+        if params.grains.settling_speed.size > 0:   # given, constant in height
+            return params.grains.settling_speed[grain_i]
 
         rho_a = self.density_value(z)
 
