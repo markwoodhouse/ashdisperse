@@ -27,8 +27,15 @@ All notable changes to this project will be documented in this file.
   convergence while missing epsilon: 1 mm grains with a single lower domain
   (`element_factor = 0`) deposited 2.2e-6 too little at epsilon = 1e-8, and
   Kappa_v model profiles were 4e-7 out.  Such solves now refine N, or
-  report the modes as unconverged (Kappa_v model profiles may need
-  `maxN_log2 = 9`).
+  report the modes as unconverged.
+- Kappa_v profiles: the lower-domain elements are split at the profile's
+  points until the shape fitted on each element (met_cheb_N points) is
+  positive and within 1e-3, and each element uses its own fit.  The single
+  fit on [0, H] used before went negative just above the boundary layer of
+  a Kappa_v_model profile (negative diffusivity there) and was 3% out for
+  a simple two-step profile.  Model profiles converge at N <= 256 again.
+  With `element_factor = 0`, or above the plume, a fit that is not positive
+  is refused.
 
 ### Added
 - `[solver] upper_map`: exponential map for the upper domain (default) or

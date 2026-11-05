@@ -482,8 +482,9 @@ def test_kappa_v_constant_profile_equals_constant(met):
 
 def test_kappa_v_profile_consistent(met):
     # a height-varying profile: mass conserved, converged, the same with
-    # both upper maps, with a tightly converged single lower domain and with
-    # another reference scale Kappa_v, and different from constant Kappa_v
+    # both upper maps, tightly converged and with another reference scale
+    # Kappa_v, and different from constant Kappa_v.  (Not against a single
+    # lower domain: that fits the profile once on [0, H], 3% out here.)
     set_num_threads(2)
     kw = dict(Nx_log2=4, Ny_log2=4)
     r = ad.solve(_kv_params(*_BL, **kw), met)
@@ -493,9 +494,9 @@ def test_kappa_v_profile_consistent(met):
     s = np.abs(r.Cz_FT).max()
     alg = ad.solve(_kv_params(*_BL, upper_map="algebraic", **kw), met)
     assert np.max(np.abs(alg.Cz_FT - r.Cz_FT)) < 1e-7 * s
-    ref = ad.solve(_kv_params(*_BL, element_factor=0.0, epsilon=1e-12, maxN_log2=9, **kw), met)
+    ref = ad.solve(_kv_params(*_BL, epsilon=1e-12, maxN_log2=9, **kw), met)
     assert np.allclose(_mass_ratio(ref), 1.0, rtol=0, atol=_MASS_TOL)
-    assert np.max(np.abs(ref.Cz_FT - r.Cz_FT)) < 1e-6 * s
+    assert np.max(np.abs(ref.Cz_FT - r.Cz_FT)) < 1e-7 * s
     # the reference scale only scales the equations
     q = _kv_params(*_BL, **kw)
     q.physical.Kappa_v = 7.0
@@ -504,6 +505,39 @@ def test_kappa_v_profile_consistent(met):
     const = ad.solve(_params(**kw), met)
     # (coarse grains: settling dominates, the profile changes Cz by ~8e-4)
     assert np.max(np.abs(const.Cz_FT - r.Cz_FT)) > 1e-4 * s
+
+
+def test_kappa_v_elements(met):
+    # elements are split at the kinks of a Kappa_v profile until the shape
+    # fitted on each element is positive and within KF_FIT_TOL; the global
+    # fit of the model profile (met_cheb_N = 33 on [0, H]) goes negative
+    from ashdisperse.containers.velocities import (KF_FIT_TOL, _kappa_v_fit_error,
+                                                   kappa_v_breakpoints)
+    from ashdisperse.met.diffusivity import apply_Kappa_v_model
+    from ashdisperse.spectral.cheb import cheb_eval, cheb_fit, cheb_lobatto
+    set_num_threads(2)
+    p = _kv_params(*_BL, Nx_log2=4, Ny_log2=4)
+    r = ad.solve(p, met)
+    from ashdisperse.containers import ChebContainer, VelocityContainer
+    vel = VelocityContainer(r.params, met, ChebContainer(r.params).x)
+    for g in range(2):
+        b = vel.bps[g, : vel.n_el[g] + 1]
+        assert 0.1 in b and 0.25 in b                 # 1000 m and 2500 m
+    q = _kvm_params()
+    apply_Kappa_v_model(q, met)
+    ph, H, M = q.physical, q.source.PlumeHeight, q.solver.met_cheb_N
+    xm = cheb_lobatto(M)
+    c = cheb_fit(np.ascontiguousarray(ph.Kappa_v_shape(0.5 * (xm + 1) * H)))
+    assert np.min(cheb_eval(c, np.linspace(-1.0, 1.0, 1001))) < 0.0
+    b = kappa_v_breakpoints(ph, np.array([0.0, 0.01, 1.0]), H, M)
+    assert 0.01 in b and 0.12 in b                    # kept, and the boundary-layer top
+    assert all(_kappa_v_fit_error(ph, b[e], b[e + 1], H, M) <= KF_FIT_TOL for e in range(b.size - 1))
+    # a single lower domain cannot represent it
+    with pytest.raises(ValueError, match="not positive"):
+        ad.solve(_kvm_params(element_factor=0.0), met)
+    # the model converges at the default N <= 256
+    r = ad.solve(_kvm_params(), met)
+    assert r.converged
 
 
 def test_kappa_v_profile_parameters(tmp_path, met):
@@ -577,10 +611,8 @@ def test_local_K_closure():
             assert np.allclose(K[1:-1], ell[1:-1] ** 2 * S * f, rtol=1e-4, atol=1e-12), (Ri, tail)
 
 
-def _kvm_params(model="boundary-layer+local", maxN_log2=9, **kw):
-    # (the model profile has kinks at the boundary-layer top and the met
-    # levels, so its series converge slowly: N = 512 for epsilon = 1e-8)
-    q = _params(Nx_log2=4, Ny_log2=4, maxN_log2=maxN_log2, **kw)
+def _kvm_params(model="boundary-layer+local", **kw):
+    q = _params(Nx_log2=4, Ny_log2=4, **kw)
     ad.update_parameters(q, Kappa_v=2.0)
     q.physical.set_Kappa_v_model(model, 1200.0, 0.4, 150.0, 150.0, "long")  # blh, u*, H, lambda, tail
     return q
@@ -604,7 +636,7 @@ def test_kappa_v_model_solve(met, tmp_path):
     # not to its own profile)
     assert np.array_equal(ad.solve(p, met).C0_FT, r.C0_FT)
     # the same as giving the profile directly
-    t = ad.solve(_kv_params(z, kv, Nx_log2=4, Ny_log2=4, maxN_log2=9), met)
+    t = ad.solve(_kv_params(z, kv, Nx_log2=4, Ny_log2=4), met)
     assert np.array_equal(t.C0_FT, r.C0_FT)
     # a background profile: the model adds to it
     pb = _kvm_params()

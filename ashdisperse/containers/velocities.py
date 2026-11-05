@@ -48,6 +48,10 @@ ELEMENT_MAX_FRACTION = 1.0 / 3.0
 # Most lower-domain elements of a grain class (as in the Fortran code).
 MAX_ELEMENTS = 48
 
+# Largest error of the Kappa_v shape fitted on an element, relative to the
+# shape (kappa_v_breakpoints).
+KF_FIT_TOL = 1e-3
+
 
 @njit(cache=True)
 def settling_lengths(parameters, Ws_H):
@@ -114,6 +118,91 @@ def element_layout(eta, zl, zu):
 
 
 @njit(cache=True)
+def kappa_v_points(physical):
+    """Heights (m) of the points of the Kappa_v profile (the model's if
+    built, else the given one; empty for a constant): where the linearly
+    interpolated profile has its kinks."""
+    if physical.Kappa_v_model_z.size > 0:
+        return physical.Kappa_v_model_z
+    return physical.Kappa_v_z
+
+
+@njit(cache=True)
+def kappa_v_fit(physical, za, zb, H, M):
+    """Chebyshev coefficients, in the element coordinate, of the Kappa_v
+    shape interpolated on M Lobatto points of the element [za, zb] (z/H)."""
+    xm = cheb_lobatto(M)
+    z = (za + 0.5 * (zb - za) * (xm + 1)) * H
+    return cheb_fit(np.ascontiguousarray(physical.Kappa_v_shape(z)))
+
+
+@njit(cache=True)
+def _kappa_v_fit_error(physical, za, zb, H, M):
+    """Largest error of kappa_v_fit on [za, zb] relative to the shape, at
+    the profile points inside, the midpoints between them and 4 M evenly
+    spaced points; infinite if the fit is not positive there."""
+    c = kappa_v_fit(physical, za, zb, H, M)
+    zp = kappa_v_points(physical) / H
+    inside = zp[(zp > za) & (zp < zb)]
+    n_even = 4 * M
+    zs = np.empty(n_even + 1 + 2 * inside.size, dtype=np.float64)
+    for i in range(n_even + 1):
+        zs[i] = za + (zb - za) * i / n_even
+    n = n_even + 1
+    for i in range(inside.size):
+        zs[n] = inside[i]
+        lo = za if i == 0 else inside[i - 1]
+        zs[n + 1] = 0.5 * (lo + inside[i])
+        n += 2
+    zs = zs[:n]
+    exact = physical.Kappa_v_shape(zs * H)
+    fit = cheb_eval(c, np.ascontiguousarray(2.0 * (zs - za) / (zb - za) - 1.0))
+    if np.min(fit) <= 0.0:
+        return np.inf
+    return np.max(np.abs(fit - exact) / exact)
+
+
+@njit(cache=True)
+def kappa_v_breakpoints(physical, b, H, M):
+    """Split the elements b (z/H) where the Kappa_v shape fitted on the
+    element (kappa_v_fit, M points) is not positive or misses the profile by
+    more than KF_FIT_TOL: at the profile point nearest the middle of the
+    element, until every element passes.  An element with no profile point
+    inside holds a linear piece of the profile, which the fit reproduces.
+    The splits depend only on the profile, not on where it came from."""
+    tiny_gap = 1e-6
+    zp = kappa_v_points(physical) / H
+    pts = np.zeros(MAX_ELEMENTS + 1, dtype=np.float64)
+    n = b.size
+    if n > MAX_ELEMENTS + 1:
+        return b
+    pts[:n] = b
+    e = 0
+    while e < n - 1:
+        za = pts[e]
+        zb = pts[e + 1]
+        if _kappa_v_fit_error(physical, za, zb, H, M) <= KF_FIT_TOL:
+            e += 1
+            continue
+        best = -1.0
+        mid = 0.5 * (za + zb)
+        for i in range(zp.size):
+            if zp[i] > za + tiny_gap and zp[i] < zb - tiny_gap:
+                if best < 0.0 or abs(zp[i] - mid) < abs(best - mid):
+                    best = zp[i]
+        if best < 0.0:
+            e += 1
+            continue
+        if n == MAX_ELEMENTS + 1:
+            raise ValueError("too many lower-domain elements for the Kappa_v profile "
+                             "(raise solver.met_cheb_N)")
+        pts[e + 2 : n + 1] = pts[e + 1 : n].copy()
+        pts[e + 1] = best
+        n += 1
+    return pts[:n].copy()
+
+
+@njit(cache=True)
 def element_breakpoints(parameters, delta):
     """Lower-domain element layout per grain: (n_el, breakpoints).
 
@@ -124,7 +213,9 @@ def element_breakpoints(parameters, delta):
     emission profile inside the plume (element_layout).  For coarse grains
     eta is small and the thin layers lie in their own elements; for fine
     grains the equal split still pays, because the dense solve cost grows as
-    N^3.  element_factor = 0 gives a single element.  bps has one row per
+    N^3.  With a Kappa_v profile, elements are then split at profile points
+    until the shape fitted on each element is accurate (kappa_v_breakpoints).
+    element_factor = 0 gives a single element.  bps has one row per
     grain and max(n_el) + 1 columns; row ig holds n_el[ig] + 1 points."""
     bins = parameters.grains.bins
     H = parameters.source.PlumeHeight
@@ -145,6 +236,8 @@ def element_breakpoints(parameters, delta):
             b = element_layout(eta, zl, zu)
             if b.size - 1 > MAX_ELEMENTS:
                 raise ValueError("too many lower-domain elements for the emission breakpoints")
+            if parameters.physical.has_Kappa_v_profile():
+                b = kappa_v_breakpoints(parameters.physical, b, H, parameters.solver.met_cheb_N)
             n_el[ig] = b.size - 1
             tmp[ig, : b.size] = b
         else:
@@ -267,6 +360,17 @@ class VelocityContainer:
         cK_u = cheb_fit(np.ascontiguousarray(parameters.physical.Kappa_v_shape(zu_ref)))
         cdK_u = cheb_deriv(cK_u)
         K_H = parameters.physical.Kappa_v_shape(np.array([H]))[0] if has_K else 1.0
+        if has_K:
+            # (elements fit the shape on each element, which
+            # kappa_v_breakpoints keeps positive; the single lower domain
+            # and the upper domain use these fits)
+            xs = np.linspace(-1.0, 1.0, 8 * M + 1)
+            if parameters.solver.element_factor <= 0 and np.min(cheb_eval(cK_l, xs)) <= 0.0:
+                raise ValueError("The Kappa_v profile smoothed on met_cheb_N points is not positive "
+                                 "in the lower domain: use element_factor > 0 or a larger met_cheb_N")
+            if np.min(cheb_eval(cK_u, xs)) <= 0.0:
+                raise ValueError("The Kappa_v profile smoothed on met_cheb_N points is not positive "
+                                 "above the plume: use a larger met_cheb_N")
 
         # Upper domain: z/H = 1 - ell log((1 - x)/2) (exponential, default)
         # or z/H = 1 + ell (1 + x) / (1 - x) (algebraic), one ell per grain.
@@ -298,6 +402,10 @@ class VelocityContainer:
             for e in range(self.n_el[ig]):
                 za = self.bps[ig, e]
                 zb = self.bps[ig, e + 1]
+                # the Kappa_v shape is fitted on each element (its kinks
+                # are element boundaries: kappa_v_breakpoints)
+                cK_e = kappa_v_fit(parameters.physical, za, zb, H, M)
+                cdK_e = cheb_deriv(cK_e)
                 for k in range(chebIts):
                     N = 2 ** (k + minN_log2)
                     xe = np.ascontiguousarray(x[:N, k])
@@ -309,8 +417,8 @@ class VelocityContainer:
                     self.el_Ws[:N, e, k, ig] = cheb_eval(cW, xr)
                     self.el_dWs[:N, e, k, ig] = 2.0 * cheb_eval(cdW, xr)
                     if has_K:
-                        self.el_Kf[:N, e, k, ig] = cheb_eval(cK_l, xr)
-                        self.el_dKf[:N, e, k, ig] = 2.0 * cheb_eval(cdK_l, xr)
+                        self.el_Kf[:N, e, k, ig] = cheb_eval(cK_e, xe)
+                        self.el_dKf[:N, e, k, ig] = 2.0 / (zb - za) * cheb_eval(cdK_e, xe)
 
         for k in range(0, chebIts):
             N = 2 ** (k + minN_log2)
