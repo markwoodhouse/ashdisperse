@@ -34,8 +34,11 @@ _ELEMENT_MIN_N = 64
     ),
     cache=True,
 )
-def _mode_solve_elements(grain_i, kx, ky, fxy_ij, cheby, parameters, vel, k_lower, k_upper):
-    """Solve one Fourier mode with a spectral-element lower domain."""
+def ade_mode_solve_grain_from(grain_i, kx, ky, fxy_ij, cheby, parameters, vel, k_lower, k_upper):
+    """Solve one Fourier mode for one grain class, starting the Chebyshev
+    ladders at the levels k_lower (lower elements) and k_upper (upper
+    domain).  Returns the ground value, the profile at the output altitudes
+    and the levels used."""
     z = parameters.output.altitudes / parameters.source.PlumeHeight
     Nlow = 0
     for iz in range(z.size):
@@ -74,110 +77,6 @@ def _mode_solve_elements(grain_i, kx, ky, fxy_ij, cheby, parameters, vel, k_lowe
         for n in range(l2_c.size):
             l2_v += vel.Cheb_upper[grain_i, iz, n] * l2_c[n]
         conc_z_ft[Nlow + iz] = Vv[E - 1] * l2_v
-
-    return conc_0_ft, conc_z_ft, k_lo, k_up
-
-
-@njit(
-    Tuple((complex128, complex128[::1], int64, int64))(
-        int64,
-        float64,
-        float64,
-        complex128,
-        ChebContainer_type,
-        Parameters_type,
-        VelocityContainer_type,
-        int64,
-        int64,
-    ),
-    cache=True,
-    parallel=False,
-    fastmath=False,
-)
-def ade_mode_solve_grain_from(grain_i, kx, ky, fxy_ij, ChebContainer, parameters, VelocityContainer, k_lower, k_upper):
-    """Solve one Fourier mode, starting the Chebyshev ladders at the given
-    levels.  Returns surface value, profile, and the levels used."""
-
-    if VelocityContainer.n_el[grain_i] > 1:
-        return _mode_solve_elements(
-            grain_i, kx, ky, fxy_ij, ChebContainer, parameters, VelocityContainer, k_lower, k_upper
-        )
-
-    z = np.zeros((parameters.output.Nz), dtype=np.float64)
-    z = parameters.output.altitudes
-    z = z / parameters.source.PlumeHeight
-    Nlow = z[z <= 1].size
-
-    conc_0_ft = np.complex128(0.0)
-    conc_z_ft = np.zeros((z.size), dtype=np.complex128)
-
-    #Lower domain.
-    # Solve for:
-    #   inhomogeneous part (called p1) with bcs p1'(-1) = 0, p1(1) = 1
-    #   homogeneous part (called r1) with bcs r1'(-1) = 1, r1(1) = 1
-    #   note, other homogeneous part (called l1) with bcs l1'(-1) = 0, l1(1) = 0 has trivial solution l1==0
-    #   with _c for coefficients, _v for values)
-    
-    p1_c, r1_c, k_lo = core.LowerODE_from(
-        kx,
-        ky,
-        fxy_ij,
-        grain_i,
-        ChebContainer,
-        parameters,
-        VelocityContainer,
-        k_lower,
-    )
-
-    # Lower domain solution:
-    # Evaluate derivative of particular solution and homogeneous solutions at x=1
-    # for matching to upper domain
-    dp1_p1 = cheb.cheb_dif_p1(p1_c)
-    dr1_p1 = cheb.cheb_dif_p1(r1_c)
-
-    # Lower domain solution:
-    # Evaluate particular solution and homogeneous solutions at x=-1
-    # for surface value
-    p1_m1 = cheb.cheb_val_m1(p1_c)
-    r1_m1 = cheb.cheb_val_m1(r1_c)
-    
-    # Upper domain.
-    #     Solve for:
-    #       inhomogeneous part (called p2) with null boundary conditions
-    #       homogeneous part (called r2) with bcs r2(1) = 1, r2(-1) = 0
-    #       with _c for coefficients, _v for values)
-    l2_c, k_up = core.UpperODE_from(
-        kx, ky, grain_i, ChebContainer, parameters, VelocityContainer, k_upper
-    )
-
-    # Upper domain solution:
-    # Evaluate derivative of homogeneous solutions at x=-1
-    # for matching to lower domain
-    dl2_m1 = cheb.cheb_dif_m1(l2_c)
-
-    # Flux continuity at z = H.  d/dz = 2 d/dx below and (2/ell) d/dx above.
-    ell = VelocityContainer.ell[grain_i]
-    a = dp1_p1 / (dl2_m1 / ell - dr1_p1)
-
-    # Evaluate the series at the output altitudes directly from the stored
-    # Chebyshev matrices (no per-mode zero-padded copies).
-    T_low = parameters.output.Cheb_lower
-    for iz in range(Nlow):
-        p1_v = 0.0 + 0.0j
-        for n in range(p1_c.size):
-            p1_v += T_low[iz, n] * p1_c[n]
-        r1_v = 0.0 + 0.0j
-        for n in range(r1_c.size):
-            r1_v += T_low[iz, n] * r1_c[n]
-        conc_z_ft[iz] = p1_v + a * r1_v
-
-    for iz in range(z.size - Nlow):
-        l2_v = 0.0 + 0.0j
-        for n in range(l2_c.size):
-            l2_v += VelocityContainer.Cheb_upper[grain_i, iz, n] * l2_c[n]
-        conc_z_ft[Nlow + iz] = a * l2_v
-
-    conc_0_ft = p1_m1 + a*r1_m1 # Evaluate lower solution on Z=0 <=> x=-1
 
     return conc_0_ft, conc_z_ft, k_lo, k_up
 

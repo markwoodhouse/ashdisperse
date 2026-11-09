@@ -10,14 +10,13 @@ class SolverParameters:
     Nx_log2: float
     Ny_log2: float
     epsilon: float
-    plateau_factor: float
     fft_tol: float
+    fft_window: int
     met_cheb_N: int
     z_top: float
     upper_map_factor: float
     element_factor: float
-    emission_breakpoints: bool
-    met_elements: bool
+    emission_breakpoints: bool  # always True; False only for tests
     met_fit_tol: float
     grain_N_log2: NDArray[np.int64]
 
@@ -30,16 +29,12 @@ class SolverParameters:
         Nx_log2: float=8,
         Ny_log2: float=8,
         epsilon: float=1e-8,
-        plateau_factor: float=10.0,
         fft_tol: float=1e-10,
         met_cheb_N: int=33,
         z_top: float=50e3,
         upper_map_factor: float=10.0,
         element_factor: float=30.0,
-        upper_map_exponential: bool=True,
-        emission_breakpoints: bool=True,
         fft_window: int=4,
-        met_elements: bool=True,
         met_fit_tol: float=1e-4,
     ): ...
 

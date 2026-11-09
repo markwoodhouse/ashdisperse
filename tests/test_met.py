@@ -15,7 +15,7 @@ def _hekla(lat=63.983, lon=-19.666):
         "grains": dict(bins=1, diameter=[1e-4], density=[2000.0], proportion=[1.0]),
         "emission": dict(lower=[0.0], upper=[10000.0], profile=[0], Suzuki_k=[10.0]),
         "solver": dict(domX=1.5, domY=1.5, minN_log2=4, maxN_log2=8, Nx_log2=5,
-                       Ny_log2=5, epsilon=1e-8, plateau_factor=10.0, fft_tol=1e-10),
+                       Ny_log2=5, epsilon=1e-8, fft_tol=1e-10),
         "physical": dict(Kappa_h=100.0, Kappa_v=10.0, g=9.81, mu=1.85e-5),
         "output": dict(start=0.0, stop=11000.0, step=1100.0),
     }

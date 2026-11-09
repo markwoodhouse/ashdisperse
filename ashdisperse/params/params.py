@@ -21,7 +21,7 @@ from .output_params import (OutputParameters, OutputParameters_type,
 from .physical_params import (PhysicalParameters, PhysicalParameters_type, set_Kappa_v,
                               _physical_dict)
 from .solver_params import (SolverParameters, SolverParameters_type,
-                            _solver_dict, upper_map_flag)
+                            _solver_dict)
 from .source_params import (SourceParameters, SourceParameters_type,
                             _source_dict)
 
@@ -80,7 +80,6 @@ class Parameters:
         _ = self.met.validate()
         _ = self.output.validate()
 
-        self.output.ChebMats(self.solver.maxN, self.source.PlumeHeight)
 
     def describe(self):
         print("AshDisperse parameters")
@@ -128,21 +127,18 @@ def copy_parameters(A):
         minN_log2=A.solver.minN_log2,
         maxN_log2=A.solver.maxN_log2,
         epsilon=A.solver.epsilon,
-        plateau_factor=A.solver.plateau_factor,
         fft_tol=A.solver.fft_tol,
         met_cheb_N=A.solver.met_cheb_N,
         z_top=A.solver.z_top,
         upper_map_factor=A.solver.upper_map_factor,
         element_factor=A.solver.element_factor,
-        upper_map_exponential=A.solver.upper_map_exponential,
-        emission_breakpoints=A.solver.emission_breakpoints,
         fft_window=A.solver.fft_window,
-        met_elements=A.solver.met_elements,
         met_fit_tol=A.solver.met_fit_tol,
         Nx_log2=A.solver.Nx_log2,
         Ny_log2=A.solver.Ny_log2,
     )
     new_A.solver.set_grain_N_log2(np.array(A.solver.grain_N_log2, dtype=np.int64))
+    new_A.solver.emission_breakpoints = A.solver.emission_breakpoints
     new_A.physical = PhysicalParameters(
         A.physical.Kappa_h, A.physical.Kappa_v, A.physical.g, A.physical.mu
     )
@@ -174,7 +170,6 @@ def copy_parameters(A):
         )
     new_A.output = OutputParameters(A.output.start, A.output.stop, A.output.step)
     new_A.output.set_altitudes()
-    new_A.output.ChebMats(A.solver.maxN, A.source.PlumeHeight)
     return new_A
 
 
@@ -186,7 +181,6 @@ def update_parameters(
     minN_log2=None,
     maxN_log2=None,
     epsilon=None,
-    plateau_factor=None,
     fft_tol=None,
     met_cheb_N=None,
     z_top=None,
@@ -210,9 +204,6 @@ def update_parameters(
     start=None,
     stop=None,
     step=None,
-    upper_map=None,
-    emission_breakpoints=None,
-    met_elements=None,
     met_fit_tol=None,
     fft_window=None,
     Kappa_v_z=None,
@@ -232,8 +223,6 @@ def update_parameters(
         A.solver.minN_log2 = minN_log2
     if maxN_log2 is not None:
         A.solver.maxN_log2 = maxN_log2
-    if plateau_factor is not None:
-        A.solver.plateau_factor = plateau_factor
     if epsilon is not None:
         A.solver.epsilon = epsilon
     if fft_tol is not None:
@@ -244,12 +233,6 @@ def update_parameters(
         A.solver.z_top = z_top
     if upper_map_factor is not None:
         A.solver.upper_map_factor = upper_map_factor
-    if upper_map is not None:
-        A.solver.upper_map_exponential = upper_map_flag(upper_map)
-    if emission_breakpoints is not None:
-        A.solver.emission_breakpoints = bool(emission_breakpoints)
-    if met_elements is not None:
-        A.solver.met_elements = bool(met_elements)
     if met_fit_tol is not None:
         A.solver.met_fit_tol = float(met_fit_tol)
     if fft_window is not None:
@@ -434,7 +417,6 @@ def update_parameters(
         A.output.step = np.float64(step)
 
     A.output.set_altitudes()
-    A.output.ChebMats(A.solver.maxN, A.source.PlumeHeight)
 
     return A
 
@@ -486,25 +468,22 @@ def load_parameters(file):
     return params
 
 def solver_from_dict(d: dict) -> SolverParameters:
-    """SolverParameters from a [solver] dictionary (as written by save_parameters)."""
+    """SolverParameters from a [solver] dictionary (as written by save_parameters).
+
+    Keys of options that have been removed (plateau_factor, upper_map,
+    emission_breakpoints, met_elements) are ignored."""
     solver = SolverParameters(
         domX=d["domX"],
         domY=d["domY"],
         minN_log2=d["minN_log2"],
         maxN_log2=d["maxN_log2"],
         epsilon=d["epsilon"],
-        plateau_factor=d["plateau_factor"],
         fft_tol=d["fft_tol"],
         met_cheb_N=d.get("met_cheb_N", 33),
         z_top=d.get("z_top", 50e3),
         upper_map_factor=d.get("upper_map_factor", 10.0),
         element_factor=d.get("element_factor", 30.0),
-        upper_map_exponential=upper_map_flag(
-            d.get("upper_map", "exponential")
-        ),
-        emission_breakpoints=bool(d.get("emission_breakpoints", True)),
         fft_window=int(d.get("fft_window", 4)),
-        met_elements=bool(d.get("met_elements", True)),
         met_fit_tol=float(d.get("met_fit_tol", 1e-4)),
         Nx_log2=d["Nx_log2"],
         Ny_log2=d["Ny_log2"],
@@ -580,7 +559,6 @@ def parameters_from_dict(paramset: dict) -> Parameters:
         step=paramset["output"]["step"],
     )
     params.output.set_altitudes()
-    params.output.ChebMats(params.solver.maxN, params.source.PlumeHeight)
 
     return params
 

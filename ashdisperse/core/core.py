@@ -7,8 +7,7 @@ from ..containers.cheb import ChebContainer_type
 from ..containers.velocities import VelocityContainer_type
 from ..met.met import MetData_type
 from ..params.params import Parameters_type
-from ..spectral.cheb import (cheb_dif_m1, cheb_dif_p1, standard_chop,
-                             truncateCoeffs)
+from ..spectral.cheb import cheb_dif_m1, cheb_dif_p1, standard_chop
 from ..spectral.lapack import solve_inplace
 from .getters import Source_z_dimless
 
@@ -45,96 +44,6 @@ def assemble_operator(c2, c1, c0, Tn, dTn, d2Tn):
     return L
 
 
-# LowerODE
-# @cc.export('LowerODE', Tuple((complex128[::1], complex128[::1]))(float64, float64, complex128, int64, ChebContainer_type, Parameters_type, VelocityContainer_type))
-@jit(
-    Tuple((complex128[::1], complex128[::1], int64))(
-        float64,
-        float64,
-        complex128,
-        int64,
-        ChebContainer_type,
-        Parameters_type,
-        VelocityContainer_type,
-        int64,
-    ),
-    nopython=True,
-    cache=True,
-    fastmath=False,
-)
-def LowerODE_from(kx, ky, fxy_ij, grain_i, cheby, parameters, velocities, k_start):
-    """Lower-domain solve starting the Chebyshev ladder at level k_start.
-
-    Returns the particular and homogeneous coefficients and the level used;
-    the level is cheby.N.size if the largest N did not converge.
-    """
-    pi = np.pi
-    Lx = parameters.model.Lx[grain_i]
-    Ly = parameters.model.Ly[grain_i]
-    rPe = 1.0 / parameters.model.Peclet_number # reciprocal Peclet number
-    Vratio = parameters.model.Velocity_ratio[grain_i]
-    R = parameters.model.Diffusion_ratio
-    kxL = kx / Lx
-    kyL = ky / Ly
-    kk = -pi * pi * rPe / Vratio * (kxL * kxL + kyL * kyL)
-
-    k_used = cheby.N.size  # not converged unless the loop breaks
-    for k in range(min(k_start, cheby.N.size - 1), cheby.N.size):
-        N = cheby.N[k]
-        x, Tn, dTn, d2Tn = cheby.get_cheb(k)
-
-        # Coefficients read straight from the (dimensionless) velocity
-        # container in one pass, without per-mode copies or temporaries.
-        # d/dz(a Kf C' + Ws C): c2 = 4 a Kf, c1 = 2 (Ws + a dKf), a = rPe Vratio / R
-        a_diff = rPe * Vratio / R
-        c2 = np.empty(N, dtype=np.float64)
-        c1 = np.empty(N, dtype=np.float64)
-        c0 = np.empty(N, dtype=np.complex128)
-        for r in range(N):
-            c2[r] = 4.0 * rPe * Vratio / R * velocities.Kf[r, 0, k, grain_i]
-            c1[r] = 2.0 * (velocities.Ws[r, 0, k, grain_i] + a_diff * velocities.dKf[r, 0, k, grain_i])
-            c0[r] = complex(
-                velocities.dWs[r, 0, k, grain_i] + kk,
-                -pi * (kxL * velocities.U[r, 0, k, 0] + kyL * velocities.V[r, 0, k, 0]),
-            )
-
-        L = assemble_operator(c2, c1, c0, Tn, dTn, d2Tn)
-
-        b = np.zeros((2, N), dtype=np.complex128)  # one right-hand side per row
-        fz = Source_z_dimless(0.5 * (x + 1), 
-                              parameters.emission.profile[grain_i],
-                              parameters.emission.Suzuki_k[grain_i],
-                              parameters.emission.lower[grain_i],
-                              parameters.emission.upper[grain_i],
-                              parameters.source.PlumeHeight)
-
-        L[0, :] = dTn[0, :]
-        L[-1, :] = Tn[-1, :]
-
-        b[0, :] = -fxy_ij * fz
-        b[0, 0] = 0.0
-        b[0, -1] = 0.0
-
-        b[1, -1] = 1.0
-
-        solve_inplace(L, b)
-
-        # The chop test decides convergence; the full series are returned
-        # (truncating at the chop cutoff cost accuracy for no real saving).
-        co0 = b[0]
-        co1 = b[1]
-        cut0 = truncateCoeffs(co0, parameters.solver.epsilon, parameters.solver.plateau_factor).size
-        cut1 = truncateCoeffs(co1, parameters.solver.epsilon, parameters.solver.plateau_factor).size
-
-        if (cut0 < N) and (cut1 < N):
-            k_used = k
-            break
-
-    return co0, co1, k_used
-
-
-# UpperODE
-# @cc.export('UpperODE', complex128[::1](float64, float64, int64, ChebContainer_type, Parameters_type, VelocityContainer_type))
 @jit(
     Tuple((complex128[::1], int64))(
         float64,
@@ -161,13 +70,10 @@ def UpperODE_from(kx, ky, grain_i, cheby, parameters, velocities, k_start):
     rPe = 1.0 / parameters.model.Peclet_number # reciprocal Peclet number
     Vratio = parameters.model.Velocity_ratio[grain_i]
     R = parameters.model.Diffusion_ratio
-    # Upper-domain map, J = dx/dz (z in units of H):
-    #   exponential z/H = 1 - ell log((1-x)/2): J = (1-x)/ell, J' = -(1-x)/ell^2
-    #   algebraic   z/H = 1 + ell (1+x)/(1-x):  J = (1-x)^2/(2 ell),
-    #                                           J' = -(1-x)^3/(2 ell^2)
+    # Upper-domain map z/H = 1 - ell log((1-x)/2), with J = dx/dz =
+    # (1-x)/ell and J' = -(1-x)/ell^2 (z in units of H):
     # d/dz = J d/dx, d2/dz2 = J^2 d2/dx2 + J' d/dx.
     ell = velocities.ell[grain_i]
-    expmap = parameters.solver.upper_map_exponential
     a_diff = rPe * Vratio / R
     kxL = kx / Lx
     kyL = ky / Ly
@@ -185,17 +91,13 @@ def UpperODE_from(kx, ky, grain_i, cheby, parameters, velocities, k_start):
         for r in range(N - 1):
             # a Kf C_zz + (Ws + a dKf) C_z, with d/dz = J d/dx, d2/dz2 = J^2 d2/dx2 + J' d/dx
             omx = 1.0 - x[r]
-            Kf = velocities.Kf[r, 1, k, grain_i]
-            Wk = velocities.Ws[r, 1, k, grain_i] + a_diff * velocities.dKf[r, 1, k, grain_i]
-            if expmap:
-                c2[r] = omx * omx / (ell * ell) * a_diff * Kf
-                c1[r] = omx / ell * Wk - Kf * (omx * a_diff / (ell * ell))
-            else:
-                c2[r] = omx ** 4 / (4 * ell * ell) * a_diff * Kf
-                c1[r] = omx * omx / (2 * ell) * (Wk - Kf * (omx * a_diff / ell))
+            Kf = velocities.Kf[r, k, grain_i]
+            Wk = velocities.Ws[r, k, grain_i] + a_diff * velocities.dKf[r, k, grain_i]
+            c2[r] = omx * omx / (ell * ell) * a_diff * Kf
+            c1[r] = omx / ell * Wk - Kf * (omx * a_diff / (ell * ell))
             c0[r] = complex(
-                velocities.dWs[r, 1, k, grain_i] + kk,
-                -pi * (kxL * velocities.U[r, 1, k, grain_i] + kyL * velocities.V[r, 1, k, grain_i]),
+                velocities.dWs[r, k, grain_i] + kk,
+                -pi * (kxL * velocities.U[r, k, grain_i] + kyL * velocities.V[r, k, grain_i]),
             )
 
         L = assemble_operator(c2, c1, c0, Tn, dTn, d2Tn)
@@ -210,7 +112,7 @@ def UpperODE_from(kx, ky, grain_i, cheby, parameters, velocities, k_start):
 
         # The chop test decides convergence; the full series is returned.
         co = b[0]
-        cut = truncateCoeffs(co, parameters.solver.epsilon, parameters.solver.plateau_factor).size
+        cut = standard_chop(np.abs(co), parameters.solver.epsilon)
 
         if cut < N:
             k_used = k

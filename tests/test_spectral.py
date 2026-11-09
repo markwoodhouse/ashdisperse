@@ -2,8 +2,7 @@ import numpy as np
 import pytest
 
 from ashdisperse.spectral.cheb import (cheb_deriv, cheb_eval, cheb_fit,
-                                       cheb_lobatto, standard_chop,
-                                       truncateCoeffs)
+                                       cheb_lobatto, standard_chop)
 
 
 def test_cheb_fit_eval_roundtrip_polynomial():
@@ -50,12 +49,10 @@ def test_standard_chop_short_series_not_resolved():
     assert standard_chop(np.array([1.0, 1e-20, 1e-20]), 1e-10) == 3
 
 
-def test_truncate_coeffs_complex():
+def test_standard_chop_complex_series():
     n = 128
     c = (0.5 ** np.arange(n)) * (1 + 1j)
-    t = truncateCoeffs(c.astype(np.complex128), 1e-10, 10.0)
-    assert 30 <= t.size < n
-    assert np.all(t == c[: t.size])
+    assert 30 <= standard_chop(np.abs(c), 1e-10) < n
 
 
 def test_solve_inplace_matches_numpy():

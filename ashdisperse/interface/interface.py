@@ -395,7 +395,6 @@ def set_output_parameters(params_set, printout=False):
     )
 
     params_set.output.set_altitudes()
-    params_set.output.ChebMats(params_set.solver.maxN, params_set.source.PlumeHeight)
 
     if printout:
         print_output_parameters(params_set.output)
@@ -455,9 +454,6 @@ def set_parameters():
         params_set = set_output_parameters(params_set)
     else:
         params_set.output.set_altitudes()
-        params_set.output.ChebMats(
-            params_set.solver.maxN, params_set.source.PlumeHeight
-        )
 
     return params_set
 

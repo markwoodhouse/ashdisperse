@@ -1,6 +1,7 @@
 from importlib import resources
 
-from ashdisperse.ashdisperse import (SolverConvergenceWarning, load_result,
+from ashdisperse.ashdisperse import (GrainResolutionWarning,
+                                     SolverConvergenceWarning, load_result,
                                      refine, setup, solve)
 from ashdisperse.core import AshDisperseResult
 from ashdisperse.core.results import legacy_normalisation_factors
@@ -68,7 +69,6 @@ def initialize(verbose: bool=False) -> None:
         params.physical = _PhysicalParameters()
         params.output = _OutputParameters(0, 10000, 1000)
         params.output.set_altitudes()
-        params.output.ChebMats(params.solver.maxN, params.source.PlumeHeight)
 
         if verbose:
             print("    Successfully set parameters")

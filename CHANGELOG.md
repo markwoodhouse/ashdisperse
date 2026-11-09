@@ -34,7 +34,7 @@ All notable changes to this project will be documented in this file.
   above epsilon.  Chebfun's standardChop takes tails up to ~epsilon^(2/3)
   for noise; here they were unresolved structure, and solves reported
   convergence while missing epsilon: 1 mm grains with a single lower domain
-  (`element_factor = 0`) deposited 2.2e-6 too little at epsilon = 1e-8, and
+  deposited 2.2e-6 too little at epsilon = 1e-8, and
   Kappa_v model profiles were 4e-7 out.  Such solves now refine N, or
   report the modes as unconverged.
 - Kappa_v profiles: the lower-domain elements are split at the profile's
@@ -43,12 +43,10 @@ All notable changes to this project will be documented in this file.
   fit on [0, H] used before went negative just above the boundary layer of
   a Kappa_v_model profile (negative diffusivity there) and was 3% out for
   a simple two-step profile.  Model profiles converge at N <= 256 again.
-  With `element_factor = 0`, or above the plume, a fit that is not positive
-  is refused.
+  Above the plume, a fit that is not positive is refused.
 
 ### Added
-- `[solver] met_elements` (default true) and `met_fit_tol` (default 1e-4):
-  the lower domain is partitioned at met levels (and Kappa_v profile points)
+- `[solver] met_fit_tol` (default 1e-4): the lower domain is partitioned at met levels (and Kappa_v profile points)
   until the winds, every grain's settling speed and the Kappa_v shape,
   interpolated on each piece with the fewest of 2, 3, 5, 9, ... met_cheb_N
   points that suffice, are within met_fit_tol of the data; the elements are
@@ -58,14 +56,18 @@ All notable changes to this project will be documented in this file.
   data only as met_cheb_N^-2; the default is 8e-7 to 1e-5 out at 2.5x
   (epsilon 1e-8, Python) to 2.8x (1e-10) the solve time.  A larger
   met_fit_tol trades accuracy for speed: 1e-3 is 4e-5 to 2e-4 out at 1.6x
-  to 2.7x, and a smooth profile can then be one piece, i.e. the earlier fit.  MAX_ELEMENTS is
-  now 128.  `met_elements = False` restores the earlier results.
-- `[solver] upper_map`: exponential map for the upper domain (default) or
-  the previous algebraic map.  The upper solves converge at smaller N.
-- `[solver] emission_breakpoints` (default true): element boundaries at the
-  ends of the emission profile inside the plume, as in the Fortran code.
-  Profiles that end inside the plume now converge (they were unconverged at
-  N = 256 and ~7x slower).
+  to 2.7x.  MAX_ELEMENTS is now 128.
+- The lower domain is split into spectral elements, with layers of
+  `[solver] element_factor` (default 30) settling-diffusion lengths at the
+  ground and below the plume top, and element boundaries at the ends of the
+  emission profile inside the plume, as in the Fortran code.  Profiles that
+  end inside the plume now converge (they were unconverged at N = 256 and
+  ~7x slower).
+- The upper domain is mapped by z/H = 1 - ell log((1 - x)/2), with ell
+  `[solver] upper_map_factor` (default 10) settling-diffusion lengths.  The
+  upper solves converge at smaller N.
+- `GrainResolutionWarning`: a grain class whose `grain_N_log2` cuts its
+  Fourier spectrum off above fft_tol is reported (its result is inaccurate).
 - `[physical] Kappa_v` may be a list of values (m^2/s) at the heights
   `[physical] Kappa_v_z` (m): a height profile of the vertical diffusivity
   (linear in z, constant beyond the ends, smoothed like the met profiles).
@@ -110,6 +112,10 @@ All notable changes to this project will be documented in this file.
 - `ashdisperse.solver.ade_ft_system`: `solve` and `refine` share one path,
   `ade_ft_refine` (with no old solution, or `full=True`, every mode is
   solved).
+- `[solver] plateau_factor` (unused; ignored in parameter files),
+  `ashdisperse.spectral.truncateCoeffs` (use `standard_chop`) and
+  `OutputParameters.ChebMats`, `Cheb_lower`, `Cheb_upper` (used only by
+  the single lower domain).
 - Unused code: the getters in `ashdisperse.core.getters` other than
   `Source_z_dimless`, `cheb_tail_test` and `linear_fit_coeffs` in
   `ashdisperse.spectral.cheb`, the `LowerODE`, `UpperODE` and

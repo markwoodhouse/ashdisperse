@@ -17,7 +17,7 @@ def _params(Nx_log2=5, Ny_log2=5, fft_tol=1e-10, grains=None, **solver):
         "emission": dict(lower=[0.0, 0.0], upper=[10000.0, 10000.0], profile=[0, 0],
                          Suzuki_k=[10.0, 10.0]),
         "solver": dict(domX=1.5, domY=1.5, minN_log2=4, maxN_log2=8, Nx_log2=Nx_log2,
-                       Ny_log2=Ny_log2, epsilon=1e-8, plateau_factor=10.0, fft_tol=fft_tol),
+                       Ny_log2=Ny_log2, epsilon=1e-8, fft_tol=fft_tol),
         "physical": dict(Kappa_h=100.0, Kappa_v=10.0, g=9.81, mu=1.85e-5),
         "output": dict(start=0.0, stop=11000.0, step=1100.0),
     }
@@ -102,46 +102,89 @@ def test_refine(met):
     assert np.array_equal(r.C0_FT[0, :, :], fresh.C0_FT[0, :, :])
 
 
-def test_lower_elements_match_single_domain_reference(met):
-    # 1 mm grains use three lower-domain elements by default; compare with a
-    # tightly converged single-domain solve (elements disabled, N <= 512).
-    # (met_elements off: with it the elements use the met data, not the
-    # single domain's met_cheb_N fit; see test_met_elements.)
-    set_num_threads(2)
-    el = ad.solve(_params(met_elements=False), met)
+def test_lower_elements_converge(met):
+    # 1 mm grains have thin layers at the ground and below the plume top in
+    # their own elements; against a tightly converged solve on the same
+    # elements and with thicker layers (element_factor 60)
     from ashdisperse.containers import ChebContainer, VelocityContainer
-    p = el.params
-    vel = VelocityContainer(p, met, ChebContainer(p).x)
-    assert vel.n_el[0] == 3
-    ref = ad.solve(_params(maxN_log2=9, epsilon=1e-12, element_factor=0.0), met)
-    for k in range(2):
-        scale = np.abs(ref.C0_FT[..., k]).max()
-        assert np.max(np.abs(el.C0_FT[..., k] - ref.C0_FT[..., k])) < 1e-8 * scale
-    assert np.max(np.abs(el.Cz_FT - ref.Cz_FT)) < 1e-7 * np.abs(ref.Cz_FT).max()
+    set_num_threads(2)
+    el = ad.solve(_params(), met)
+    vel = VelocityContainer(el.params, met, ChebContainer(el.params).x)
+    eta = vel.bps[0, 1]
+    assert eta < 0.01 and np.isclose(vel.bps[0, vel.n_el[0] - 1], 1.0 - eta)
+    for ref in (ad.solve(_params(maxN_log2=9, epsilon=1e-12), met),
+                ad.solve(_params(element_factor=60.0), met)):
+        for k in range(2):
+            scale = np.abs(ref.C0_FT[..., k]).max()
+            assert np.max(np.abs(el.C0_FT[..., k] - ref.C0_FT[..., k])) < 1e-8 * scale
+        assert np.max(np.abs(el.Cz_FT - ref.Cz_FT)) < 1e-7 * np.abs(ref.Cz_FT).max()
+    with pytest.raises(ValueError, match="element_factor>0"):
+        ad.solve(_params(element_factor=0.0), met)
 
 
 def test_fine_grain_elements_split_into_thirds(met):
     # 30 um grains have no thin layers; their lower domain is split into
-    # thirds, and must agree with a tightly converged single-domain solve.
+    # thirds (and at the profile partition)
+    from ashdisperse.containers import ChebContainer, VelocityContainer
     set_num_threads(2)
     g = dict(diameter=[3e-5, 3e-5], density=[2400.0, 2400.0])
-    el = ad.solve(_params(grains=g, met_elements=False), met)
-    from ashdisperse.containers import ChebContainer, VelocityContainer
+    el = ad.solve(_params(grains=g), met)
     vel = VelocityContainer(el.params, met, ChebContainer(el.params).x)
-    assert np.all(vel.n_el == 3)
-    assert np.allclose(vel.bps[:, 1], 1.0 / 3.0) and np.allclose(vel.bps[:, 2], 2.0 / 3.0)
-    ref = ad.solve(_params(grains=g, maxN_log2=9, epsilon=1e-12, element_factor=0.0), met)
+    for k in range(2):
+        b = vel.bps[k, : vel.n_el[k] + 1]
+        assert np.any(np.isclose(b, 1.0 / 3.0)) and np.any(np.isclose(b, 2.0 / 3.0))
+    ref = ad.solve(_params(grains=g, maxN_log2=9, epsilon=1e-12), met)
     scale = np.abs(ref.C0_FT[..., 0]).max()
     assert np.max(np.abs(el.C0_FT[..., 0] - ref.C0_FT[..., 0])) < 1e-8 * scale
     assert np.max(np.abs(el.Cz_FT - ref.Cz_FT)) < 1e-7 * np.abs(ref.Cz_FT).max()
+
+
+def test_mode_solve_matches_exact_solution():
+    # Constant wind, settling speed and diffusivity and a uniform source over
+    # the plume: in z/H each Fourier mode solves a C'' + W C' + c C = -F
+    # below 1 (0 above) with C'(0) = 0, C and C' continuous at 1 and C -> 0,
+    # whose solution is a sum of exponentials.  An independent check of the
+    # elements, the upper map and the coupling at z = H.
+    from ashdisperse.containers import ChebContainer, VelocityContainer
+    from ashdisperse.interface import set_met_parameters, set_model_parameters
+    from ashdisperse.solver.solver import ade_mode_solve_grain_from
+    m = MetData()
+    z = np.linspace(0.0, 40e3, 81)
+    m.set_zuv_data(z, 8.0 * np.ones_like(z), 3.0 * np.ones_like(z))
+    p = _params(grains=dict(settling_speed=[0.5, 0.05]))
+    p.emission.profile[0] = 1
+    p.emission.profile[1] = 1
+    p = set_met_parameters(p, m)
+    p = set_model_parameters(p, m)
+    p.update()
+    cheby = ChebContainer(p)
+    vel = VelocityContainer(p, m, cheby.x)
+    zeta = p.output.altitudes / p.source.PlumeHeight
+    mo = p.model
+    for g in range(2):
+        W, U, V = vel.el_Ws[0, 0, 0, g], vel.el_U[0, 0, 0, g], vel.el_V[0, 0, 0, g]
+        a = mo.Velocity_ratio[g] / (mo.Peclet_number * mo.Diffusion_ratio)
+        for kx, ky in ((2.0, 1.0), (7.0, -3.0), (0.5, 12.0)):
+            c0, cz, _, _ = ade_mode_solve_grain_from(g, kx, ky, 1.0 + 0j, cheby, p, vel, 0, 0)
+            kxL, kyL = kx / mo.Lx[g], ky / mo.Ly[g]
+            c = (-1j * np.pi * (kxL * U + kyL * V)
+                 - np.pi**2 / (mo.Peclet_number * mo.Velocity_ratio[g]) * (kxL**2 + kyL**2))
+            rp, rm = np.roots([a, W, c])
+            rd = rp if rp.real < rm.real else rm
+            A, B, D = np.linalg.solve(np.array([[rp, rm, 0], [np.exp(rp), np.exp(rm), -1],
+                                                [rp * np.exp(rp), rm * np.exp(rm), -rd]]),
+                                      np.array([0, 1 / c, 0]))
+            exact = np.where(zeta <= 1, -1 / c + A * np.exp(rp * zeta) + B * np.exp(rm * zeta),
+                             D * np.exp(rd * (zeta - 1)))
+            assert abs(c0 - exact[0]) < 1e-11 * abs(exact[0]), (g, kx, ky)
+            assert np.max(np.abs(cz - exact)) < 1e-10 * np.abs(exact).max(), (g, kx, ky)
 
 
 def test_met_elements(met):
     # Elements are split at met levels until the met profiles fitted on each
     # are within met_fit_tol.  With a tiny tolerance every level (every
     # 500 m) is a boundary, the coefficients are the data and the result
-    # does not depend on met_cheb_N; one fit over [0, H] converges to it as
-    # met_cheb_N grows.  The error is below met_fit_tol (this smooth profile:
+    # does not depend on met_cheb_N.  The error is below met_fit_tol (this smooth profile:
     # 6.3e-6 at the default 1e-4 with 10 pieces; 6.5e-4 at 1e-3, where one
     # piece suffices, i.e. the single fit; 3.2e-7 at 1e-5 with 19).
     from ashdisperse.containers import ChebContainer, VelocityContainer
@@ -177,10 +220,6 @@ def test_met_elements(met):
         assert np.max(np.abs(d.C0_FT - ex.C0_FT)) < tol * s
     t = ad.solve(_params(met_fit_tol=1e-5, **kw), met)
     assert np.max(np.abs(t.C0_FT - ex.C0_FT)) < 1e-5 * s
-    err = [np.max(np.abs(ad.solve(_params(met_elements=False, met_cheb_N=M, maxN_log2=10, **kw), met).C0_FT
-                         - ex.C0_FT)) / s for M in (33, 129)]
-    assert err[1] < 0.1 * err[0] and err[1] < 1e-4
-    assert ad.solve(_params(met_elements=False, **kw), met).params.solver.met_elements is False
     # the coefficients come from the partition, not the element layout:
     # other layer thicknesses give the same result to the solver tolerance
     u = ad.solve(_params(met_fit_tol=1e-4, **kw), met)
@@ -263,6 +302,17 @@ def test_per_grain_resolution_equals_own_grid(met):
     assert np.ma.max(np.abs(tot_mixed - tot_fine)) < 0.05 * np.ma.max(tot_fine)
 
 
+def test_grain_N_log2_cut_off_warned(met, recwarn):
+    # fine grains (grain 1) have a broad spectrum: 4^2 modes cut it off
+    # where it is far above fft_tol; the full grid does not
+    set_num_threads(2)
+    with pytest.warns(ad.GrainResolutionWarning, match="grain class 1"):
+        ad.solve(_params(Nx_log2=5, Ny_log2=5, grain_N_log2=[5, 2]), met)
+    recwarn.clear()
+    ad.solve(_params(Nx_log2=5, Ny_log2=5, grain_N_log2=[5, 5]), met)
+    assert not any(issubclass(w.category, ad.GrainResolutionWarning) for w in recwarn)
+
+
 def test_grain_N_log2_validation(met):
     with pytest.raises(ValueError):
         ad.solve(_params(Nx_log2=5, Ny_log2=5, grain_N_log2=[5, 6]), met)   # exceeds global
@@ -315,27 +365,19 @@ def test_unconverged_modes_flagged_and_warned(met, tmp_path):
     assert ref.converged is False
 
 
-def test_upper_maps_agree(met, tmp_path):
-    # The exponential upper-domain map is the default; the algebraic map is
-    # the earlier one.  Both discretise the same ODE and must agree to the
-    # solver tolerance, at the ground and at the levels above the plume.
+def test_upper_map_scale(met):
+    # The upper-domain map is scaled to upper_map_factor settling-diffusion
+    # lengths; the scale changes only the discretisation
     set_num_threads(2)
-    p = _params()
-    assert p.solver.upper_map_exponential
-    ex = ad.solve(p, met)
-    al = ad.solve(_params(upper_map="algebraic"), met)
-    assert ex.converged and al.converged
+    a = ad.solve(_params(), met)
+    b = ad.solve(_params(upper_map_factor=4.0), met)
+    assert a.converged and b.converged
     for k in range(2):
-        scale = np.abs(al.C0_FT[..., k]).max()
-        assert np.max(np.abs(ex.C0_FT[..., k] - al.C0_FT[..., k])) < 1e-9 * scale
-    assert np.max(np.abs(ex.Cz_FT - al.Cz_FT)) < 1e-9 * np.abs(al.Cz_FT).max()
-
-    from ashdisperse.params import load_parameters, save_parameters
-    f = tmp_path / "p.toml"
-    save_parameters(_params(upper_map="algebraic"), file=str(f))
-    assert not load_parameters(str(f)).solver.upper_map_exponential
-    with pytest.raises(ValueError):
-        _params(upper_map="linear")
+        scale = np.abs(a.C0_FT[..., k]).max()
+        assert np.max(np.abs(a.C0_FT[..., k] - b.C0_FT[..., k])) < 1e-9 * scale
+    assert np.max(np.abs(a.Cz_FT - b.Cz_FT)) < 1e-8 * np.abs(a.Cz_FT).max()
+    with pytest.raises(ValueError, match="upper_map_factor>0"):
+        ad.solve(_params(upper_map_factor=0.0), met)
 
 
 def _mass_ratio(r):
@@ -381,9 +423,8 @@ def test_mass_conserved_for_emission_profiles(met, em):
 
 
 @pytest.mark.parametrize("solver", [
-    dict(upper_map="algebraic"),
-    dict(element_factor=0.0),
-    dict(emission_breakpoints=False),
+    dict(upper_map_factor=4.0),
+    dict(element_factor=60.0),
     dict(fft_tol=1e-4),
     dict(Nx_log2=5, Ny_log2=5, grain_N_log2=[5, 3]),
     dict(Nx_log2=5, Ny_log2=4),
@@ -419,14 +460,16 @@ def test_element_layout():
 def test_emission_breakpoints(met):
     # An emission top inside the plume (a kink of the Suzuki profile)
     # converges with breakpoints at the emission ends, and agrees with the
-    # slowly converging solve without them.  (met_elements off: the met
-    # levels, every 500 m, would put boundaries at these ends anyway.)
+    # slowly converging solve without them (a test-only switch).  The tops
+    # lie between met levels (every 500 m), so the profile partition does
+    # not put boundaries there.
     set_num_threads(2)
 
     def p(bp):
-        q = _params(emission_breakpoints=bp, met_elements=False)
-        q.emission.upper[0] = 9000.0
-        q.emission.upper[1] = 9500.0
+        q = _params()
+        q.solver.emission_breakpoints = bp
+        q.emission.upper[0] = 9250.0
+        q.emission.upper[1] = 9750.0
         return q
 
     a = ad.solve(p(True), met)
@@ -434,7 +477,7 @@ def test_emission_breakpoints(met):
     from ashdisperse.containers import ChebContainer, VelocityContainer
     vel = VelocityContainer(a.params, met, ChebContainer(a.params).x)
     assert np.all(vel.n_el > 3)
-    for g, zu in enumerate((0.9, 0.95)):
+    for g, zu in enumerate((0.925, 0.975)):
         assert np.any(vel.bps[g, : vel.n_el[g] + 1] == zu)
     with pytest.warns(ad.SolverConvergenceWarning):
         b = ad.solve(p(False), met)
@@ -573,7 +616,7 @@ def test_kappa_v_constant_profile_equals_constant(met):
 
 def test_kappa_v_profile_consistent(met):
     # a height-varying profile: mass conserved, converged, the same with
-    # both upper maps, tightly converged and with another reference scale
+    # another upper-map scale, tightly converged and with another reference scale
     # Kappa_v, and different from constant Kappa_v.  (Not against a single
     # lower domain: that fits the profile once on [0, H], 3% out here.)
     set_num_threads(2)
@@ -585,7 +628,7 @@ def test_kappa_v_profile_consistent(met):
     # elements here the 1 mm deposit is 1.7e-8 out, about 2 epsilon)
     assert np.allclose(_mass_ratio(r), 1.0, rtol=0, atol=3 * _MASS_TOL)
     s = np.abs(r.Cz_FT).max()
-    alg = ad.solve(_kv_params(*_BL, upper_map="algebraic", **kw), met)
+    alg = ad.solve(_kv_params(*_BL, upper_map_factor=4.0, **kw), met)
     assert np.max(np.abs(alg.Cz_FT - r.Cz_FT)) < 1e-7 * s
     ref = ad.solve(_kv_params(*_BL, epsilon=1e-12, maxN_log2=9, **kw), met)
     assert np.allclose(_mass_ratio(ref), 1.0, rtol=0, atol=_MASS_TOL)
@@ -601,11 +644,10 @@ def test_kappa_v_profile_consistent(met):
 
 
 def test_kappa_v_elements(met):
-    # elements are split at the kinks of a Kappa_v profile until the shape
-    # fitted on each element is positive and within KF_FIT_TOL; the global
-    # fit of the model profile (met_cheb_N = 33 on [0, H]) goes negative
-    from ashdisperse.containers.velocities import (KF_FIT_TOL, _kappa_v_fit_error,
-                                                   kappa_v_breakpoints)
+    # the profile partition is split at the kinks of a Kappa_v profile until
+    # the shape fitted on each piece is positive and within KF_FIT_TOL; the
+    # global fit of the model profile (met_cheb_N = 33 on [0, H]) goes negative
+    from ashdisperse.containers.velocities import KF_FIT_TOL, _kappa_v_fit_error
     from ashdisperse.met.diffusivity import apply_Kappa_v_model
     from ashdisperse.spectral.cheb import cheb_eval, cheb_fit, cheb_lobatto
     set_num_threads(2)
@@ -622,15 +664,14 @@ def test_kappa_v_elements(met):
     xm = cheb_lobatto(M)
     c = cheb_fit(np.ascontiguousarray(ph.Kappa_v_shape(0.5 * (xm + 1) * H)))
     assert np.min(cheb_eval(c, np.linspace(-1.0, 1.0, 1001))) < 0.0
-    b = kappa_v_breakpoints(ph, np.array([0.0, 0.01, 1.0]), H, M)
-    assert 0.01 in b and 0.12 in b                    # kept, and the boundary-layer top
-    assert all(_kappa_v_fit_error(ph, b[e], b[e + 1], H, M) <= KF_FIT_TOL for e in range(b.size - 1))
-    # a single lower domain cannot represent it
-    with pytest.raises(ValueError, match="not positive"):
-        ad.solve(_kvm_params(element_factor=0.0), met)
     # the model converges at the default N <= 256
     r = ad.solve(_kvm_params(), met)
     assert r.converged
+    v = VelocityContainer(r.params, met, ChebContainer(r.params).x)
+    ph = r.params.physical
+    assert np.any(np.isclose(v.part, 0.12))           # the boundary-layer top
+    assert all(_kappa_v_fit_error(ph, v.part[e], v.part[e + 1], H, v.M_p[e]) <= KF_FIT_TOL
+               for e in range(v.part.size - 1))
 
 
 def test_kappa_v_profile_parameters(tmp_path, met):

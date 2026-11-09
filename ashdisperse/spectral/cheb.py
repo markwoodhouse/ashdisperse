@@ -273,33 +273,3 @@ def cheb_dif_m1(coeffs):
     b = a * n2
     func_deriv = np.dot(b.astype(np.complex128), np.ascontiguousarray(coeffs))
     return func_deriv
-
-
-# @cc.export('convergedCoeffs', complex128[::1](complex128[::1], float64))
-@jit(complex128[::1](complex128[::1], float64, float64), nopython=True, cache=True)
-def truncateCoeffs(coeffs, eps, plateau_factor):
-    """
-    Truncate a Chebyshev series where it is resolved to relative tolerance eps.
-
-    Uses standard_chop (Aurentz & Trefethen 2017).  If the series is not
-    resolved, the full array is returned and callers move to a finer level.
-
-    Inputs:
-      coeffs : complex128[:]  -- full coefficient array
-      eps : float64           -- relative tolerance
-      plateau_factor : float64 -- unused; kept for backwards compatibility
-
-    Returns:
-      truncated coeffs (1-d complex128 array)
-    """
-    N = coeffs.size
-    if N == 0:
-        return np.zeros(0, dtype=np.complex128)
-    a = np.empty(N, dtype=np.float64)
-    for i in range(N):
-        a[i] = np.abs(coeffs[i])
-    cutoff = standard_chop(a, eps)
-    out = np.empty(cutoff, dtype=np.complex128)
-    for i in range(cutoff):
-        out[i] = coeffs[i]
-    return out

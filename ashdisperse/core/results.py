@@ -917,7 +917,6 @@ class AshDisperseResult:
         p.met = MetParameters(da.U_scale, np.atleast_1d(da.Ws_scale))
 
         p.output = OutputParameters(start=da.start, stop=da.stop, step=da.step)
-        p.output.ChebMats(p.solver.maxN, p.source.PlumeHeight)
 
         p.model = ModelParameters()
         if isinstance(da.SettlingScale, np.float64):

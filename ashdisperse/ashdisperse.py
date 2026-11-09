@@ -51,6 +51,40 @@ class SolverConvergenceWarning(UserWarning):
     """Some vertical solves did not converge at the largest Chebyshev size."""
 
 
+class GrainResolutionWarning(UserWarning):
+    """A grain class's grain_N_log2 cuts off Fourier modes above fft_tol."""
+
+
+def _check_grain_resolution(result):
+    """Warn if a grain class with a reduced resolution (solver.grain_N_log2)
+    has a mode above fft_tol on the edge of its grid: its spectrum is cut
+    off where it has not decayed, so its result is inaccurate."""
+    s = result.params.solver
+    if s.grain_N_log2.size == 0:
+        return
+    C0 = np.abs(result.C0_FT)
+    Ny = C0.shape[0]
+    lines = []
+    for k in range(C0.shape[2]):
+        gx, gy = s.grain_Nx(k), s.grain_Ny(k)
+        if gx == s.Nx and gy == s.Ny:
+            continue
+        cx, cy = gx // 2, gy // 2
+        edge = max(C0[:cy, cx, k].max(), C0[Ny - cy:, cx, k].max(),
+                   C0[cy - 1, : cx + 1, k].max(), C0[Ny - cy, : cx + 1, k].max())
+        if edge > s.fft_tol:
+            lines.append(f"  grain class {k}: grain_N_log2 = {s.grain_N_log2[k]}, "
+                         f"largest |C0| on the edge {edge:.2g}")
+    if lines:
+        warnings.warn(
+            f"These grain classes are cut off by grain_N_log2 where their Fourier "
+            f"spectrum is still above fft_tol = {s.fft_tol:g}:\n" + "\n".join(lines)
+            + "\nTheir results are inaccurate: raise grain_N_log2 for them.",
+            GrainResolutionWarning,
+            stacklevel=3,
+        )
+
+
 def _check_convergence(result):
     """Warn if any Fourier mode's vertical solve did not converge."""
     counts = result.unconverged_modes
@@ -171,6 +205,7 @@ def _solve(parameters, met_data, old, full, timer, square_grid):
 
     result = AshDisperseResult(parameters, conc_0_FT, conc_z_FT, unconverged)
     _check_convergence(result)
+    _check_grain_resolution(result)
     return result
 
 
