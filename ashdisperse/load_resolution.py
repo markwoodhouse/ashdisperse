@@ -50,6 +50,7 @@ class LoadResolution:
     peak_load: np.ndarray          # largest load of the class
     resolved: bool                 # sum of load_error <= error
     wraps: bool                    # sum of edge_load > error
+    limited: bool                  # stopped at max_N_log2 / max_memory_GB
     steps: int                     # refinements made
 
     def __str__(self):
@@ -89,6 +90,8 @@ def _tail(R):
     and extrapolated from shell c - 1, and the part of shell c the grid
     holds is subtracted."""
     c = R.size - 1
+    if c < 1:
+        return np.inf
     if R[c] == 0.0 and R[c - 1] == 0.0:
         return 0.0            # truncated (fft_tol) before the edge
     se = c - 1
@@ -189,6 +192,7 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
     p.solver.set_grain_N_log2(gN.astype(np.int64))
 
     steps = 0
+    limited = False
     with warnings.catch_warnings():
         # the error estimate here replaces the edge test of solve
         warnings.simplefilter("ignore", GrainResolutionWarning)
@@ -212,6 +216,7 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
                     f"{err.sum():.2g} kg/m^2 against error = {error:g} kg/m^2.  The result is "
                     f"that of the last resolution.",
                     ResolutionLimitWarning, stacklevel=2)
+                limited = True
                 break
             gN[g] = new
             top = new_top
@@ -226,7 +231,7 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
     wraps = edge.sum() > error
     if wraps:
         lines = [f"  grain class {k}: {edge[k]:.2g} kg/m^2 (peak {peak[k]:.3g})"
-                 for k in np.argsort(-edge) if edge[k] > 0.0]
+                 for k in np.argsort(-edge, kind="stable") if edge[k] > 0.0]
         warnings.warn(
             f"The ground load on the edge of the periodic domains sums to {edge.sum():.2g} kg/m^2, "
             f"above error = {error:g} kg/m^2"
@@ -237,7 +242,8 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
 
     info = LoadResolution(min_load=float(min_load), error=float(error), grain_N_log2=gN.copy(),
                           load_error=err, edge_load=edge, peak_load=peak,
-                          resolved=bool(err.sum() <= error), wraps=bool(wraps), steps=steps)
+                          resolved=bool(err.sum() <= error), wraps=bool(wraps), limited=limited,
+                          steps=steps)
     if peak.sum() < min_load and verbose:
         print(f"Note: the total load nowhere reaches min_load = {min_load:g} kg/m^2 "
               f"(sum of the class peaks {peak.sum():.3g}).")

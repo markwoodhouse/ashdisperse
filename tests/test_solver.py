@@ -1018,7 +1018,7 @@ def test_resolve_load_error_bound(met):
     set_num_threads(2)
     r, info = ad.resolve_load(_params(Nx_log2=4, Ny_log2=4), met, 60.0, error=6.0,
                               max_N_log2=8, verbose=False)
-    assert info.resolved and not info.wraps
+    assert info.resolved and not info.wraps and not info.limited
     assert info.load_error.sum() <= 6.0
     assert list(info.grain_N_log2) == [5, 6]
     q = ad.params.params.copy_parameters(r.params)
@@ -1042,7 +1042,7 @@ def test_resolve_load_limit_and_wrap_around_warn(met):
     with pytest.warns(ad.ResolutionLimitWarning, match="max_N_log2"):
         _, info = ad.resolve_load(_params(Nx_log2=4, Ny_log2=4), met, 10.0, error=1.0,
                                   max_N_log2=5, verbose=False)
-    assert not info.resolved and info.grain_N_log2.max() <= 5
+    assert info.limited and not info.resolved and info.grain_N_log2.max() <= 5
     # a domain of 0.3 dispersal distances: the deposit reaches its edge
     with pytest.warns(ad.WrapAroundWarning, match="wraps around"):
         _, info = ad.resolve_load(_params(Nx_log2=5, Ny_log2=5, domX=0.3, domY=0.3), met, 10.0,
