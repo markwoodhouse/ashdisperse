@@ -1,4 +1,6 @@
 """Integration tests for the spectral solver on a small, reproducible case."""
+import warnings
+
 import numpy as np
 import pytest
 
@@ -984,3 +986,67 @@ def test_deposit_moments_match_exact():
         ym = (F * r.y[:, None, g]).sum() / F.sum()
         assert abs(xm - u * T) < 1e-5 * u * T, (g, xm, u * T)
         assert abs(ym - v * T) < 1e-5 * v * T, (g, ym, v * T)
+
+
+# ------------------------------------------------------------ resolve_load
+
+def test_load_tail_estimate_geometric():
+    # |C| = rho^s on the shells s = max(i, |j|): the extrapolated tail of a
+    # 32 x 32 grid against the modes of a 512 x 512 one
+    from ashdisperse.load_resolution import _shell_sums, _tail
+    rho = 0.8
+
+    def spectrum(N):
+        i = np.arange(N // 2 + 1)[None, :]
+        j = np.arange(N)[:, None]
+        return (rho ** np.maximum(i, np.minimum(j, N - j))).astype(np.complex128)
+
+    R = _shell_sums(spectrum(32), 16, 16)
+    big = _shell_sums(spectrum(512), 256, 256)
+    # shells 0 .. 15 are complete; the grid holds about half of the Nyquist
+    # shell 16 (one of each +-16 pair)
+    assert np.allclose(R[:16], big[:16]) and R[16] < 0.8 * big[16]
+    omitted = big[17:].sum() + big[16] - R[16]
+    assert _tail(R) == pytest.approx(omitted, rel=0.05)
+    assert _tail(np.array([1.0, 8.0, 16.0, 24.0, 32.0, 40.0])) == np.inf   # |C| not decaying
+    assert _tail(np.array([1.0, 0.5, 0.0, 0.0])) == 0.0            # truncated
+
+
+def test_resolve_load_error_bound(met):
+    # the classes are refined until the estimated error is within error;
+    # the estimate is above the error against a grid twice as fine
+    set_num_threads(2)
+    r, info = ad.resolve_load(_params(Nx_log2=4, Ny_log2=4), met, 60.0, error=6.0,
+                              max_N_log2=8, verbose=False)
+    assert info.resolved and not info.wraps
+    assert info.load_error.sum() <= 6.0
+    assert list(info.grain_N_log2) == [5, 6]
+    q = ad.params.params.copy_parameters(r.params)
+    ad.update_parameters(q, Nx_log2=8, Ny_log2=8, grain_N_log2=list(info.grain_N_log2 + 1))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ad.GrainResolutionWarning)
+        fine = ad.refine(r, q, met)
+    st = q.solver.Nx // r.params.solver.Nx
+    D = r.params.source.duration
+    actual = np.array([np.abs(r.SettlingFlux[:, :, g] - fine.SettlingFlux[::st, ::st, g]).max() * D
+                       for g in range(2)])
+    assert np.all(actual <= info.load_error) and actual.sum() <= 6.0
+    # the caller's parameters are not changed
+    p = _params(Nx_log2=4, Ny_log2=4)
+    ad.resolve_load(p, met, 1e3, verbose=False)
+    assert p.solver.Nx_log2 == 4 and p.solver.grain_N_log2.size == 0
+
+
+def test_resolve_load_limit_and_wrap_around_warn(met):
+    set_num_threads(2)
+    with pytest.warns(ad.ResolutionLimitWarning, match="max_N_log2"):
+        _, info = ad.resolve_load(_params(Nx_log2=4, Ny_log2=4), met, 10.0, error=1.0,
+                                  max_N_log2=5, verbose=False)
+    assert not info.resolved and info.grain_N_log2.max() <= 5
+    # a domain of 0.3 dispersal distances: the deposit reaches its edge
+    with pytest.warns(ad.WrapAroundWarning, match="wraps around"):
+        _, info = ad.resolve_load(_params(Nx_log2=5, Ny_log2=5, domX=0.3, domY=0.3), met, 10.0,
+                                  error=1.0, max_N_log2=5, verbose=False)
+    assert info.wraps
+    with pytest.raises(ValueError):
+        ad.resolve_load(_params(), met, 0.0)
