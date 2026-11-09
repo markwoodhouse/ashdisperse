@@ -27,6 +27,12 @@ All notable changes to this project will be documented in this file.
   was unaffected (the mean mode does not depend on the scaling), which is
   why the mass tests did not see it; a new test checks the deposit's mean
   position against the exact value u (H / (2 w) + Kappa_v / w^2).
+  The met_fit_tol and fft_tol figures below were measured again after this
+  fix; comparisons with removed code (the single met fit, the old Fourier
+  truncation, the single lower domain) were measured before it.  After the
+  fix the fine classes of the Hekla case are not resolved by 128² or 256²
+  grids (the ground spectrum at the grid edge is 2-8% of its peak for
+  72 and 30 um at 128², 3e-4 to 6e-4 at 256²), and no warning says so.
 - `import ashdisperse` set numba to one thread, so library use (scripts,
   notebooks) ran on a single core unless `set_default_threads()` was called
   again.  The import now uses every logical CPU available to the process
@@ -66,10 +72,12 @@ All notable changes to this project will be documented in this file.
   built on the partition and evaluate its fits, so the coefficients do not
   depend on the element layout.  The one met_cheb_N-point fit over [0, H]
   used before was 0.1-0.9% out on ERA5 levels (Hekla) and converges to the
-  data only as met_cheb_N^-2; the default is 8e-7 to 1e-5 out at 2.5x
-  (epsilon 1e-8, Python) to 2.8x (1e-10) the solve time.  A larger
-  met_fit_tol trades accuracy for speed: 1e-3 is 4e-5 to 2e-4 out at 1.6x
-  to 2.7x.  MAX_ELEMENTS is now 128.
+  data only as met_cheb_N^-2.  Against the data themselves
+  (met_fit_tol = 1e-9, every level), Hekla at 128², the default is 8e-7 to
+  2.5e-5 out and 1e-3 is 6e-5 to 4e-4 out, at 0.90x and 0.69x the time
+  (epsilon 1e-8); measured before the scaling fix, the default took 2.5x
+  (epsilon 1e-8) to 2.8x (1e-10) the time of the single fit.  MAX_ELEMENTS
+  is now 128.
 - The lower domain is split into spectral elements, with layers of
   `[solver] element_factor` (default 30) settling-diffusion lengths at the
   ground and below the plume top, and element boundaries at the ends of the
@@ -121,8 +129,13 @@ All notable changes to this project will be documented in this file.
   below `fft_tol`.  The previous rule stopped at the first axis mode below
   `fft_tol` and dropped spectra lying off the axes (a plume at an angle to the
   grid): up to 70% error in fine classes at fft_tol = 1e-6, 9e-8 at the
-  default 1e-10.  Solves at the default tolerance take ~13% (128²) to ~33%
-  (256²) longer, all of it in modes the old rule wrongly dropped.
+  default 1e-10, and solves at the default tolerance took ~13% (128²) to
+  ~33% (256²) longer, all of it in modes the old rule wrongly dropped
+  (measured before the scaling fix).  Now, against an untruncated solve
+  (measured with the Fortran code, which agrees to 4e-12),
+  the default 1e-10 is within 4e-10 of each class's peak; fft_tol is
+  absolute (on |C0|), and at 1e-6 the 30 um class, whose peak is 6e-5,
+  is 1e-2 out at 256².
 - Emission profiles must have upper > lower and upper <= PlumeHeight, and a
   profile of 0 or 1; these were not checked (upper > H silently lost mass,
   lower = upper divided by zero).
