@@ -52,34 +52,44 @@ class SolverConvergenceWarning(UserWarning):
 
 
 class GrainResolutionWarning(UserWarning):
-    """A grain class's grain_N_log2 cuts off Fourier modes above fft_tol."""
+    """A grain class's grid (the full grid, or the one grain_N_log2 sets)
+    cuts off its Fourier spectrum above fft_tol of its peak."""
+
+
+def grain_cutoff(result):
+    """Largest |C0| on the edge of each grain class's grid (the full grid, or
+    the one solver.grain_N_log2 sets), relative to its mean mode |C0(0, 0)|,
+    its largest coefficient.  Above fft_tol the class's spectrum is cut off
+    where it has not decayed: the class is not resolved, and its result is
+    accurate to about that fraction (Fortran grain_cutoff)."""
+    s = result.params.solver
+    C0 = np.abs(result.C0_FT)
+    Ny = C0.shape[0]
+    edge = np.zeros(C0.shape[2])
+    for k in range(C0.shape[2]):
+        if C0[0, 0, k] == 0:
+            continue
+        cx, cy = s.grain_Nx(k) // 2, s.grain_Ny(k) // 2
+        edge[k] = max(C0[:cy, cx, k].max(), C0[Ny - cy:, cx, k].max(),
+                      C0[cy - 1, : cx + 1, k].max(), C0[Ny - cy, : cx + 1, k].max()) / C0[0, 0, k]
+    return edge
 
 
 def _check_grain_resolution(result):
-    """Warn if a grain class with a reduced resolution (solver.grain_N_log2)
-    has a mode above fft_tol on the edge of its grid: its spectrum is cut
-    off where it has not decayed, so its result is inaccurate."""
+    """Warn about grain classes that their grid does not resolve
+    (grain_cutoff above fft_tol)."""
     s = result.params.solver
-    if s.grain_N_log2.size == 0:
-        return
-    C0 = np.abs(result.C0_FT)
-    Ny = C0.shape[0]
-    lines = []
-    for k in range(C0.shape[2]):
-        gx, gy = s.grain_Nx(k), s.grain_Ny(k)
-        if gx == s.Nx and gy == s.Ny:
-            continue
-        cx, cy = gx // 2, gy // 2
-        edge = max(C0[:cy, cx, k].max(), C0[Ny - cy:, cx, k].max(),
-                   C0[cy - 1, : cx + 1, k].max(), C0[Ny - cy, : cx + 1, k].max())
-        if edge > s.fft_tol:
-            lines.append(f"  grain class {k}: grain_N_log2 = {s.grain_N_log2[k]}, "
-                         f"largest |C0| on the edge {edge:.2g}")
+    edge = grain_cutoff(result)
+    lines = [f"  grain class {k}: grid {s.grain_Nx(k)} x {s.grain_Ny(k)}, "
+             f"largest |C0| on the edge {e:.2g} of its peak"
+             for k, e in enumerate(edge) if e > s.fft_tol]
     if lines:
         warnings.warn(
-            f"These grain classes are cut off by grain_N_log2 where their Fourier "
-            f"spectrum is still above fft_tol = {s.fft_tol:g}:\n" + "\n".join(lines)
-            + "\nTheir results are inaccurate: raise grain_N_log2 for them.",
+            f"These grain classes are not resolved: their Fourier spectrum is still "
+            f"above fft_tol = {s.fft_tol:g} of its peak on the edge of the grid:\n"
+            + "\n".join(lines)
+            + "\nTheir results are accurate to about that fraction: raise Nx_log2, "
+            "Ny_log2 (or grain_N_log2) for them.",
             GrainResolutionWarning,
             stacklevel=3,
         )
@@ -152,7 +162,7 @@ def solve(parameters, met_data, timer=False, square_grid=False):
 def refine(results, parameters, met_data, timer=False, full=False):
     """Solve on the (finer) Fourier grid of parameters, reusing results.
 
-    Interior modes of results with |C0| >= fft_tol are copied, with their
+    Interior modes of results with |C0| >= fft_tol |C0(0, 0)| are copied, with their
     convergence flags, unless full=True; the other modes are solved.  With
     full=True the result equals solve(parameters, met_data).
     """

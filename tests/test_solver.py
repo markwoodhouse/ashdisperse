@@ -304,15 +304,23 @@ def test_per_grain_resolution_equals_own_grid(met):
     assert np.ma.max(np.abs(tot_mixed - tot_fine)) < 0.05 * np.ma.max(tot_fine)
 
 
-def test_grain_N_log2_cut_off_warned(met, recwarn):
-    # fine grains (grain 1) have a broad spectrum: 4^2 modes cut it off
-    # where it is far above fft_tol; the full grid does not
+def test_grain_N_log2_cut_off_warned(met):
+    # a grid on whose edge the spectrum is still above fft_tol (relative to
+    # the mean mode) is reported, whether grain_N_log2 or the full grid sets
+    # it.  The test classes are not resolved at 32^2 either (edge 1e-2 to
+    # 0.5), so the 4^2 cap of grain 1 is detected by its larger edge
+    # (Fortran test_grain_resolution).
     set_num_threads(2)
-    with pytest.warns(ad.GrainResolutionWarning, match="grain class 1"):
-        ad.solve(_params(Nx_log2=5, Ny_log2=5, grain_N_log2=[5, 2]), met)
-    recwarn.clear()
-    ad.solve(_params(Nx_log2=5, Ny_log2=5, grain_N_log2=[5, 5]), met)
-    assert not any(issubclass(w.category, ad.GrainResolutionWarning) for w in recwarn)
+    tol = 1e-10
+    with pytest.warns(ad.GrainResolutionWarning):
+        full = ad.solve(_params(Nx_log2=5, Ny_log2=5, grain_N_log2=[5, 5]), met)
+    with pytest.warns(ad.GrainResolutionWarning, match="grain class 1: grid 4 x 4"):
+        cut = ad.solve(_params(Nx_log2=5, Ny_log2=5, grain_N_log2=[5, 2]), met)
+    e5, e2 = ad.grain_cutoff(full), ad.grain_cutoff(cut)
+    assert e2[0] == e5[0] and e2[1] > tol and e2[1] > e5[1]
+    with pytest.warns(ad.GrainResolutionWarning):
+        coarse = ad.solve(_params(Nx_log2=2, Ny_log2=2), met)
+    assert np.all(ad.grain_cutoff(coarse) > tol)
 
 
 def test_grain_N_log2_validation(met):
@@ -564,6 +572,7 @@ def test_fft_truncation_keeps_off_axis_spectrum(met):
 
 
 def _first_stop(c, window, tol=1e-6):
+    # tol: the class's threshold, fft_tol |C0(0, 0)| in the solver
     from ashdisperse.solver.solver import _shell_setup, _shell_update
     Ny = c.shape[0]
     Nx = 2 * (c.shape[1] - 1)
@@ -571,7 +580,7 @@ def _first_stop(c, window, tol=1e-6):
     capY = np.array([Ny // 2 - 1])
     smax, active, run = _shell_setup(capX, capY, Nx, Ny)
     for s in range(1, smax[0] + 1):
-        _shell_update(c, s, capX, capY, smax, active, run, tol, window, Nx, Ny)
+        _shell_update(c, s, capX, capY, smax, active, run, np.array([tol]), window, Nx, Ny)
         if not active[0]:
             return s, smax[0]
     return None, smax[0]

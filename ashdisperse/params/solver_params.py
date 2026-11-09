@@ -13,7 +13,7 @@ solver_spec["maxN_log2"] = int64  # log2 maximum number of Chebyshev points
 solver_spec["Nx_log2"] = int64  # log2 of number of points in x
 solver_spec["Ny_log2"] = int64  # log2 of number of points in y
 solver_spec["epsilon"] = float64  # tolerance for converged spectral series
-solver_spec["fft_tol"] = float64  # tolerance for fft terms
+solver_spec["fft_tol"] = float64  # tolerance for fft terms, relative to each class's mean mode
 solver_spec["fft_window"] = int64  # truncate after this many shells below fft_tol
 solver_spec["meps"] = float64  # Machine epsilon
 solver_spec["met_cheb_N"] = int64  # points for Chebyshev smoothing of met profiles
@@ -59,7 +59,7 @@ class SolverParameters:
         self.fft_tol = np.float64(fft_tol)
         # Fourier truncation: the interior modes are solved shell by shell,
         # max(i, j) = s, and a grain class stops after fft_window
-        # consecutive shells whose largest |C0| is below fft_tol.
+        # consecutive shells whose largest |C0| is below fft_tol |C0(0, 0)|.
         self.fft_window = np.int64(fft_window)
 
         # Met profiles (winds, settling speed) enter the vertical ODEs as
@@ -214,7 +214,7 @@ class SolverParameters:
         )
         print("  Number of Chebyshev iterates = ", self.chebIts)
         print("  Tolerance for Chebyshev series, epsilon = ", self.epsilon)
-        print("  Tolerance for FFT terms, fft_tol = ", self.fft_tol)
+        print("  Tolerance for FFT terms (relative to the mean mode), fft_tol = ", self.fft_tol)
         print("  Shells below fft_tol before truncating, fft_window = ", self.fft_window)
         print("  Chebyshev points for met profiles, met_cheb_N = ", self.met_cheb_N)
         print("  Met profiles held constant above z_top (m) = ", self.z_top)

@@ -32,7 +32,8 @@ All notable changes to this project will be documented in this file.
   truncation, the single lower domain) were measured before it.  After the
   fix the fine classes of the Hekla case are not resolved by 128² or 256²
   grids (the ground spectrum at the grid edge is 2-8% of its peak for
-  72 and 30 um at 128², 3e-4 to 6e-4 at 256²), and no warning says so.
+  72 and 30 um at 128², 3e-4 to 6e-4 at 256²); `GrainResolutionWarning`
+  now reports this.
 - `import ashdisperse` set numba to one thread, so library use (scripts,
   notebooks) ran on a single core unless `set_default_threads()` was called
   again.  The import now uses every logical CPU available to the process
@@ -87,8 +88,13 @@ All notable changes to this project will be documented in this file.
 - The upper domain is mapped by z/H = 1 - ell log((1 - x)/2), with ell
   `[solver] upper_map_factor` (default 10) settling-diffusion lengths.  The
   upper solves converge at smaller N.
-- `GrainResolutionWarning`: a grain class whose `grain_N_log2` cuts its
-  Fourier spectrum off above fft_tol is reported (its result is inaccurate).
+- `GrainResolutionWarning`: a grain class whose grid (the full grid, or the
+  one `grain_N_log2` sets) cuts its Fourier spectrum off above fft_tol of its
+  peak is reported: it is not resolved, and its result is accurate to about
+  that fraction.  `ashdisperse.grain_cutoff(result)` gives the largest |C0|
+  on the edge of each class's grid relative to its peak.  On the Hekla case
+  at 128² every class but 1 mm is reported (4e-7 for 416 um to 8e-2 for
+  72 um).
 - `[physical] Kappa_v` may be a list of values (m^2/s) at the heights
   `[physical] Kappa_v_z` (m): a height profile of the vertical diffusivity
   (linear in z, constant beyond the ends, smoothed like the met profiles).
@@ -131,11 +137,16 @@ All notable changes to this project will be documented in this file.
   grid): up to 70% error in fine classes at fft_tol = 1e-6, 9e-8 at the
   default 1e-10, and solves at the default tolerance took ~13% (128²) to
   ~33% (256²) longer, all of it in modes the old rule wrongly dropped
-  (measured before the scaling fix).  Now, against an untruncated solve
-  (measured with the Fortran code, which agrees to 4e-12),
-  the default 1e-10 is within 4e-10 of each class's peak; fft_tol is
-  absolute (on |C0|), and at 1e-6 the 30 um class, whose peak is 6e-5,
-  is 1e-2 out at 256².
+  (measured before the scaling fix).
+- `fft_tol` is relative to each grain class's mean mode |C0(0, 0)| (its
+  largest coefficient) instead of absolute on |C0|.  The classes' peaks run
+  from 0.13 (1 mm) to 6e-5 (30 um) on the Hekla case, so an absolute 1e-6
+  was 1.6% of the 30 um peak and left that class 1e-2 out at 256²; it is
+  now within 3e-7 (8e-8 to 3e-7 for every class, against an untruncated
+  solve), and the default 1e-10 within 2e-11.  More modes are solved: 100%
+  instead of 97% at 128² and 76% instead of 74% at 256² at the default,
+  68% instead of 36% at 1e-6 and 256².  The refined-mode reuse in `refine`
+  uses the same relative threshold.
 - Emission profiles must have upper > lower and upper <= PlumeHeight, and a
   profile of 0 or 1; these were not checked (upper > H silently lost mass,
   lower = upper divided by zero).

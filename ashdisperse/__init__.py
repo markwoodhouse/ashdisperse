@@ -1,7 +1,8 @@
 from importlib import resources
 
 from ashdisperse.ashdisperse import (GrainResolutionWarning,
-                                     SolverConvergenceWarning, load_result,
+                                     SolverConvergenceWarning, grain_cutoff,
+                                     load_result,
                                      refine, setup, solve)
 from ashdisperse.core import AshDisperseResult
 from ashdisperse.core.results import legacy_normalisation_factors

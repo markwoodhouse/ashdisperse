@@ -205,7 +205,8 @@ def _shell_setup(capX, capY, Nx, Ny):
 @njit(cache=True)
 def _shell_update(conc_0_fft, s, capX, capY, smax, active, run, fft_tol, window, Nx, Ny):
     """Fourier truncation after shell s: a grain class stops after window
-    consecutive shells whose largest |C0| is below fft_tol.  Testing whole
+    consecutive shells whose largest |C0| is below fft_tol[k] (fft_tol times
+    the class's mean mode |C0(0, 0)|, its largest coefficient).  Testing whole
     shells, rather than stopping at the first small axis mode, keeps spectra
     elongated off the axes (a plume at an angle to the grid) and spectra
     that oscillate (same rule as the Fortran shell_stops)."""
@@ -218,7 +219,7 @@ def _shell_update(conc_0_fft, s, capX, capY, smax, active, run, fft_tol, window,
             active[k] = False
             continue
         m = _shell_max(conc_0_fft[:, :, k], s, min(capX[k], nI), min(capY[k], nJ), Ny)
-        if m < fft_tol:
+        if m < fft_tol[k]:
             run[k] += 1
         else:
             run[k] = 0
@@ -252,11 +253,14 @@ def ade_ft_refine(conc_0_fft_old, conc_z_fft_old, unconv_old, kx, ky, fxy_f, che
          start levels of the interior modes;
       2. interior modes shell by shell, max(i, j) = s (each shell in
          parallel), until fft_window consecutive shells have every |C0|
-         below fft_tol (per grain).
+         below fft_tol times the grain class's mean mode |C0(0, 0)| (the
+         ground concentration is not negative, so this is its largest
+         coefficient).
 
     Axis modes are always solved.  An interior mode (and its unconverged
     flag, from unconv_old) is copied from the old solution when it exists
-    there and |C0| >= fft_tol, unless full=True; otherwise it is solved.
+    there and |C0| >= fft_tol |C0(0, 0)|, unless full=True; otherwise it is
+    solved.
 
     Returns the ground and level coefficients and a mask (Ny, Nx/2+1, Ng)
     of modes whose vertical solve did not converge at the largest
@@ -302,6 +306,11 @@ def ade_ft_refine(conc_0_fft_old, conc_z_fft_old, unconv_old, kx, ky, fxy_f, che
         lev_up[j, i, k] = kup
         unconv[j, i, k] = (klo >= nlev) or (kup >= nlev)
 
+    # fft_tol is relative to each class's mean mode
+    tol = np.empty(Ng, dtype=np.float64)
+    for k in range(Ng):
+        tol[k] = fft_tol * np.abs(conc_0_fft[0, 0, k])
+
     # interior modes, in pairs (j, Ny - 1 - j) for j >= 1, shell by shell
     nI = half_Nx
     nJ = half_Ny - 1
@@ -326,7 +335,7 @@ def ade_ft_refine(conc_0_fft_old, conc_z_fft_old, unconv_old, kx, ky, fxy_f, che
 
             use_old = False
             if (not full) and (i < half_Nx_old) and (j < half_Ny_old):
-                if np.abs(conc_0_fft_old[j, i, k]) >= fft_tol:
+                if np.abs(conc_0_fft_old[j, i, k]) >= tol[k]:
                     use_old = True
 
             if use_old:
@@ -353,7 +362,7 @@ def ade_ft_refine(conc_0_fft_old, conc_z_fft_old, unconv_old, kx, ky, fxy_f, che
                     conc_0_fft[j_upper, i, k] = c0
                     conc_z_fft[j_upper, i, :, k] = cz
                     unconv[j_upper, i, k] = (klo >= nlev) or (kup >= nlev)
-        _shell_update(conc_0_fft, s, capX, capY, smax, active, run, fft_tol, window, Nx, Ny)
+        _shell_update(conc_0_fft, s, capX, capY, smax, active, run, tol, window, Nx, Ny)
 
     return conc_0_fft, conc_z_fft, unconv
 
