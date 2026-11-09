@@ -896,3 +896,48 @@ def test_given_settling_speed_parameters(tmp_path, met):
     bad.grains.set_settling_speed(np.array([1.0, 0.0]))
     with pytest.raises(ValueError, match="settling_speed values must be positive"):
         ad.solve(bad, met)
+
+
+# The defaults of a parameter file, identical in the Fortran code (its test
+# "parameter-file defaults" pins the same table).
+_FILE_DEFAULTS = dict(
+    source=dict(radius=10e3, PlumeHeight=10e3, MER=1e6, duration=18000.0, name=""),
+    solver=dict(domX=1.5, domY=1.5, minN_log2=4, maxN_log2=8, Nx_log2=8, Ny_log2=8, epsilon=1e-8,
+                fft_tol=1e-10, fft_window=4, met_cheb_N=33, z_top=50e3, upper_map_factor=10.0,
+                element_factor=30.0, met_fit_tol=1e-4),
+    physical=dict(Kappa_h=100.0, Kappa_v=10.0, g=9.81, mu=1.85e-5, Kappa_v_model="none", blh=0.0,
+                  u_star=0.0, heat_flux=0.0, mixing_length=150.0),
+    output=dict(start=0.0, stop=40e3, step=1e3),
+)
+
+
+def test_parameter_file_defaults(tmp_path):
+    # Only the source location, grains and emission are required; the rest
+    # takes the defaults, the same as the Fortran code's
+    from ashdisperse.params import load_parameters
+    f = tmp_path / "minimal.toml"
+    f.write_text("[source]\nlatitude = 63.98\nlongitude = -19.67\n"
+                 "[grains]\ndiameter = [1e-3]\ndensity = [1400.0]\nproportion = [1.0]\n"
+                 "[emission]\nlower = [0.0]\nupper = [10000.0]\nSuzuki_k = [10.0]\n")
+    p = load_parameters(str(f))
+    for section, values in _FILE_DEFAULTS.items():
+        obj = getattr(p, section)
+        for key, value in values.items():
+            assert getattr(obj, key) == value, (section, key)
+    assert p.emission.profile[0] == 0
+    assert p.solver.grain_N_log2.size == 0
+    p.source.utm_from_latlon()   # as Parameters.update at solve time, and the Fortran code on reading
+    assert p.source.utmcode == 32627
+    assert p.physical.Kappa_v_z.size == 0
+    # the class defaults are the same
+    from ashdisperse.params import SolverParameters, SourceParameters, PhysicalParameters, OutputParameters
+    for cls, section in ((SourceParameters, "source"), (SolverParameters, "solver"),
+                         (PhysicalParameters, "physical"), (OutputParameters, "output")):
+        obj = cls()
+        for key, value in _FILE_DEFAULTS[section].items():
+            assert getattr(obj, key) == value, (section, key)
+    f.write_text("[source]\nlongitude = -19.67\n"
+                 "[grains]\ndiameter = [1e-3]\ndensity = [1400.0]\nproportion = [1.0]\n"
+                 "[emission]\nlower = [0.0]\nupper = [10000.0]\nSuzuki_k = [10.0]\n")
+    with pytest.raises(ValueError, match="latitude is required"):
+        load_parameters(str(f))

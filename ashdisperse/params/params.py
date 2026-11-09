@@ -467,27 +467,28 @@ def load_parameters(file):
 
     return params
 
+_SOLVER_KEYS = {
+    "domX": float, "domY": float, "minN_log2": int, "maxN_log2": int,
+    "Nx_log2": int, "Ny_log2": int, "epsilon": float, "fft_tol": float,
+    "met_cheb_N": int, "z_top": float, "upper_map_factor": float,
+    "element_factor": float, "fft_window": int, "met_fit_tol": float,
+}
+
+
+def _given(d: dict, keys: dict) -> dict:
+    """The entries of d named in keys, converted; missing keys are left to
+    the constructor's defaults (the same as the Fortran code's)."""
+    return {k: conv(d[k]) for k, conv in keys.items() if k in d}
+
+
 def solver_from_dict(d: dict) -> SolverParameters:
     """SolverParameters from a [solver] dictionary (as written by save_parameters).
 
-    Keys of options that have been removed (plateau_factor, upper_map,
-    emission_breakpoints, met_elements) are ignored."""
-    solver = SolverParameters(
-        domX=d["domX"],
-        domY=d["domY"],
-        minN_log2=d["minN_log2"],
-        maxN_log2=d["maxN_log2"],
-        epsilon=d["epsilon"],
-        fft_tol=d["fft_tol"],
-        met_cheb_N=d.get("met_cheb_N", 33),
-        z_top=d.get("z_top", 50e3),
-        upper_map_factor=d.get("upper_map_factor", 10.0),
-        element_factor=d.get("element_factor", 30.0),
-        fft_window=int(d.get("fft_window", 4)),
-        met_fit_tol=float(d.get("met_fit_tol", 1e-4)),
-        Nx_log2=d["Nx_log2"],
-        Ny_log2=d["Ny_log2"],
-    )
+    Missing keys take the SolverParameters defaults.  Keys of options that
+    have been removed (plateau_factor, upper_map, emission_breakpoints,
+    met_elements) and the Fortran-only h_refine, h_refine_N_log2 are
+    ignored."""
+    solver = SolverParameters(**_given(d, _SOLVER_KEYS))
 
     gn = d.get("grain_N_log2", [])
     if len(gn) > 0:
@@ -496,19 +497,26 @@ def solver_from_dict(d: dict) -> SolverParameters:
 
 
 def parameters_from_dict(paramset: dict) -> Parameters:
+    """Parameters from a parameter-file dictionary.
+
+    [source] latitude and longitude, and [grains] and [emission] (diameter,
+    density, proportion; lower, upper, Suzuki_k), are required.  Every other
+    key, and the [solver], [physical] and [output] sections, may be left out
+    and then take the defaults of the parameter classes, which are those of
+    the Fortran code: radius 10 km, PlumeHeight 10 km, MER 1e6 kg/s,
+    duration 18000 s, utmcode 0, profile 0 (Suzuki), Kappa_h 100 m^2/s,
+    Kappa_v 10 m^2/s, g 9.81 m/s^2, mu 1.85e-5 Pa s, output 0 to 40 km every
+    1 km, and the SolverParameters defaults."""
 
     params = Parameters()
 
-    params.source = SourceParameters(
-        paramset["source"]["latitude"],
-        paramset["source"]["longitude"],
-        paramset["source"]["utmcode"],
-        radius=paramset["source"]["radius"],
-        PlumeHeight=paramset["source"]["PlumeHeight"],
-        MER=paramset["source"]["MER"],
-        duration=paramset["source"]["duration"],
-        name=paramset["source"]["name"],
-    )
+    src = paramset.get("source", {})
+    for key in ("latitude", "longitude"):
+        if key not in src:
+            raise ValueError(f"[source] {key} is required")
+    params.source = SourceParameters(**_given(src, {
+        "latitude": float, "longitude": float, "utmcode": int, "radius": float,
+        "PlumeHeight": float, "MER": float, "duration": float, "name": str}))
 
     params.grains = GrainParameters()
     diameters = List()
@@ -536,28 +544,25 @@ def parameters_from_dict(paramset: dict) -> Parameters:
     [Suzuki_k.append(p) for p in paramset["emission"]["Suzuki_k"]]
     params.emission.from_lists(lower, upper, profile, Suzuki_k)
 
-    params.solver = solver_from_dict(paramset["solver"])
+    params.solver = solver_from_dict(paramset.get("solver", {}))
 
-    params.physical = PhysicalParameters(
-        Kappa_h=paramset["physical"]["Kappa_h"],
-        g=paramset["physical"]["g"],
-        mu=paramset["physical"]["mu"]
-    )
-    set_Kappa_v(params.physical, paramset["physical"]["Kappa_v"],
-                paramset["physical"].get("Kappa_v_z"))
+    phys = paramset.get("physical", {})
+    params.physical = PhysicalParameters(**_given(phys, {"Kappa_h": float, "g": float, "mu": float}))
+    if "Kappa_v" in phys:
+        set_Kappa_v(params.physical, phys["Kappa_v"], phys.get("Kappa_v_z"))
+    elif "Kappa_v_z" in phys:
+        raise ValueError("[physical] Kappa_v_z needs Kappa_v (the values at those heights)")
+    model = PhysicalParameters()   # the Kappa_v_model defaults
     params.physical.set_Kappa_v_model(
-        str(paramset["physical"].get("Kappa_v_model", "none")),
-        float(paramset["physical"].get("blh", 0.0)),
-        float(paramset["physical"].get("u_star", 0.0)),
-        float(paramset["physical"].get("heat_flux", 0.0)),
-        float(paramset["physical"].get("mixing_length", 150.0)),
+        str(phys.get("Kappa_v_model", model.Kappa_v_model)),
+        float(phys.get("blh", model.blh)),
+        float(phys.get("u_star", model.u_star)),
+        float(phys.get("heat_flux", model.heat_flux)),
+        float(phys.get("mixing_length", model.mixing_length)),
     )
 
-    params.output = OutputParameters(
-        start=paramset["output"]["start"],
-        stop=paramset["output"]["stop"],
-        step=paramset["output"]["step"],
-    )
+    params.output = OutputParameters(**_given(paramset.get("output", {}),
+                                              {"start": float, "stop": float, "step": float}))
     params.output.set_altitudes()
 
     return params

@@ -97,6 +97,12 @@ All notable changes to this project will be documented in this file.
   result deposits the emitted mass.  The tests run with NUMBA_BOUNDSCHECK=1.
 
 ### Changed
+- Parameter files need only `[source] latitude`, `longitude` and the
+  `[grains]` and `[emission]` lists; every other key, and the `[solver]`,
+  `[physical]` and `[output]` sections, may be left out and take the
+  defaults of the parameter classes, which are now the Fortran code's.
+  `SourceParameters()` defaults to radius and PlumeHeight 10 km, MER 1e6 kg/s
+  and duration 18000 s (the values of the interactive setup) instead of NaN.
 - Fourier truncation: the interior modes are solved shell by shell,
   max(i, j) = s, until `[solver] fft_window` (default 4) consecutive shells are
   below `fft_tol`.  The previous rule stopped at the first axis mode below

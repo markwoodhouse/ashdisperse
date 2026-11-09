@@ -25,10 +25,10 @@ class SourceParameters:
                  latitude: np.float64 = np.float64(np.nan),
                  longitude: np.float64 = np.float64(np.nan),
                  utmcode: int = 0,
-                 radius: np.float64 = np.float64(np.nan),
-                 PlumeHeight: np.float64 = np.float64(np.nan),
-                 MER: np.float64 = np.float64(np.nan),
-                 duration: np.float64 = np.float64(np.nan),
+                 radius: np.float64 = np.float64(10e3),
+                 PlumeHeight: np.float64 = np.float64(10e3),
+                 MER: np.float64 = np.float64(1e6),
+                 duration: np.float64 = np.float64(18000.0),
                  name: str = ""):
         self.latitude = latitude
         self.longitude = longitude
