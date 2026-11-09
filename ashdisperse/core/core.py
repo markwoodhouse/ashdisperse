@@ -12,7 +12,6 @@ from ..spectral.cheb import (cheb_dif_m1, cheb_dif_p1, standard_chop,
 from ..spectral.lapack import solve_inplace
 from .getters import Source_z_dimless
 
-# from .rk import integrateTo
 
 # pylint: disable=C0103, E501
 
@@ -134,19 +133,6 @@ def LowerODE_from(kx, ky, fxy_ij, grain_i, cheby, parameters, velocities, k_star
     return co0, co1, k_used
 
 
-@jit(
-    Tuple((complex128[::1], complex128[::1]))(
-        float64, float64, complex128, int64,
-        ChebContainer_type, Parameters_type, VelocityContainer_type,
-    ),
-    nopython=True,
-    cache=True,
-)
-def LowerODE(kx, ky, fxy_ij, grain_i, cheby, parameters, velocities):
-    co0, co1, _ = LowerODE_from(kx, ky, fxy_ij, grain_i, cheby, parameters, velocities, 0)
-    return co0, co1
-
-
 # UpperODE
 # @cc.export('UpperODE', complex128[::1](float64, float64, int64, ChebContainer_type, Parameters_type, VelocityContainer_type))
 @jit(
@@ -231,88 +217,6 @@ def UpperODE_from(kx, ky, grain_i, cheby, parameters, velocities, k_start):
             break
 
     return co, k_used
-
-
-@jit(
-    complex128[::1](
-        float64, float64, int64,
-        ChebContainer_type, Parameters_type, VelocityContainer_type,
-    ),
-    nopython=True,
-    cache=True,
-)
-def UpperODE(kx, ky, grain_i, cheby, parameters, velocities):
-    co, _ = UpperODE_from(kx, ky, grain_i, cheby, parameters, velocities, 0)
-    return co
-
-
-# @jit(
-#     complex128[::1](
-#         float64,
-#         float64,
-#         complex128,
-#         int64,
-#         Parameters_type,
-#         MetData_type,
-#     ),
-#     nopython=True,
-#     cache=True,
-#     fastmath=True,
-# )
-# # @njit(cache=True, fastmath=True)
-# def rkBVP(kx, ky, fxy_ij, grain_i, parameters, Met):
-
-#     Nz = parameters.output.Nz
-
-#     x0 = 0.0
-
-#     y = np.zeros((4), dtype=np.complex128)
-#     y[0] = 0.0
-#     y[1] = 0.0
-#     y[2] = 0.0
-#     y[3] = 1.0
-
-#     dy = np.zeros((4), dtype=np.complex128)
-#     dy[0] = 0.0
-#     dy[1] = 0.0
-#     dy[2] = 1.0
-#     dy[3] = 0.0
-
-#     h = 1e-8
-
-#     u = np.zeros((Nz), dtype=np.complex128)
-#     v = np.zeros((Nz), dtype=np.complex128)
-#     C = np.zeros((Nz), dtype=np.complex128)
-
-#     for j in range(Nz):
-
-#         z = parameters.output.altitudes[-j]
-
-#         x = np.exp(-z)
-
-#         y, dy, h = integrateTo(
-#             x0, x, y, dy, h, grain_i, kx, ky, fxy_ij, parameters, Met
-#         )
-
-#         u[j] = y[0]
-#         v[j] = y[1]
-
-#         x0 = x
-
-#     x = 1.0
-#     y, dy, h = integrateTo(x0, x, y, dy, h, grain_i, kx, ky, fxy_ij, parameters, Met)
-
-#     du1 = y[1]
-#     dv1 = y[3]
-
-#     A = -du1 / dv1
-#     C = u + A * v
-
-#     return C
-
-
-# if __name__ == "__main__":
-#     cc.compile()
 
 
 @jit(

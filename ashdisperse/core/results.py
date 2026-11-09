@@ -899,23 +899,14 @@ class AshDisperseResult:
 
         p.physical = PhysicalParameters(Kappa_h=da.Kappa_h, g=da.g, mu=da.mu)
         Kv = np.atleast_1d(np.asarray(da.Kappa_v, dtype=np.float64))
-        if "Kappa_v_factor" in da.attrs:   # files written before Kappa_v values
-            Kv = Kv[0] * np.atleast_1d(np.asarray(da.Kappa_v_factor, dtype=np.float64))
         Kz = (np.atleast_1d(np.asarray(da.Kappa_v_z, dtype=np.float64))
               if "Kappa_v_z" in da.attrs else None)
-        model = str(da.attrs.get("Kappa_v_model", "none"))
-        if model == "table":          # files written before "none"
-            model = "none"
-        if model != "none" and "Kappa_v_factor" in da.attrs:
-            # files written before Kappa_v values: the table was the model's
-            # and Kappa_v the background
-            Kz, Kv = None, np.atleast_1d(np.asarray(da.Kappa_v, dtype=np.float64))[:1]
         set_Kappa_v(p.physical, Kv, Kz)
+        model = str(da.attrs.get("Kappa_v_model", "none"))
         if model != "none":
             p.physical.set_Kappa_v_model(
                 model, float(da.blh), float(da.u_star),
                 float(da.heat_flux), float(da.mixing_length),
-                str(da.attrs.get("stable_tail", "long")),
             )
             if "Kappa_v_model_z" in da.attrs:
                 p.physical.set_Kappa_v_model_table(
@@ -1110,7 +1101,6 @@ class AshDisperseResult:
                     u_star=self.params.physical.u_star,
                     heat_flux=self.params.physical.heat_flux,
                     mixing_length=self.params.physical.mixing_length,
-                    stable_tail=str(self.params.physical.stable_tail),
                 )),
                 g=self.params.physical.g,
                 mu=self.params.physical.mu,

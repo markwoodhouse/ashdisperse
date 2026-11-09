@@ -69,7 +69,6 @@ def update_parameters(
     u_star: float | None = None,
     heat_flux: float | None = None,
     mixing_length: float | None = None,
-    stable_tail: str | None = None,
 ) -> Parameters: ...
 
 def save_parameters(params: Parameters, file: str="parameters.toml") -> None: ...

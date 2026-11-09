@@ -9,32 +9,6 @@ from ashdisperse.containers import ChebContainer_type, VelocityContainer_type
 from ashdisperse.met.met import MetData_type
 from ashdisperse.params import Parameters_type
 
-# @njit(
-#     Tuple((complex128[::1], complex128[:, ::1]))(
-#         float64, float64, complex128[::1], Parameters_type, MetData_type
-#     ),
-#     cache=True,
-#     parallel=False,
-#     fastmath=True,
-# )
-# def ade_mode_rk_solve(kx, ky, fxy_ij, parameters, Met):
-
-#     z = np.zeros((parameters.output.Nz), dtype=np.float64)
-#     z = parameters.output.altitudes
-#     z = z / parameters.source.PlumeHeight
-
-#     conc_0_ft = np.zeros((parameters.grains.bins), dtype=np.complex128)
-#     conc_z_ft = np.zeros((z.size, parameters.grains.bins), dtype=np.complex128)
-
-#     for grain_i in range(parameters.grains.bins):
-#         C = core.rkBVP(kx, ky, fxy_ij[grain_i], grain_i, parameters, Met)
-
-#         conc_0_ft[grain_i] = C[-1]
-#         conc_z_ft[:, grain_i] = C[::-1]
-
-#     return conc_0_ft, conc_z_ft
-
-
 @njit(complex128(complex128[::1], float64), cache=True)
 def _cheb_val(c, x):
     """Clenshaw evaluation of a complex Chebyshev series at x."""
@@ -208,21 +182,6 @@ def ade_mode_solve_grain_from(grain_i, kx, ky, fxy_ij, ChebContainer, parameters
     return conc_0_ft, conc_z_ft, k_lo, k_up
 
 
-@njit(
-    Tuple((complex128, complex128[::1]))(
-        int64, float64, float64, complex128,
-        ChebContainer_type, Parameters_type, VelocityContainer_type,
-    ),
-    cache=True,
-)
-def ade_mode_solve_grain(grain_i, kx, ky, fxy_ij, ChebContainer, parameters, VelocityContainer):
-    """Solve one Fourier mode with the full Chebyshev ladder."""
-    c0, cz, _, _ = ade_mode_solve_grain_from(
-        grain_i, kx, ky, fxy_ij, ChebContainer, parameters, VelocityContainer, 0, 0
-    )
-    return c0, cz
-
-
 @njit(int64(int64[:, :, ::1], int64, int64, int64, int64), cache=True)
 def _start_level(lev, j, i, k, Ny):
     """Starting Chebyshev level for interior mode (j, i): the lowest level
@@ -370,116 +329,6 @@ def _shell_update(conc_0_fft, s, capX, capY, smax, active, run, fft_tol, window,
 
 @njit(
     Tuple((complex128[:, :, ::1], complex128[:, :, :, ::1], boolean[:, :, ::1]))(
-        float64[::1],
-        float64[::1],
-        complex128[:, :, ::1],
-        ChebContainer_type,
-        Parameters_type,
-        VelocityContainer_type,
-    ),
-    parallel=True,
-    cache=True,
-    fastmath=False,
-)
-def ade_ft_system(kx, ky, fxy_f, cheby, params, velocities):
-    """Solve every retained Fourier mode for every grain class.
-
-    Two passes make the result independent of thread scheduling:
-      1. modes on the kx = 0 and ky = 0 axes (in parallel), which give the
-         start levels of the interior modes;
-      2. interior modes shell by shell, max(i, j) = s (each shell in
-         parallel), until fft_window consecutive shells have every |C0|
-         below fft_tol (per grain).
-
-    Returns the ground and level coefficients and a mask (Ny, Nx/2+1, Ng)
-    of modes whose vertical solve did not converge at the largest
-    Chebyshev N.
-    """
-    Nx = kx.size
-    Ny = ky.size
-
-    Ng = params.grains.bins
-    Nz = params.output.Nz
-
-    fft_tol = params.solver.fft_tol
-
-    conc_0_fft = np.zeros((Ny, Nx//2+1, Ng), dtype=np.complex128)
-    conc_z_fft = np.zeros(
-        (Ny, Nx//2+1, Nz, Ng), dtype=np.complex128
-    )
-
-    # Pass 1: axis modes
-    # unconv[j, i, k]: the vertical solve of this mode did not converge at
-    # the largest Chebyshev N (the ladder level returned is then N.size)
-    nlev = cheby.N.size
-    unconv = np.zeros((Ny, Nx // 2 + 1, Ng), dtype=np.bool_)
-    lev_lo = np.zeros((Ny, Nx // 2 + 1, Ng), dtype=np.int64)
-    lev_up = np.zeros((Ny, Nx // 2 + 1, Ng), dtype=np.int64)
-    capX, capY = _grain_caps(params, Ng)
-    ai, aj, _ = _axis_modes(Nx, Ny)
-    NA = ai.size * Ng
-    for idx in prange(NA):
-        m = idx // Ng
-        k = Ng - 1 - (idx % Ng)
-        i = ai[m]
-        j = aj[m]
-        if (i > capX[k]) or (capY[k] < j < Ny - 1 - capY[k]):
-            continue  # beyond this grain's resolution
-        c0, cz, klo, kup = ade_mode_solve_grain_from(
-            k, kx[i], ky[j], fxy_f[j, i, k], cheby, params, velocities, 0, 0
-        )
-        conc_0_fft[j, i, k] = c0
-        conc_z_fft[j, i, :, k] = cz
-        lev_lo[j, i, k] = klo
-        lev_up[j, i, k] = kup
-        unconv[j, i, k] = (klo >= nlev) or (kup >= nlev)
-
-    # Pass 2: interior modes, in pairs (j, Ny - 1 - j) for j >= 1, shell by
-    # shell (max(i, j) = s) until fft_window shells are below fft_tol
-    half_Ny = (Ny + 1) // 2
-    nI = Nx // 2
-    nJ = half_Ny - 1
-    window = params.solver.fft_window
-    smax, active, run = _shell_setup(capX, capY, Nx, Ny)
-    li = np.empty(max(1, nI * nJ * Ng), dtype=np.int64)
-    lj = np.empty_like(li)
-    lg = np.empty_like(li)
-    s = 0
-    while active.any():
-        s += 1
-        n = 0
-        for k in range(Ng):
-            if active[k] and s <= smax[k]:
-                n = _shell_modes(s, min(capX[k], nI), min(capY[k], nJ), k, li, lj, lg, n)
-        for idx in prange(n):
-            i = li[idx]
-            j = lj[idx]
-            k = lg[idx]
-            j_upper = Ny - j - 1
-
-            c0, cz, klo, kup = ade_mode_solve_grain_from(
-                k, kx[i], ky[j], fxy_f[j, i, k], cheby, params, velocities,
-                _start_level(lev_lo, j, i, k, Ny), _start_level(lev_up, j, i, k, Ny),
-            )
-            conc_0_fft[j, i, k] = c0
-            conc_z_fft[j, i, :, k] = cz
-            unconv[j, i, k] = (klo >= nlev) or (kup >= nlev)
-
-            if j_upper != j:
-                c0, cz, klo, kup = ade_mode_solve_grain_from(
-                    k, kx[i], ky[j_upper], fxy_f[j_upper, i, k], cheby, params, velocities,
-                    _start_level(lev_lo, j_upper, i, k, Ny), _start_level(lev_up, j_upper, i, k, Ny),
-                )
-                conc_0_fft[j_upper, i, k] = c0
-                conc_z_fft[j_upper, i, :, k] = cz
-                unconv[j_upper, i, k] = (klo >= nlev) or (kup >= nlev)
-        _shell_update(conc_0_fft, s, capX, capY, smax, active, run, fft_tol, window, Nx, Ny)
-
-    return conc_0_fft, conc_z_fft, unconv
-
-
-@njit(
-    Tuple((complex128[:, :, ::1], complex128[:, :, :, ::1], boolean[:, :, ::1]))(
         complex128[:, :, ::1],
         complex128[:, :, :, ::1],
         boolean[:, :, ::1],
@@ -496,14 +345,23 @@ def ade_ft_system(kx, ky, fxy_f, cheby, params, velocities):
     fastmath=False,
 )
 def ade_ft_refine(conc_0_fft_old, conc_z_fft_old, unconv_old, kx, ky, fxy_f, cheby, params, velocities, full=False):
-    """Solve on a finer Fourier grid, reusing modes from a previous solution.
+    """Solve every retained Fourier mode for every grain class, reusing
+    modes from a previous solution on a coarser Fourier grid.
 
-    Same two-pass structure as ade_ft_system.  Axis modes are always
-    recomputed; an interior mode (and its unconverged flag, from
-    unconv_old) is copied from the old solution when it
-    exists there and |C0| >= fft_tol (unless full=True), otherwise solved.
-    (The former moving-window predictor shared state between threads and
-    has been removed.)
+    Two passes make the result independent of thread scheduling:
+      1. modes on the kx = 0 and ky = 0 axes (in parallel), which give the
+         start levels of the interior modes;
+      2. interior modes shell by shell, max(i, j) = s (each shell in
+         parallel), until fft_window consecutive shells have every |C0|
+         below fft_tol (per grain).
+
+    Axis modes are always solved.  An interior mode (and its unconverged
+    flag, from unconv_old) is copied from the old solution when it exists
+    there and |C0| >= fft_tol, unless full=True; otherwise it is solved.
+
+    Returns the ground and level coefficients and a mask (Ny, Nx/2+1, Ng)
+    of modes whose vertical solve did not converge at the largest
+    Chebyshev N.
     """
     Ny_old = conc_0_fft_old.shape[0]
     half_Nx_old = conc_0_fft_old.shape[1] - 1
@@ -545,7 +403,7 @@ def ade_ft_refine(conc_0_fft_old, conc_z_fft_old, unconv_old, kx, ky, fxy_f, che
         lev_up[j, i, k] = kup
         unconv[j, i, k] = (klo >= nlev) or (kup >= nlev)
 
-    # interior modes shell by shell, as in ade_ft_system
+    # interior modes, in pairs (j, Ny - 1 - j) for j >= 1, shell by shell
     nI = half_Nx
     nJ = half_Ny - 1
     window = params.solver.fft_window
@@ -600,87 +458,3 @@ def ade_ft_refine(conc_0_fft_old, conc_z_fft_old, unconv_old, kx, ky, fxy_f, che
 
     return conc_0_fft, conc_z_fft, unconv
 
-# @njit(
-#     Tuple((complex128[:, :, ::1], complex128[:, :, :, ::1]))(
-#         float64[::1],
-#         float64[::1],
-#         complex128[:, :, ::1],
-#         Parameters_type,
-#         MetData_type,
-#     ),
-#     parallel=True,
-#     cache=True,
-#     fastmath=True,
-# )
-# def ade_ft_system_rk(kx, ky, fxy_f, params, Met):
-
-#     Nx = kx.size
-#     Ny = ky.size
-
-#     conc_0_fft = np.zeros((Ny, Nx, params.grains.bins), dtype=np.complex128)
-#     conc_z_fft = np.zeros(
-#         (Ny, Nx, params.output.Nz, params.grains.bins), dtype=np.complex128
-#     )
-
-#     # do kx = ky = 0:
-#     conc_0_mode_fft, conc_z_mode_fft = ade_mode_rk_solve(
-#         0.0, 0.0, fxy_f[0, 0, :], params, Met
-#     )
-#     conc_0_fft[0, 0, :] = conc_0_mode_fft
-#     conc_z_fft[0, 0, :, :] = conc_z_mode_fft
-
-#     # do kx = 0, ky = 1 ... Ny/2-1, -Ny/2
-#     # and we get kx = 0, ky = -Ny/2+1, ... , -1 for free by conjugation
-#     for j in prange(1, Ny // 2 + 1):
-
-#         conc_0_mode_fft, conc_z_mode_fft = ade_mode_rk_solve(
-#             0.0, ky[j], fxy_f[j, 0, :], params, Met
-#         )
-
-#         conc_0_fft[j, 0, :] = conc_0_mode_fft
-#         conc_0_fft[Ny - j, 0, :] = np.conj(conc_0_mode_fft)
-
-#         conc_z_fft[j, 0, :, :] = conc_z_mode_fft
-#         conc_z_fft[Ny - j, 0, :, :] = np.conj(conc_z_mode_fft)
-
-#     # do ky = 0, kx = 1 ... Nx/2-1, -Nx/2
-#     # and we get ky = 0, kx = -Nx/2+1, ... , -1 for free by conjugation
-#     for i in prange(1, Nx // 2 + 1):
-
-#         conc_0_mode_fft, conc_z_mode_fft = ade_mode_rk_solve(
-#             kx[i], 0.0, fxy_f[0, i, :], params, Met
-#         )
-
-#         conc_0_fft[0, i, :] = conc_0_mode_fft
-#         conc_0_fft[0, Nx - i, :] = np.conj(conc_0_mode_fft)
-
-#         conc_z_fft[0, i, :, :] = conc_z_mode_fft
-#         conc_z_fft[0, Nx - i, :, :] = np.conj(conc_z_mode_fft)
-
-#     # Do first quadrant, kx = 1 ... Nx/2-1, ky = 1 .. Ny/2-1
-#     # and get the 4th quadrant for free by conjugation.
-#     # Also do second quadrant, kx = -Nx/2+1 ... -1, ky = 1 .. Ny/2-1
-#     # and get the third quadrant for free by conjugation.
-#     for i in prange(1, Nx // 2):
-#         for j in range(1, Ny // 2):
-
-#             conc_0_mode_fft, conc_z_mode_fft = ade_mode_rk_solve(
-#                 kx[i], ky[j], fxy_f[j, i, :], params, Met
-#             )
-#             conc_0_fft[j, i, :] = conc_0_mode_fft
-#             conc_z_fft[j, i, :, :] = conc_z_mode_fft
-
-#             conc_0_mode_fft, conc_z_mode_fft = ade_mode_rk_solve(
-#                 kx[Nx - i], ky[j], fxy_f[j, Nx - i, :], params, Met
-#             )
-#             conc_0_fft[j, Nx - i, :] = conc_0_mode_fft
-#             conc_z_fft[j, Nx - i, :, :] = conc_z_mode_fft
-
-#             conc_0_fft[Ny - j, Nx - i, :] = np.conj(conc_0_fft[j, i, :])
-#             conc_0_fft[Ny - j, i, :] = np.conj(conc_0_fft[j, Nx - i, :])
-
-#             conc_z_fft[Ny - j, Nx - i, :, :] = np.conj(conc_z_fft[j, i, :, :])
-#             conc_z_fft[Ny - j, i, :, :] = np.conj(conc_z_fft[j, Nx - i, :, :])
-
-#     return conc_0_fft, conc_z_fft
-#     return conc_0_fft, conc_z_fft

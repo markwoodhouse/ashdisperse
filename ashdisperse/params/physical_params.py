@@ -26,7 +26,6 @@ phys_spec["blh"] = float64           # boundary-layer height (m)
 phys_spec["u_star"] = float64        # friction velocity (m/s)
 phys_spec["heat_flux"] = float64     # surface sensible heat flux, upward (W/m^2)
 phys_spec["mixing_length"] = float64 # asymptotic mixing length of the local closure (m)
-phys_spec["stable_tail"] = unicode_type  # stable Ri function: "long" (Louis 1979) or "short"
 
 
 @jitclass(phys_spec)
@@ -45,16 +44,15 @@ class PhysicalParameters:
         self.u_star = 0.0
         self.heat_flux = 0.0
         self.mixing_length = 150.0
-        self.stable_tail = "long"
 
     def set_Kappa_v_model(self, model, blh=0.0, u_star=0.0, heat_flux=0.0,
-                          mixing_length=150.0, stable_tail="long"):
+                          mixing_length=150.0):
         """Kappa_v(z) from a model, built from the met data at solve time:
         "boundary-layer" (K-profile from the boundary-layer height blh, the
         friction velocity u_star and the upward surface sensible heat flux
         heat_flux), "local" (Richardson-number closure from the met profile,
-        asymptotic mixing length mixing_length, stable_tail "long" for the
-        Louis (1979) function or "short" for none above Ri = 0.25) or
+        asymptotic mixing length mixing_length, Louis (1979) function when
+        stable) or
         "boundary-layer+local"; "none" uses Kappa_v as given.  Kappa_v
         (constant or profile) is the background the turbulent part is
         added to."""
@@ -64,7 +62,6 @@ class PhysicalParameters:
         self.u_star = np.float64(u_star)
         self.heat_flux = np.float64(heat_flux)
         self.mixing_length = np.float64(mixing_length)
-        self.stable_tail = stable_tail
 
     def set_Kappa_v_profile(self, z, values):
         """Height profile of the vertical diffusivity: values (m^2/s, positive)
@@ -138,8 +135,6 @@ class PhysicalParameters:
                     raise ValueError("In PhysicalParameters, u_star must not be negative")
             if self.Kappa_v_model != "boundary-layer" and self.mixing_length <= 0:
                 raise ValueError("In PhysicalParameters, mixing_length must be positive")
-            if not (self.stable_tail == "long" or self.stable_tail == "short"):
-                raise ValueError("In PhysicalParameters, stable_tail must be long or short")
         return 1
 
     def describe(self):
@@ -158,7 +153,6 @@ class PhysicalParameters:
                 print("    surface sensible heat flux (upward) = ", self.heat_flux, " W/m^2")
             if self.Kappa_v_model != "boundary-layer":
                 print("    mixing length = ", self.mixing_length, " m")
-                print("    stable tail: ", self.stable_tail)
         print("  Gravitational acceleration g = ", self.g, " m/s^2")
         print("  Viscosity of air mu = ", self.mu, " kg/m/s")
         print("********************")
@@ -183,7 +177,6 @@ def _physical_dict(self):
                 "u_star": float(self.u_star),
                 "heat_flux": float(self.heat_flux),
                 "mixing_length": float(self.mixing_length),
-                "stable_tail": str(self.stable_tail),
             }),
         }
 
@@ -200,8 +193,7 @@ def _physical_params_equal(p1: PhysicalParameters, p2: PhysicalParameters) -> bo
         (p1.blh == p2.blh) and
         (p1.u_star == p2.u_star) and
         (p1.heat_flux == p2.heat_flux) and
-        (p1.mixing_length == p2.mixing_length) and
-        (p1.stable_tail == p2.stable_tail)
+        (p1.mixing_length == p2.mixing_length)
     )
     return test
 

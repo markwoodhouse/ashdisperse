@@ -80,7 +80,7 @@ All notable changes to this project will be documented in this file.
   or profile): `"boundary-layer"` (K-profile from `blh`, `u_star`,
   `heat_flux`; Troen & Mahrt 1986, Holtslag & Boville 1993), `"local"`
   (Richardson-number closure on the met levels, `mixing_length`,
-  `stable_tail = "long"` (Louis 1979) or `"short"`), or
+  Louis (1979) function when stable), or
   `"boundary-layer+local"`.  The resulting profile is
   `PhysicalParameters.Kappa_v_model_z`, `Kappa_v_model_values` and is written
   to result files; the given Kappa_v is kept.  `surface_layer_from_netcdf`
@@ -105,6 +105,15 @@ All notable changes to this project will be documented in this file.
 - Emission profiles must have upper > lower and upper <= PlumeHeight, and a
   profile of 0 or 1; these were not checked (upper > H silently lost mass,
   lower = upper divided by zero).
+
+### Removed
+- `ashdisperse.solver.ade_ft_system`: `solve` and `refine` share one path,
+  `ade_ft_refine` (with no old solution, or `full=True`, every mode is
+  solved).
+- Unused code: the getters in `ashdisperse.core.getters` other than
+  `Source_z_dimless`, `cheb_tail_test` and `linear_fit_coeffs` in
+  `ashdisperse.spectral.cheb`, the `LowerODE`, `UpperODE` and
+  `ade_mode_solve_grain` wrappers, and the commented-out Runge-Kutta solver.
 
 ## [0.7.1] - 2025-08-29
 ### Fixed

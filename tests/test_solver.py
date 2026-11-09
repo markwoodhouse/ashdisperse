@@ -656,11 +656,6 @@ def test_kappa_v_profile_parameters(tmp_path, met):
         ad.update_parameters(q, Kappa_v=[1.0, 1.0], Kappa_v_z=[0.0, 0.0])
     with pytest.raises(ValueError, match="positive"):
         ad.update_parameters(q, Kappa_v=[1.0, 0.0], Kappa_v_z=[0.0, 1000.0])
-    # the old factor form is refused with a pointer to the new one
-    txt = f.read_text().replace("Kappa_v_z", "Kappa_v_factor = [1.0, 1.0, 1.0, 1.0]\nKappa_v_z")
-    f.write_text(txt)
-    with pytest.raises(ValueError, match="Kappa_v_factor is no longer used"):
-        load_parameters(str(f))
 
 
 # ---------------------------------------------------------------- Kappa_v models
@@ -697,17 +692,15 @@ def test_local_K_closure():
     for Ri in (-0.5, 0.1, 2.0):
         T = 290.0 * np.exp(Ri * S**2 / g * z)   # N^2 = (g/theta) dtheta/dz = Ri S^2
         f_long = np.sqrt(1 - 16 * Ri) if Ri < 0 else 1 / (1 + 10 * Ri / np.sqrt(1 + 5 * Ri))
-        f_short = np.sqrt(1 - 16 * Ri) if Ri < 0 else max(0.0, 1 - Ri / 0.25) ** 2
-        for tail, f in (("long", f_long), ("short", f_short)):
-            K = local_K(z, U, V, T, p, lam, g, tail)
-            # (second-order differences: exact for linear U, V; exp(T) in the interior)
-            assert np.allclose(K[1:-1], ell[1:-1] ** 2 * S * f, rtol=1e-4, atol=1e-12), (Ri, tail)
+        K = local_K(z, U, V, T, p, lam, g)
+        # (second-order differences: exact for linear U, V; exp(T) in the interior)
+        assert np.allclose(K[1:-1], ell[1:-1] ** 2 * S * f_long, rtol=1e-4, atol=1e-12), Ri
 
 
 def _kvm_params(model="boundary-layer+local", **kw):
     q = _params(Nx_log2=4, Ny_log2=4, **kw)
     ad.update_parameters(q, Kappa_v=2.0)
-    q.physical.set_Kappa_v_model(model, 1200.0, 0.4, 150.0, 150.0, "long")  # blh, u*, H, lambda, tail
+    q.physical.set_Kappa_v_model(model, 1200.0, 0.4, 150.0, 150.0)  # blh, u*, H, lambda
     return q
 
 
@@ -745,35 +738,20 @@ def test_kappa_v_model_solve(met, tmp_path):
     r.to_netcdf(fn)
     b = ad.load_result(fn)
     ph = b.params.physical
-    assert (ph.Kappa_v_model, ph.blh, ph.u_star, ph.heat_flux, ph.mixing_length, ph.stable_tail) == \
-        ("boundary-layer+local", 1200.0, 0.4, 150.0, 150.0, "long")
+    assert (ph.Kappa_v_model, ph.blh, ph.u_star, ph.heat_flux, ph.mixing_length) == \
+        ("boundary-layer+local", 1200.0, 0.4, 150.0, 150.0)
     assert np.array_equal(ph.Kappa_v_model_z, z) and np.allclose(ph.Kappa_v_model_values, kv)
     assert ph.Kappa_v == 2.0 and ph.Kappa_v_z.size == 0
-    # files written with the earlier factor form still load
-    import xarray as xr
-    ds = xr.load_dataset(fn)
-    ds.attrs.update(Kappa_v=2.0, Kappa_v_z=list(z), Kappa_v_factor=list(kv / 2.0))
-    for k in ("Kappa_v_model_z", "Kappa_v_model_values"):
-        del ds.attrs[k]
-    old = str(tmp_path / "old_model.nc")
-    ds.to_netcdf(old)
-    ph = ad.load_result(old).params.physical
-    assert ph.Kappa_v_model == "boundary-layer+local" and ph.Kappa_v == 2.0 and ph.Kappa_v_z.size == 0
-    ds.attrs.update(Kappa_v_model="table", Kappa_v=10.0, Kappa_v_z=[0.0, 1000.0], Kappa_v_factor=[5.0, 1.0])
-    old = str(tmp_path / "old_table.nc")
-    ds.to_netcdf(old)
-    ph = ad.load_result(old).params.physical
-    assert ph.Kappa_v_model == "none" and np.array_equal(ph.Kappa_v_values, [50.0, 10.0])
 
 
 def test_kappa_v_model_parameters(met, tmp_path):
     from ashdisperse.params import load_parameters, save_parameters
     p = _kvm_params("local")
-    p.physical.stable_tail = "short"
+    p.physical.mixing_length = 80.0
     fn = tmp_path / "p.toml"
     save_parameters(p, file=str(fn))
     q = load_parameters(str(fn))
-    assert (q.physical.Kappa_v_model, q.physical.stable_tail) == ("local", "short")
+    assert (q.physical.Kappa_v_model, q.physical.mixing_length) == ("local", 80.0)
     ad.update_parameters(q, Kappa_v_model="boundary-layer", blh=800.0, u_star=0.2, heat_flux=-10.0)
     assert (q.physical.Kappa_v_model, q.physical.blh, q.physical.heat_flux) == ("boundary-layer", 800.0, -10.0)
     with pytest.raises(ValueError, match="Kappa_v_model must be"):
@@ -783,8 +761,8 @@ def test_kappa_v_model_parameters(met, tmp_path):
     with pytest.raises(ValueError, match="blh must be positive"):
         ad.solve(bad, met)
     bad = _kvm_params("local")
-    bad.physical.stable_tail = "medium"
-    with pytest.raises(ValueError, match="stable_tail"):
+    bad.physical.mixing_length = 0.0
+    with pytest.raises(ValueError, match="mixing_length must be positive"):
         ad.solve(bad, met)
 
 

@@ -41,7 +41,7 @@ from .core import AshDisperseResult
 from .interface import (set_met, set_met_parameters, set_model_parameters,
                         set_parameters)
 from .met.diffusivity import apply_Kappa_v_model
-from .solver import ade_ft_refine, ade_ft_system, source_xy_dimless
+from .solver import ade_ft_refine, source_xy_dimless
 from .spectral import grid_freq
 
 set_default_threads()
@@ -112,102 +112,62 @@ def solve(parameters, met_data, timer=False, square_grid=False):
                            SolverConvergenceWarning is issued) if any
                            vertical solve did not converge.
     """
+    return _solve(parameters, met_data, None, True, timer, square_grid)
 
+
+def refine(results, parameters, met_data, timer=False, full=False):
+    """Solve on the (finer) Fourier grid of parameters, reusing results.
+
+    Interior modes of results with |C0| >= fft_tol are copied, with their
+    convergence flags, unless full=True; the other modes are solved.  With
+    full=True the result equals solve(parameters, met_data).
+    """
+    return _solve(parameters, met_data, results, full, timer, False)
+
+
+def _solve(parameters, met_data, old, full, timer, square_grid):
     if timer:
         timer_start = time.time()
 
     parameters = apply_Kappa_v_model(parameters, met_data)
-
     parameters = set_met_parameters(parameters, met_data)
-
     parameters = set_model_parameters(parameters, met_data, square=square_grid)
-
     parameters.update()
 
     cheby = ChebContainer(parameters)
-
     velocities = VelocityContainer(parameters, met_data, cheby.x)
 
-    Nx = parameters.solver.Nx
-    Ny = parameters.solver.Ny
     Ng = parameters.grains.bins
     Nz = parameters.output.Nz
-
-    x, kx = grid_freq(Nx)
-    y, ky = grid_freq(Ny)
-
+    x, kx = grid_freq(parameters.solver.Nx)
+    y, ky = grid_freq(parameters.solver.Ny)
     _, fxy_f = source_xy_dimless(x, y, parameters)
+
+    if old is None:
+        C0_old = np.zeros((0, 1, Ng), dtype=np.complex128)
+        Cz_old = np.zeros((0, 1, Nz, Ng), dtype=np.complex128)
+        unconv_old = np.zeros((0, 1, Ng), dtype=np.bool_)
+    else:
+        C0_old, Cz_old = old.C0_FT, old.Cz_FT
+        # modes copied from the old result keep its flags (treated as
+        # converged when the old result has none, e.g. an older file)
+        unconv_old = old.unconverged
+        if unconv_old is None:
+            unconv_old = np.zeros(C0_old.shape, dtype=np.bool_)
 
     if timer:
         timer_mid = time.time()
-    
-    conc_0_FT = np.zeros((Ny, Nx//2+1, Ng), dtype=np.complex128)
-    conc_z_FT = np.zeros((Ny, Nx//2+1, Nz, Ng), dtype=np.complex128)
-    # conc_0_FT = np.zeros((Ny, Nx, Ng), dtype=np.complex128)
-    # conc_z_FT = np.zeros((Ny, Nx, Nz, Ng), dtype=np.complex128)
-    
+
     with parallel_chunksize(get_chunk_size()):
-        conc_0_FT, conc_z_FT, unconverged = ade_ft_system(kx, ky, fxy_f, cheby, parameters, velocities)
+        conc_0_FT, conc_z_FT, unconverged = ade_ft_refine(
+            C0_old, Cz_old, np.ascontiguousarray(unconv_old),
+            kx, ky, fxy_f, cheby, parameters, velocities, full,
+        )
 
     if timer:
         timer_end = time.time()
         print("Equation solve time : ", timer_end - timer_mid)
         print("Total solve time : ", timer_end - timer_start)
-
-    result = AshDisperseResult(parameters, conc_0_FT, conc_z_FT, unconverged)
-    _check_convergence(result)
-    return result
-
-
-def refine(results, parameters, met_data, timer=False, full=False):
-
-    if timer:
-        timer_start = time.time()
-
-    parameters = apply_Kappa_v_model(parameters, met_data)
-
-    parameters = set_met_parameters(parameters, met_data)
-
-    parameters = set_model_parameters(parameters, met_data)
-
-    parameters.update()
-
-    cheby = ChebContainer(parameters)
-
-    velocities = VelocityContainer(parameters, met_data, cheby.x)
-
-    Nx = parameters.solver.Nx
-    Ny = parameters.solver.Ny
-    Ng = parameters.grains.bins
-    Nz = parameters.output.Nz
-
-    x, kx = grid_freq(Nx)
-    y, ky = grid_freq(Ny)
-
-    _, fxy_f = source_xy_dimless(x, y, parameters)
-
-    if timer:
-        timer_mid = time.time()
-    
-    conc_0_FT = np.zeros((Ny, Nx//2+1, Ng), dtype=np.complex128)
-    conc_z_FT = np.zeros((Ny, Nx//2+1, Nz, Ng), dtype=np.complex128)
-    
-    with parallel_chunksize(get_chunk_size()):
-        # modes copied from the old result keep its flags (treated as
-        # converged when the old result has none, e.g. an older file)
-        unconv_old = results.unconverged
-        if unconv_old is None:
-            unconv_old = np.zeros(results.C0_FT.shape, dtype=np.bool_)
-        conc_0_FT, conc_z_FT, unconverged = ade_ft_refine(
-            results.C0_FT, results.Cz_FT, np.ascontiguousarray(unconv_old),
-            kx, ky, fxy_f, cheby, parameters, velocities, full=full,
-        )
-
-    if timer:
-        timer_end = time.time()
-
-        print("Total solve time : ", timer_end - timer_start)
-        print("Equation solve time : ", timer_mid - timer_start)
 
     result = AshDisperseResult(parameters, conc_0_FT, conc_z_FT, unconverged)
     _check_convergence(result)

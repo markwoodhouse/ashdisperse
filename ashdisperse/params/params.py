@@ -150,7 +150,7 @@ def copy_parameters(A):
     new_A.physical.Kappa_v = A.physical.Kappa_v
     new_A.physical.set_Kappa_v_model(
         A.physical.Kappa_v_model, A.physical.blh, A.physical.u_star,
-        A.physical.heat_flux, A.physical.mixing_length, A.physical.stable_tail,
+        A.physical.heat_flux, A.physical.mixing_length,
     )
     new_A.physical.set_Kappa_v_model_table(
         A.physical.Kappa_v_model_z, A.physical.Kappa_v_model_values)
@@ -221,7 +221,6 @@ def update_parameters(
     u_star=None,
     heat_flux=None,
     mixing_length=None,
-    stable_tail=None,
 ):
 
     # solver
@@ -268,8 +267,6 @@ def update_parameters(
         A.physical.heat_flux = np.float64(heat_flux)
     if mixing_length is not None:
         A.physical.mixing_length = np.float64(mixing_length)
-    if stable_tail is not None:
-        A.physical.stable_tail = str(stable_tail)
     if element_factor is not None:
         A.solver.element_factor = element_factor
     if grain_N_log2 is not None:
@@ -567,9 +564,6 @@ def parameters_from_dict(paramset: dict) -> Parameters:
         g=paramset["physical"]["g"],
         mu=paramset["physical"]["mu"]
     )
-    if "Kappa_v_factor" in paramset["physical"]:
-        raise ValueError("Kappa_v_factor is no longer used: give Kappa_v as the list of "
-                         "values (m^2/s) at the heights Kappa_v_z")
     set_Kappa_v(params.physical, paramset["physical"]["Kappa_v"],
                 paramset["physical"].get("Kappa_v_z"))
     params.physical.set_Kappa_v_model(
@@ -578,7 +572,6 @@ def parameters_from_dict(paramset: dict) -> Parameters:
         float(paramset["physical"].get("u_star", 0.0)),
         float(paramset["physical"].get("heat_flux", 0.0)),
         float(paramset["physical"].get("mixing_length", 150.0)),
-        str(paramset["physical"].get("stable_tail", "long")),
     )
 
     params.output = OutputParameters(

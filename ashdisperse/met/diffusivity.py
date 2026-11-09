@@ -22,12 +22,11 @@ turbulent part K(z) built from the met data:
 
   with Ri = N^2/|dU/dz|^2 the gradient Richardson number (N^2 from the
   potential temperature) and f = (1 - 16 Ri)^(1/2) when unstable.  When
-  stable, ``stable_tail = "long"`` (default) is the Louis (1979) function
-  f = 1/(1 + 10 Ri/(1 + 5 Ri)^(1/2)), and ``"short"`` is
-  f = (1 - Ri/0.25)^2 for Ri < 0.25, 0 above (turbulence only where the flow
-  is dynamically unstable).  Gradients are taken on the met data levels;
-  on reanalysis levels (200-500 m apart) the resolved shear is weak and Ri is
-  rarely below 0.25, which is why operational models use long tails.
+  stable, f is the Louis (1979) function f = 1/(1 + 10 Ri/(1 + 5 Ri)^(1/2)).
+  This "long tail" keeps some mixing above Ri = 0.25: gradients are taken on
+  the met data levels, and on reanalysis levels (200-500 m apart) the
+  resolved shear is weak and Ri is rarely below 0.25, which is why
+  operational models use long tails.
 * ``"boundary-layer+local"``: the larger of the two at each height.
 
 In each case Kappa_v(z) = background(z) + K(z), the background being the
@@ -40,7 +39,6 @@ import numpy as np
 VON_KARMAN = 0.4
 CP_AIR = 1004.0          # specific heat of dry air at constant pressure (J/kg/K)
 R_OVER_CP = 2.0 / 7.0    # Poisson exponent for potential temperature
-RI_CRIT = 0.25           # critical Richardson number of the local closure
 BL_POINTS = 64           # table points across the boundary layer
 
 KAPPA_V_MODELS = ("none", "boundary-layer", "local", "boundary-layer+local")
@@ -89,12 +87,10 @@ def _gradient(f, z):
     return d
 
 
-def local_K(z, U, V, T, p, mixing_length=150.0, g=9.81, stable_tail="long"):
+def local_K(z, U, V, T, p, mixing_length=150.0, g=9.81):
     """Turbulent diffusivity (m^2/s) of the local Richardson-number closure
     at the levels z (m, increasing, > 0) from the winds U, V (m/s),
-    temperature T (K) and pressure p (Pa) there; stable_tail "long" (Louis
-    1979) or "short" (zero above Ri = 0.25)."""
-    long_tail = _long_tail(stable_tail)
+    temperature T (K) and pressure p (Pa) there."""
     z = np.asarray(z, dtype=np.float64)
     theta = T * (1.0e5 / p) ** R_OVER_CP
     dU = _gradient(U, z)
@@ -109,21 +105,11 @@ def local_K(z, U, V, T, p, mixing_length=150.0, g=9.81, stable_tail="long"):
         Ri = N2[i] / S2[i]
         if Ri < 0.0:
             f = np.sqrt(1.0 - 16.0 * Ri)
-        elif long_tail:
-            f = 1.0 / (1.0 + 10.0 * Ri / np.sqrt(1.0 + 5.0 * Ri))
-        elif Ri < RI_CRIT:
-            f = (1.0 - Ri / RI_CRIT) ** 2
         else:
-            continue
+            f = 1.0 / (1.0 + 10.0 * Ri / np.sqrt(1.0 + 5.0 * Ri))
         ell = VON_KARMAN * z[i] / (1.0 + VON_KARMAN * z[i] / mixing_length)
         K[i] = ell**2 * np.sqrt(S2[i]) * f
     return K
-
-
-def _long_tail(stable_tail):
-    if stable_tail not in ("long", "short"):
-        raise ValueError(f"stable_tail must be 'long' or 'short', not {stable_tail!r}")
-    return stable_tail == "long"
 
 
 def met_levels(met):
@@ -154,8 +140,7 @@ def Kappa_v_model_table(physical, met):
         pts.append(np.array([0.1 * physical.blh]))
     if use_local:
         zl, U, V, T, p = met_levels(met)
-        Kl = local_K(zl, U, V, T, p, physical.mixing_length, physical.g,
-                     physical.stable_tail)
+        Kl = local_K(zl, U, V, T, p, physical.mixing_length, physical.g)
         pts.append(zl)
     pts.append(np.asarray(physical.Kappa_v_z, dtype=np.float64))
     z = np.unique(np.concatenate(pts))

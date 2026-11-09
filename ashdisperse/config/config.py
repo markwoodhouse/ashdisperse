@@ -45,55 +45,6 @@ def set_threading_layer(thread_layer: str="tbb") -> None:
     return
 
 
-def get_physical_cores() -> int:
-    """
-    Get the number of physical CPU cores available to this process.
-
-    Uses psutil when installed, otherwise /proc/cpuinfo on Linux, and falls
-    back to the logical CPU count.  The result is capped by the CPU affinity
-    of the process where that is available.
-
-    :return: number of physical cores (at least 1)
-    :rtype: int
-    """
-    cores = None
-    try:
-        import psutil  # optional dependency
-        cores = psutil.cpu_count(logical=False)
-    except Exception:
-        cores = None
-
-    if not cores:
-        try:
-            pairs = set()
-            phys = core = None
-            with open("/proc/cpuinfo") as f:
-                for line in f:
-                    if line.startswith("physical id"):
-                        phys = line.split(":")[1].strip()
-                    elif line.startswith("core id"):
-                        core = line.split(":")[1].strip()
-                    elif not line.strip():
-                        if core is not None:
-                            pairs.add((phys, core))
-                        phys = core = None
-            if core is not None:
-                pairs.add((phys, core))
-            cores = len(pairs) or None
-        except OSError:
-            cores = None
-
-    if not cores:
-        cores = get_max_threads()
-
-    try:
-        cores = min(cores, len(os.sched_getaffinity(0)))
-    except (AttributeError, OSError):
-        pass
-
-    return max(1, int(cores))
-
-
 def get_max_threads() -> int:
     """
     Get the maximum number of threads available on the system
