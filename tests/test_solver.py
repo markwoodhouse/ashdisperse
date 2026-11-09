@@ -471,6 +471,38 @@ def test_source_normalisation_tag(met, tmp_path):
     assert np.allclose(fac, [1.25, 1.0, 10000.0])
 
 
+def test_result_file_keeps_solver_settings(met, tmp_path):
+    from ashdisperse.params.solver_params import _solver_dict
+    import xarray as xa
+    set_num_threads(2)
+    p = _params(Nx_log2=4, Ny_log2=4, fft_tol=1e-6, met_fit_tol=1e-3, element_factor=20.0,
+                fft_window=3, met_cheb_N=41, z_top=45e3, grain_N_log2=[4, 3])
+    r = ad.solve(p, met)
+    f = tmp_path / "r.nc"
+    r.to_netcdf(str(f))
+    assert _solver_dict(ad.load_result(str(f)).params.solver) == _solver_dict(p.solver)
+    # a file without the solver section is read from the old attributes, with a warning
+    ds = xa.load_dataset(f)
+    del ds.attrs["solver"]
+    old = tmp_path / "old.nc"
+    ds.to_netcdf(old)
+    with pytest.warns(UserWarning, match="other solver settings"):
+        s = ad.load_result(str(old)).params.solver
+    assert (s.Nx_log2, s.maxN_log2, s.epsilon) == (4, 8, 1e-8)
+
+
+def test_import_uses_every_cpu():
+    import subprocess
+    import sys
+    code = ("import numba, ashdisperse\n"
+            "from ashdisperse.config.config import get_available_cpus\n"
+            "print(numba.get_num_threads(), "
+            "min(get_available_cpus(), numba.config.NUMBA_NUM_THREADS))")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                         check=True).stdout.split()
+    assert out[0] == out[1]
+
+
 def test_fft_truncation_keeps_off_axis_spectrum(met):
     # Fine grains in the veering wind: the spectrum lies along a ridge off
     # the kx and ky axes.  Truncating where the axis modes first drop below

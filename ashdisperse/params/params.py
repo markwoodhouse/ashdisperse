@@ -488,6 +488,37 @@ def load_parameters(file):
 
     return params
 
+def solver_from_dict(d: dict) -> SolverParameters:
+    """SolverParameters from a [solver] dictionary (as written by save_parameters)."""
+    solver = SolverParameters(
+        domX=d["domX"],
+        domY=d["domY"],
+        minN_log2=d["minN_log2"],
+        maxN_log2=d["maxN_log2"],
+        epsilon=d["epsilon"],
+        plateau_factor=d["plateau_factor"],
+        fft_tol=d["fft_tol"],
+        met_cheb_N=d.get("met_cheb_N", 33),
+        z_top=d.get("z_top", 50e3),
+        upper_map_factor=d.get("upper_map_factor", 10.0),
+        element_factor=d.get("element_factor", 30.0),
+        upper_map_exponential=upper_map_flag(
+            d.get("upper_map", "exponential")
+        ),
+        emission_breakpoints=bool(d.get("emission_breakpoints", True)),
+        fft_window=int(d.get("fft_window", 4)),
+        met_elements=bool(d.get("met_elements", True)),
+        met_fit_tol=float(d.get("met_fit_tol", 1e-4)),
+        Nx_log2=d["Nx_log2"],
+        Ny_log2=d["Ny_log2"],
+    )
+
+    gn = d.get("grain_N_log2", [])
+    if len(gn) > 0:
+        solver.set_grain_N_log2(np.array(gn, dtype=np.int64))
+    return solver
+
+
 def parameters_from_dict(paramset: dict) -> Parameters:
 
     params = Parameters()
@@ -529,33 +560,7 @@ def parameters_from_dict(paramset: dict) -> Parameters:
     [Suzuki_k.append(p) for p in paramset["emission"]["Suzuki_k"]]
     params.emission.from_lists(lower, upper, profile, Suzuki_k)
 
-    params.solver = SolverParameters(
-        domX=paramset["solver"]["domX"],
-        domY=paramset["solver"]["domY"],
-        minN_log2=paramset["solver"]["minN_log2"],
-        maxN_log2=paramset["solver"]["maxN_log2"],
-        epsilon=paramset["solver"]["epsilon"],
-        plateau_factor=paramset["solver"]["plateau_factor"],
-        fft_tol=paramset["solver"]["fft_tol"],
-        met_cheb_N=paramset["solver"].get("met_cheb_N", 33),
-        z_top=paramset["solver"].get("z_top", 50e3),
-        upper_map_factor=paramset["solver"].get("upper_map_factor", 10.0),
-        element_factor=paramset["solver"].get("element_factor", 30.0),
-        upper_map_exponential=upper_map_flag(
-            paramset["solver"].get("upper_map", "exponential")
-        ),
-        emission_breakpoints=bool(paramset["solver"].get("emission_breakpoints", True)),
-        fft_window=int(paramset["solver"].get("fft_window", 4)),
-        met_elements=bool(paramset["solver"].get("met_elements", True)),
-        met_fit_tol=float(paramset["solver"].get("met_fit_tol", 1e-4)),
-        Nx_log2=paramset["solver"]["Nx_log2"],
-        Ny_log2=paramset["solver"]["Ny_log2"],
-    )
-
-    
-    gn = paramset["solver"].get("grain_N_log2", [])
-    if len(gn) > 0:
-        params.solver.set_grain_N_log2(np.array(gn, dtype=np.int64))
+    params.solver = solver_from_dict(paramset["solver"])
 
     params.physical = PhysicalParameters(
         Kappa_h=paramset["physical"]["Kappa_h"],

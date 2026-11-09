@@ -14,6 +14,15 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- `import ashdisperse` set numba to one thread, so library use (scripts,
+  notebooks) ran on a single core unless `set_default_threads()` was called
+  again.  The import now uses every logical CPU available to the process
+  (capped by NUMBA_NUM_THREADS), as the command line already did.
+- Result files keep the whole `[solver]` section (attribute `solver`, JSON).
+  Only the domain, resolution and epsilon were saved, and `load_result`
+  reported defaults for fft_tol, met_fit_tol, element_factor,
+  emission_breakpoints, grain_N_log2 and the rest.  Older files still load,
+  with a warning that those settings are unknown.
 - The emission source profile is normalised per unit z/H.  Profiles with
   lower > 0 or upper < PlumeHeight (Suzuki) were short by (upper - lower)/H of
   the emitted mass, and uniform profiles by a factor 1/H (H in metres).

@@ -44,7 +44,7 @@ from .met.diffusivity import apply_Kappa_v_model
 from .solver import ade_ft_refine, ade_ft_system, source_xy_dimless
 from .spectral import grid_freq
 
-set_default_threads(1)
+set_default_threads()
 
 
 class SolverConvergenceWarning(UserWarning):

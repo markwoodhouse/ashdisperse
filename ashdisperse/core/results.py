@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import warnings
 from math import ceil, floor
@@ -46,9 +47,10 @@ from ashdisperse.params.grain_params import GrainParameters
 from ashdisperse.params.met_params import MetParameters
 from ashdisperse.params.model_params import ModelParameters
 from ashdisperse.params.output_params import OutputParameters
-from ashdisperse.params.params import Parameters, copy_parameters
+from ashdisperse.params.params import (Parameters, copy_parameters,
+                                       solver_from_dict)
 from ashdisperse.params.physical_params import PhysicalParameters, set_Kappa_v
-from ashdisperse.params.solver_params import SolverParameters
+from ashdisperse.params.solver_params import SolverParameters, _solver_dict
 from ashdisperse.params.source_params import SourceParameters
 from ashdisperse.spectral import grid_freq
 from ashdisperse.version import __version__
@@ -841,15 +843,26 @@ class AshDisperseResult:
                 )
 
         p = Parameters()
-        p.solver = SolverParameters(
-            domX=da.domX,
-            domY=da.domY,
-            minN_log2=da.minN_log2,
-            maxN_log2=da.maxN_log2,
-            Nx_log2=da.Nx_log2,
-            Ny_log2=da.Ny_log2,
-            epsilon=da.epsilon,
-        )
+        if "solver" in da.attrs:
+            p.solver = solver_from_dict(json.loads(da.attrs["solver"]))
+        else:
+            # files written before the full [solver] section was saved: only
+            # the domain, resolution and tolerance were recorded
+            warnings.formatwarning = compat_warning
+            warnings.warn(
+                f"{filename} records only the solver's domain, resolution and "
+                "epsilon; its other solver settings (fft_tol, met_fit_tol, "
+                "element_factor, ...) are unknown and shown as the defaults.\n"
+            )
+            p.solver = SolverParameters(
+                domX=da.domX,
+                domY=da.domY,
+                minN_log2=da.minN_log2,
+                maxN_log2=da.maxN_log2,
+                Nx_log2=da.Nx_log2,
+                Ny_log2=da.Ny_log2,
+                epsilon=da.epsilon,
+            )
         p.grains = GrainParameters()
         # TODO: do this properly
         if isinstance(da.diameter, np.float64):
@@ -1011,7 +1024,8 @@ class AshDisperseResult:
         - ``ky``: ``self.ky``
         - ``z``: ``self.params.output.altitudes``
 
-        **Global attributes** include solver/domain configuration, grain parameters
+        **Global attributes** include the full solver section (``solver``, as JSON,
+        read back with ``solver_from_dict``) and the domain configuration, grain parameters
         (``diameter``, ``density``, ``proportion``), source parameters (location,
         plume, MER, duration), emission profile, physical constants, meteorology,
         model scaling, and output schedule. The current package ``version`` is also
@@ -1053,6 +1067,7 @@ class AshDisperseResult:
                 description="AshDisperse results",
                 version=__version__,
                 source_normalisation=SOURCE_NORMALISATION,
+                solver=json.dumps(_solver_dict(self.params.solver)),
                 domX=self.params.solver.domX,
                 domY=self.params.solver.domY,
                 minN_log2=self.params.solver.minN_log2,
