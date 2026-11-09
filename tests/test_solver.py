@@ -148,6 +148,7 @@ def test_mode_solve_matches_exact_solution():
     from ashdisperse.containers import ChebContainer, VelocityContainer
     from ashdisperse.interface import set_met_parameters, set_model_parameters
     from ashdisperse.solver.solver import ade_mode_solve_grain_from
+    from ashdisperse.core.core import ode_extent
     m = MetData()
     z = np.linspace(0.0, 40e3, 81)
     m.set_zuv_data(z, 8.0 * np.ones_like(z), 3.0 * np.ones_like(z))
@@ -166,7 +167,8 @@ def test_mode_solve_matches_exact_solution():
         a = mo.Velocity_ratio[g] / (mo.Peclet_number * mo.Diffusion_ratio)
         for kx, ky in ((2.0, 1.0), (7.0, -3.0), (0.5, 12.0)):
             c0, cz, _, _ = ade_mode_solve_grain_from(g, kx, ky, 1.0 + 0j, cheby, p, vel, 0, 0)
-            kxL, kyL = kx / mo.Lx[g], ky / mo.Ly[g]
+            Lx, Ly = ode_extent(p, g)
+            kxL, kyL = kx / Lx, ky / Ly
             c = (-1j * np.pi * (kxL * U + kyL * V)
                  - np.pi**2 / (mo.Peclet_number * mo.Velocity_ratio[g]) * (kxL**2 + kyL**2))
             rp, rm = np.roots([a, W, c])
@@ -941,3 +943,35 @@ def test_parameter_file_defaults(tmp_path):
                  "[emission]\nlower = [0.0]\nupper = [10000.0]\nSuzuki_k = [10.0]\n")
     with pytest.raises(ValueError, match="latitude is required"):
         load_parameters(str(f))
+
+
+def test_deposit_moments_match_exact():
+    # Constant wind (u, v), settling speed w and Kappa_v, and a uniform source
+    # on [0, H]: integrating the steady equation over x, y and z gives the
+    # mean position of the deposit exactly, x = u T and y = v T with
+    # T = H / (2 w) + Kappa_v / w^2, whatever Kappa_h.  This checks the
+    # horizontal scaling of the ODE against the physical grid (a mismatch
+    # scaled the deposit's distance from the source by xScale / (V H) in x and
+    # yScale / (V H) in y: 0.40 crosswind here).
+    u, v, Kv, H = 8.0, 3.0, 10.0, 10000.0
+    z = np.linspace(0.0, 60e3, 121)
+    m = MetData()
+    m.set_zuv_data(z, u + 0 * z, v + 0 * z)
+    ws = [0.5, 0.2]
+    p = parameters_from_dict(dict(
+        source=dict(latitude=63.98, longitude=-19.67, radius=3000.0, PlumeHeight=H),
+        grains=dict(diameter=[1e-3, 3e-4], density=[1400.0, 1400.0], proportion=[0.5, 0.5],
+                    settling_speed=ws),
+        emission=dict(lower=[0.0, 0.0], upper=[H, H], profile=[1, 1], Suzuki_k=[10.0, 10.0]),
+        solver=dict(Nx_log2=7, Ny_log2=7, fft_tol=1e-12, epsilon=1e-10),
+        physical=dict(Kappa_h=100.0, Kappa_v=Kv),
+        output=dict(start=0.0, stop=0.0, step=0.0)))
+    r = ad.solve(p, m)
+    for g, w in enumerate(ws):
+        T = 0.5 * H / w + Kv / w**2
+        F = r.SettlingFlux[:, :, g]
+        assert F.shape == (r.y.shape[0], r.x.shape[0])
+        xm = (F * r.x[None, :, g]).sum() / F.sum()
+        ym = (F * r.y[:, None, g]).sum() / F.sum()
+        assert abs(xm - u * T) < 1e-5 * u * T, (g, xm, u * T)
+        assert abs(ym - v * T) < 1e-5 * v * T, (g, ym, v * T)

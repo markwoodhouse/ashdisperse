@@ -14,6 +14,19 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- Horizontal scaling: the vertical ODE of each Fourier mode is scaled with
+  the horizontal length U_scale H / W_s (= Velocity_ratio H), but its
+  wavenumbers were taken on the grid of the physical domain, which is
+  scaled by xScale and yScale (the dispersal distances).  The deposit's
+  distance from the source was scaled by xScale / (Velocity_ratio H) along x
+  and yScale / (Velocity_ratio H) along y, and the plume's spread to match:
+  with a constant wind (8, 3) m/s the mean deposit position was 1-4% short
+  downwind and 60% short crosswind; ERA5 Hekla results changed by 0.9-1.7
+  of their peak Fourier coefficient.  The ODE now uses the domain's extent
+  in its own length unit (`ashdisperse.core.core.ode_extent`).  Mass balance
+  was unaffected (the mean mode does not depend on the scaling), which is
+  why the mass tests did not see it; a new test checks the deposit's mean
+  position against the exact value u (H / (2 w) + Kappa_v / w^2).
 - `import ashdisperse` set numba to one thread, so library use (scripts,
   notebooks) ran on a single core unless `set_default_threads()` was called
   again.  The import now uses every logical CPU available to the process

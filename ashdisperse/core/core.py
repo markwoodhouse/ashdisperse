@@ -45,6 +45,28 @@ def assemble_operator(c2, c1, c0, Tn, dTn, d2Tn):
 
 
 @jit(
+    Tuple((float64, float64))(Parameters_type, int64),
+    nopython=True,
+    cache=True,
+)
+def ode_extent(parameters, grain_i):
+    """Half-widths of the horizontal domain in the length unit of the ODE.
+
+    The grid point x in [-pi, pi) is at Lx xScale x / pi (m), and the source
+    is built on that grid.  The ODE is scaled with z by H, winds by U_scale
+    and settling speeds by W_s, so its horizontal length unit is
+    X = U_scale H / W_s = Velocity_ratio H, for which advection has
+    coefficient 1 and horizontal diffusion 1/(Pe Velocity_ratio).  In that
+    unit the domain is Lx xScale / X wide: a mode kx is kx / (Lx xScale / X)
+    in the ODE.  (Using Lx there placed the deposit at xScale / X of its
+    distance from the source in x, and yScale / X in y.)
+    """
+    X = parameters.model.Velocity_ratio[grain_i] * parameters.source.PlumeHeight
+    return (parameters.model.Lx[grain_i] * parameters.model.xScale[grain_i] / X,
+            parameters.model.Ly[grain_i] * parameters.model.yScale[grain_i] / X)
+
+
+@jit(
     Tuple((complex128[::1], int64))(
         float64,
         float64,
@@ -65,10 +87,9 @@ def UpperODE_from(kx, ky, grain_i, cheby, parameters, velocities, k_start):
     if the largest N did not converge.
     """
     pi = np.pi
-    Lx = parameters.model.Lx[grain_i]
-    Ly = parameters.model.Ly[grain_i]
-    rPe = 1.0 / parameters.model.Peclet_number # reciprocal Peclet number
     Vratio = parameters.model.Velocity_ratio[grain_i]
+    Lx, Ly = ode_extent(parameters, grain_i)
+    rPe = 1.0 / parameters.model.Peclet_number # reciprocal Peclet number
     R = parameters.model.Diffusion_ratio
     # Upper-domain map z/H = 1 - ell log((1-x)/2), with J = dx/dz =
     # (1-x)/ell and J' = -(1-x)/ell^2 (z in units of H):
@@ -164,10 +185,9 @@ def LowerElements(kx, ky, fxy_ij, grain_i, cheby, parameters, velocities, k_star
     nlev = cheby.N.size
     maxN = cheby.N[nlev - 1]
     eps = parameters.solver.epsilon
-    Lx = parameters.model.Lx[grain_i]
-    Ly = parameters.model.Ly[grain_i]
-    rPe = 1.0 / parameters.model.Peclet_number
     Vratio = parameters.model.Velocity_ratio[grain_i]
+    Lx, Ly = ode_extent(parameters, grain_i)
+    rPe = 1.0 / parameters.model.Peclet_number
     R = parameters.model.Diffusion_ratio
     a_diff = rPe * Vratio / R
     kk = -pi * pi * rPe / Vratio * ((kx / Lx) ** 2 + (ky / Ly) ** 2)
