@@ -59,6 +59,7 @@ Changelog = "https://github.com/markwoodhouse/ashdisperse/blob/main/CHANGELOG.md
 
 
 [project.scripts]
+ashdisperse="ashdisperse.__main__:main"
 ashdisperse_nb="ashdisperse.scripts.run_ashdisperse_nb:run_example"
 ashdisperse_clean="ashdisperse.scripts.clean:clean"
 

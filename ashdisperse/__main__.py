@@ -1,57 +1,149 @@
+"""Command line: run AshDisperse from a parameters file (or prompts) and met
+data, and write maps, GeoTIFFs and the result.
+
+    ashdisperse -p hekla.toml -m local -f era5.nc -d "2024-05-01 12:00" -o out
+    python -m ashdisperse --help
+"""
+from __future__ import annotations
+
 import argparse
 import pathlib
-from datetime import datetime
+import sys
+from datetime import datetime, timezone
 
-from ashdisperse.ashdisperse import solve
-from ashdisperse.config import set_default_threads
-from ashdisperse.config.config import set_threading_layer
-from ashdisperse.interface import set_met, set_parameters
-from ashdisperse.params import load_parameters
+MET_SOURCES = ("interface", "local", "gfs", "ecmwf")
 
-print("Running AshDisperse")
-now = datetime.utcnow()
-run_start = now.strftime("%Y%m%d%H%M")
 
-parser = argparse.ArgumentParser()
-parser.add_argument("--parameters", "-p", type=str, help="Parameters file name.")
-parser.add_argument("--met_source", "-m", type=str,
-                    choices=['interface', 'gfs', 'ecmwf', 'local'], help="Source of met data.")
-parser.add_argument("-d", "--met_datetime", type=str, help="Date-time string for met data, in format yyyy-mm-dd hh:mm")
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="ashdisperse",
+        description="Run AshDisperse: the ash load (and other fields) of a steady eruption.",
+        epilog="Without --parameters the parameters are asked for; without --met-source "
+               "the met data are.")
+    p.add_argument("-p", "--parameters", type=pathlib.Path, metavar="FILE",
+                   help="parameters file (TOML)")
+    m = p.add_argument_group("met data")
+    m.add_argument("-m", "--met-source", "--met_source", dest="met_source", choices=MET_SOURCES,
+                   default="interface", metavar="SOURCE",
+                   help="where the met data come from: interface (prompts; the default), "
+                        "local (a NetCDF file), gfs or ecmwf")
+    m.add_argument("-d", "--met-datetime", "--met_datetime", dest="met_datetime",
+                   metavar="'YYYY-MM-DD HH:MM'", help="time of the met data (all but interface)")
+    m.add_argument("-f", "--met-file", dest="met_file", type=pathlib.Path, metavar="FILE",
+                   help="NetCDF met file (local: required; ecmwf: where ERA5 is downloaded)")
+    s = p.add_argument_group("solver")
+    s.add_argument("--min-load", type=float, metavar="KG_M2",
+                   help="refine each grain class's grid until the total load is resolved to "
+                        "this contour (resolve_load) instead of solving once")
+    s.add_argument("--load-error", type=float, metavar="KG_M2",
+                   help="acceptable load error with --min-load (default min-load/10)")
+    s.add_argument("--threads", type=int, metavar="N", help="number of threads (default: all CPUs)")
+    s.add_argument("--threading-layer", choices=("tbb", "omp", "workqueue"),
+                   help="numba threading layer (default tbb, or NUMBA_THREADING_LAYER)")
+    o = p.add_argument_group("output")
+    o.add_argument("-o", "--out", type=pathlib.Path, default=pathlib.Path("."), metavar="DIR",
+                   help="output directory (default: the current one)")
+    o.add_argument("--name", help="file name stem (default AshDisperse_<source name>_..._<run time>)")
+    o.add_argument("--plots", choices=("none", "total", "each", "all"), default="all",
+                   help="ash-load maps: of the total, of each grain class, or both (default all)")
+    o.add_argument("--basemap", action="store_true", help="draw the maps on OpenTopoMap tiles")
+    o.add_argument("--vmin", type=float, metavar="KG_M2", help="lowest contour of the maps")
+    o.add_argument("--geotiff", action="store_true", help="write the total ash load as a GeoTIFF")
+    o.add_argument("--threshold", type=float, metavar="KG_M2",
+                   help="GeoTIFF: leave out (nodata) loads below this")
+    o.add_argument("--save-result", action="store_true",
+                   help="write the result as NetCDF (reload with ashdisperse.load_result)")
+    o.add_argument("--no-timer", dest="timer", action="store_false", help="do not print solve times")
+    return p
 
-args = parser.parse_args()
 
-if args.met_source in {'gfs', 'ecmwf'} and args.met_datetime is None:
-    parser.error("met_datetime is required when met_source is {}".format(args.met_source))
+def _check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    if args.parameters is not None and not args.parameters.is_file():
+        parser.error(f"parameters file {args.parameters} does not exist")
+    if args.met_source != "interface" and args.met_datetime is None:
+        parser.error(f"--met-datetime is required with --met-source {args.met_source}")
+    if args.met_source == "local" and args.met_file is None:
+        parser.error("--met-file is required with --met-source local")
+    if args.met_source == "local" and not args.met_file.is_file():
+        parser.error(f"met file {args.met_file} does not exist")
+    if args.met_datetime is not None:
+        from ashdisperse.utilities import string_to_datetime
+        try:
+            string_to_datetime(args.met_datetime)
+        except ValueError as e:
+            parser.error(str(e))
+    if args.load_error is not None and args.min_load is None:
+        parser.error("--load-error needs --min-load")
+    for name in ("min_load", "load_error", "vmin", "threshold"):
+        v = getattr(args, name)
+        if v is not None and v <= 0:
+            parser.error(f"--{name.replace('_', '-')} must be > 0")
+    if args.threads is not None and args.threads < 1:
+        parser.error("--threads must be >= 1")
 
-if args.parameters is not None:
-    params_file = pathlib.Path(args.parameters)
-    if not params_file.exists():
-        raise FileExistsError('Parameters file {} does not exist'.format(params_file))
-    if not params_file.is_file():
-        raise FileNotFoundError('Input parameters {} is not a file'.format(args.parameters))
 
-    params = load_parameters(params_file)
-else:
-    params = set_parameters()
+def main(argv: list[str] | None = None) -> int:
+    parser = _parser()
+    args = parser.parse_args(argv)
+    _check(parser, args)
 
-if args.met_source is not None:
-    met_source = args.met_source
-    met_datetime = args.met_datetime
-    met_datetime_str = met_datetime.replace('-','').replace(':','').replace(' ','')
+    import matplotlib
+    matplotlib.use("Agg")           # files only: never block on a window
+    import matplotlib.pyplot as plt
 
-    met = set_met(params, source=met_source, datetime=met_datetime)
+    import ashdisperse as ad
+    from ashdisperse import config
 
-    save_name = 'AshDisperse_{name}_{met_source}_{met_date}_{run_start}'.format(name=params.source.name, 
-                                                                            met_source=met_source,
-                                                                            met_date=met_datetime_str,
-                                                                            run_start=run_start)
-else:
-    met = set_met(params)
-    save_name = 'AshDisperse_{name}_{run_start}'.format(name=params.source.name, run_start=run_start)
+    print("Running AshDisperse")
+    run_start = datetime.now(timezone.utc).strftime("%Y%m%d%H%M")
 
-set_threading_layer(thread_layer='tbb')
-set_default_threads()
-result = solve(params, met, timer=True)
+    if args.threading_layer is not None:
+        config.set_threading_layer(args.threading_layer)
+    if args.threads is not None:
+        config.set_num_threads(args.threads)
+    else:
+        config.set_default_threads()
 
-for grain_i in range(0, params.grains.bins):
-    result.plot(grain=grain_i, vmin=1e-2, save=f"{save_name}_grain{grain_i}.png")
+    params = ad.load_parameters(args.parameters) if args.parameters is not None else ad.set_parameters()
+    met = ad.set_met(params, source=args.met_source, datetime=args.met_datetime,
+                     met_filename=None if args.met_file is None else str(args.met_file))
+
+    if args.name is not None:
+        stem = args.name
+    elif args.met_source == "interface":
+        stem = f"AshDisperse_{params.source.name}_{run_start}"
+    else:
+        met_date = args.met_datetime.replace("-", "").replace(":", "").replace(" ", "")
+        stem = f"AshDisperse_{params.source.name}_{args.met_source}_{met_date}_{run_start}"
+    args.out.mkdir(parents=True, exist_ok=True)
+    out = lambda suffix: str(args.out / f"{stem}{suffix}")   # noqa: E731
+
+    if args.min_load is not None:
+        result, _ = ad.resolve_load(params, met, args.min_load, error=args.load_error)
+    else:
+        result = ad.solve(params, met, timer=args.timer)
+
+    written = []
+    if args.save_result:
+        written.append(out(".nc"))
+        result.to_netcdf(written[-1])
+    if args.geotiff:
+        written.append(result.to_geotiff(out("_load.tif"), threshold=args.threshold))
+    kw = dict(vmin=args.vmin, basemap=args.basemap, show=False)
+    if args.plots in ("total", "all"):
+        written.append(out("_load.png"))
+        result.plot(save=written[-1], **kw)
+        plt.close("all")
+    if args.plots in ("each", "all"):
+        for g in range(result.grain_classes):
+            written.append(out(f"_load_grain{g}.png"))
+            result.plot(grain=g, save=written[-1], **kw)
+            plt.close("all")
+
+    for f in written:
+        print(f"  wrote {f}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

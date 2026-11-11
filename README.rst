@@ -21,6 +21,19 @@ AshDisperse and its dependencies can be installed from PyPI with pip::
 
     pip install ashdisperse
 
+Command line
+------------
+
+``ashdisperse`` (or ``python -m ashdisperse``) runs the model from a parameters
+file and met data and writes ash-load maps, and optionally a GeoTIFF and the
+result (NetCDF)::
+
+    ashdisperse -p hekla.toml -m local -f era5.nc -d "2024-05-01 12:00" \
+                -o out --geotiff --threshold 1e-3 --save-result
+
+Without ``-p`` the parameters, and without ``-m`` the met data, are asked
+for.  ``ashdisperse --help`` lists the options.
+
 Jupyter notebook example
 ------------------------
 

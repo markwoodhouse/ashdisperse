@@ -164,6 +164,15 @@ All notable changes to this project will be documented in this file.
   explicit arguments in place of `**kwargs`; `datetime` may be a datetime
   or "yyyy-mm-dd hh:mm".  A missing argument raises ValueError (was
   RuntimeError), as does an unknown source.
+- The command line is rewritten (`ashdisperse/__main__.py`, now also the
+  `ashdisperse` command): `main(argv)`, options `--met-file` (so
+  `-m local` works), `--out`, `--name`, `--plots none|total|each|all`
+  (the total load was not drawn), `--basemap`, `--vmin`, `--geotiff`,
+  `--threshold`, `--save-result`, `--min-load`/`--load-error`
+  (`resolve_load`), `--threads`, `--threading-layer` and `--no-timer`;
+  dashed option names (the underscore forms still work).  Figures are
+  saved, not shown, so a run no longer stops at each one; argument errors
+  are reported by argparse, and `--help` no longer starts a run.
 - `AshDisperseResult` is rewritten (`ashdisperse/core/results.py`,
   `fields.py`, `plotting.py`, `gis.py`; 2860 lines to 1600), and its
   API is new.  Every field is evaluated exactly from each grain class's

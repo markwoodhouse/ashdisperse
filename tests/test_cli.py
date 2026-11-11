@@ -1,0 +1,49 @@
+"""Tests of the command line (python -m ashdisperse, ashdisperse)."""
+import os
+
+import pytest
+
+import ashdisperse as ad
+from ashdisperse.__main__ import main
+from test_met import ERA5_HEKLA, _hekla
+
+
+@pytest.mark.parametrize("argv, message", [
+    (["-p", "missing.toml"], "does not exist"),
+    (["-m", "gfs"], "--met-datetime is required"),
+    (["-m", "local", "-d", "2026-01-01 12:00"], "--met-file is required"),
+    (["-m", "gfs", "-d", "1 Jan 2026"], "not a valid datetime"),
+    (["--load-error", "0.1"], "--load-error needs --min-load"),
+    (["--min-load", "0"], "--min-load must be > 0"),
+    (["--threads", "0"], "--threads must be >= 1"),
+    (["-m", "era5"], "invalid choice"),
+])
+def test_argument_errors(argv, message, capsys):
+    with pytest.raises(SystemExit) as e:
+        main(argv)
+    assert e.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+def test_help_prints_only_help(capsys):
+    with pytest.raises(SystemExit) as e:
+        main(["--help"])
+    assert e.value.code == 0
+    out = capsys.readouterr().out
+    assert out.startswith("usage: ashdisperse") and "Running AshDisperse" not in out
+
+
+@pytest.mark.skipif(not os.path.isfile(ERA5_HEKLA), reason="local ERA5 file not available")
+def test_run_writes_the_outputs(tmp_path, capsys):
+    pfile = tmp_path / "hekla.toml"
+    ad.save_parameters(_hekla(), str(pfile))
+    out = tmp_path / "out"
+    rc = main(["-p", str(pfile), "-m", "local", "-f", ERA5_HEKLA, "-d", "2026-01-01 12:00",
+               "-o", str(out), "--name", "run", "--geotiff", "--threshold", "1e-3",
+               "--save-result", "--threads", "2", "--no-timer"])
+    assert rc == 0
+    names = sorted(f.name for f in out.iterdir())
+    assert names == ["run.nc", "run_load.png", "run_load.tif", "run_load_grain0.png"]
+    back = ad.load_result(str(out / "run.nc"))
+    assert back.params.source.name == "Hekla"
+    assert "wrote" in capsys.readouterr().out
