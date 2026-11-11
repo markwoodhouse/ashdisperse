@@ -469,23 +469,23 @@ class AshDisperseResult:
         """
         da = xa.load_dataset(filename)
 
-        if da.version != __version__:
-            warnings.formatwarning = compat_warning
-            warnings.warn(f"Loading AshDisperse results from version {da.version}. Current version is {__version__}. \n There may be incompatibilities.\n")
+        # files of the Fortran code have the format of this version
+        if da.version != __version__ and not str(da.version).startswith("fortran-"):
+            warnings.warn(f"Loading AshDisperse results from version {da.version}. Current version is "
+                          f"{__version__}: there may be incompatibilities.", stacklevel=2)
 
         if da.attrs.get("source_normalisation") != SOURCE_NORMALISATION:
             factors = legacy_normalisation_factors(
                 da.emission_lower, da.emission_upper, da.emission_profile, da.PlumeHeight
             )
             if np.any(np.abs(factors - 1.0) > 1e-12):
-                warnings.formatwarning = compat_warning
                 warnings.warn(
                     f"{filename} was computed before the source profile was "
                     "normalised per unit z/H: for emission profiles with lower > 0, "
                     "upper < PlumeHeight or a uniform profile its concentrations are "
                     "too small.  Multiply grain class j by "
                     f"{np.array2string(factors, precision=6)}[j] to correct "
-                    "(legacy_normalisation_factors).\n"
+                    "(legacy_normalisation_factors).", stacklevel=2
                 )
 
         p = Parameters()
@@ -494,11 +494,10 @@ class AshDisperseResult:
         else:
             # files written before the full [solver] section was saved: only
             # the domain, resolution and tolerance were recorded
-            warnings.formatwarning = compat_warning
             warnings.warn(
                 f"{filename} records only the solver's domain, resolution and "
                 "epsilon; its other solver settings (fft_tol, met_fit_tol, "
-                "element_factor, ...) are unknown and shown as the defaults.\n"
+                "element_factor, ...) are unknown and shown as the defaults.", stacklevel=2
             )
             p.solver = SolverParameters(
                 domX=da.domX,

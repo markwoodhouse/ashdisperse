@@ -748,14 +748,6 @@ def estimate_dispersal_distance(params, met) -> np.typing.NDArray:
     return dispersal_distance
 
 
-def dispersal_distance_vs_grain_sizes(params, met) -> np.typing.NDArray:
-    
-    for j, dd in enumerate(params.grains.diameter):
-        params.grains.diameter[0] = dd
-        dispersal_distance = ad.estimate_dispersal_distance(params, met)
-        dist[j] = np.amax(dispersal_distance)
-
-
 def set_model_parameters(params, met, square=False):
 
     xScale = np.zeros((params.grains.bins))
@@ -974,7 +966,7 @@ def _get_gfs_met(latitude, longitude, met_datetime):
     gfs_data = ncss.get_data(query)
     gfs_data = xr.open_dataset(NetCDF4DataStore(gfs_data))
     met_set = met.MetData()
-    met_set = met.gfs_to_Met(met_set, gfs_data)
+    met_set = met.gfs_to_Met(met_set, gfs_data, latitude, longitude)
     return met_set
 
 

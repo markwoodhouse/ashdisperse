@@ -14,6 +14,34 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- Met data read from radiosondes (`read_wyoming_radiosonde`,
+  `read_wyoming_legacy_radiosonde`) or the met repository
+  (`load_met_from_repodf`) kept the source "standardAtmos", so their
+  temperature, pressure and density were ignored for the standard
+  atmosphere's (air density 1.21 kg/m^3 at the ground for a profile of
+  0.5), and with them the settling speeds.  `MetData` now uses the
+  profiles whenever they are set (`has_profiles()`), whatever the source,
+  and the standard atmosphere otherwise; an unrecognised source gave an
+  air density of 0.  Every reader sorts its profile by height and drops
+  incomplete levels.
+- GFS met: `gfs_to_Met` (forecasts) and `gfs_archive_to_Met` failed with
+  a NameError (undefined `z`, `u`, `v`, `temp`, `pres`, `Ra`).
+  `gfs_to_Met(met, data, latitude, longitude)` now interpolates the
+  queried box bilinearly to the source and converts geopotential heights
+  to heights; densities are p / (R T) for dry air (R = 287.047 J/kg/K).
+- `save_met` / `load_met`: standard-atmosphere files could not be read
+  (`load_met` looked for `Z`, `U`, `V`; `save_met` wrote `z_data`, ...),
+  and "GFS Archive" met was not saved at all.  Every source is now saved
+  whole; older files still load.
+- UTM zone (`SourceParameters.utm_from_latlon`,
+  `latlon_point_to_utm_code`, `mapping.latlon_to_utm_epsg`, and the
+  Fortran code): `round((183 + lon)/6)` rounds halves to even, so on some
+  zone boundaries (e.g. 168 W) it gave the zone to the west, and the
+  equator was south.  Now zone 1 + floor((lon + 180)/6) (mod 60), north
+  for latitude >= 0.
+- `load_result` set `warnings.formatwarning` for the rest of the session,
+  and warned of incompatibility for every Fortran result file (whose
+  format is that of this version).
 - `solve` and `refine` changed the parameters they were given (the met and
   model scales and the Kappa_v profile were written into them); they now
   work on a copy, and `result.params` holds what the solve set.
@@ -231,6 +259,8 @@ All notable changes to this project will be documented in this file.
   lower = upper divided by zero).
 
 ### Removed
+- `interface.dispersal_distance_vs_grain_sizes` (it could not run) and
+  the unused `met._near_lat_lon`, `met._interp_latlon`.
 - `ashdisperse.solver.ade_ft_system`: `solve` and `refine` share one path,
   `ade_ft_refine` (with no old solution, or `full=True`, every mode is
   solved).

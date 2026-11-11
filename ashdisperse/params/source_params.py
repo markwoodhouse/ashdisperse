@@ -55,8 +55,9 @@ class SourceParameters:
         return 1
 
     def utm_from_latlon(self):
-        offset = int(np.round((183+self.longitude)/6.0))
-        self.utmcode = int(32600+offset) if (self.latitude > 0) else int(32700+offset)
+        # UTM zone 1 + floor((lon + 180) / 6) (mod 60); the equator is north
+        zone = int(np.floor((self.longitude + 180.0) / 6.0)) % 60 + 1
+        self.utmcode = int(32600 + zone) if (self.latitude >= 0) else int(32700 + zone)
         return
 
     def from_values(self,

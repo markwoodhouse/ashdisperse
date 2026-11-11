@@ -84,12 +84,21 @@ class MetData:
         self.z_data = z
         self.wind_U_data = u
         self.wind_V_data = v
-            
+
+    def has_profiles(self):
+        """True when temperature, pressure and density profiles are set at
+        the heights z_data: they are used, whatever the source; otherwise
+        temperature, pressure and density are those of the standard
+        atmosphere."""
+        n = self.z_data.size
+        return (n > 0 and self.temperature_data.size == n
+                and self.pressure_data.size == n and self.density_data.size == n)
+
 
     def temperature_array(self, z):
-        if self.source in ["netCDF", "GFS", "GFS Archive"]:
+        if self.has_profiles():
             temperature = interp_ex_array(z, self.z_data, self.temperature_data)
-        if self.source == "standardAtmos":
+        else:
             temperature = SA_Temperature_array(
                 z,
                 self.surface_temperature,
@@ -101,9 +110,9 @@ class MetData:
         return temperature
 
     def temperature_value(self, z):
-        if self.source in ["netCDF", "GFS", "GFS Archive"]:
+        if self.has_profiles():
             temperature = interp_ex_value(z, self.z_data, self.temperature_data)
-        if self.source == "standardAtmos":
+        else:
             temperature = SA_Temperature_value(
                 z,
                 self.surface_temperature,
@@ -115,9 +124,9 @@ class MetData:
         return temperature
 
     def pressure_array(self, z):
-        if self.source in ["netCDF", "GFS", "GFS Archive"]:
+        if self.has_profiles():
             pressure = interp_ex_array(z, self.z_data, self.pressure_data)
-        elif self.source == "standardAtmos":
+        else:
             pressure = SA_Pressure_array(
                 z,
                 self.surface_temperature,
@@ -132,9 +141,9 @@ class MetData:
         return pressure
 
     def pressure_value(self, z):
-        if self.source in ["netCDF", "GFS", "GFS Archive"]:
+        if self.has_profiles():
             pressure = interp_ex_value(z, self.z_data, self.pressure_data)
-        elif self.source == "standardAtmos":
+        else:
             pressure = SA_Pressure_value(
                 z,
                 self.surface_temperature,
@@ -149,9 +158,9 @@ class MetData:
         return pressure
 
     def density_array(self, z):
-        if self.source in ["netCDF", "GFS", "GFS Archive"]:
+        if self.has_profiles():
             density = interp_ex_array(z, self.z_data, self.density_data)
-        elif self.source == "standardAtmos":
+        else:
             density = SA_Density_array(
                 z,
                 self.surface_temperature,
@@ -166,9 +175,9 @@ class MetData:
         return density
 
     def density_value(self, z):
-        if self.source in ["netCDF", "GFS", "GFS Archive"]:
+        if self.has_profiles():
             density = interp_ex_value(z, self.z_data, self.density_data)
-        elif self.source == "standardAtmos":
+        else:
             density = SA_Density_value(
                 z,
                 self.surface_temperature,
@@ -436,94 +445,76 @@ class MetData:
 MetData_type = MetData.class_type.instance_type
 
 
+R_DRY_AIR = 287.047   # J/kg/K, gas constant of dry air (density = p / (R T))
+
+
+def _set_profiles(met, source, z, u, v, temperature, pressure, density=None):
+    """Set met's profiles, sorted by height (the interpolation needs z
+    increasing), without levels where any value is missing; density from
+    the ideal-gas law for dry air when not given.  Returns met."""
+    z, u, v, temperature, pressure = (np.asarray(a, dtype=np.float64).ravel()
+                                      for a in (z, u, v, temperature, pressure))
+    if density is None:
+        density = pressure / (R_DRY_AIR * temperature)
+    density = np.asarray(density, dtype=np.float64).ravel()
+    cols = np.vstack((z, u, v, temperature, pressure, density))
+    cols = cols[:, np.all(np.isfinite(cols), axis=0)]
+    cols = cols[:, np.argsort(cols[0], kind="stable")]
+    if cols.shape[1] < 2:
+        raise ValueError(f"{source} met data: fewer than two complete levels")
+    met.set_zuv_data(*(np.ascontiguousarray(c) for c in cols[:3]))
+    met.temperature_data = np.ascontiguousarray(cols[3])
+    met.pressure_data = np.ascontiguousarray(cols[4])
+    met.density_data = np.ascontiguousarray(cols[5])
+    met.source = source
+    return met
+
+
+_SA_KEYS = ("surface_temperature", "surface_pressure", "lapse_tropos", "lapse_stratos",
+            "height_tropos", "height_stratos", "Ra", "g")
+_PROFILE_KEYS = ("z_data", "wind_U_data", "wind_V_data", "temperature_data",
+                 "pressure_data", "density_data")
+
+
 def save_met(met: MetData, file="meteorology.npz") -> None:
+    """Save met data (any source) to an .npz file; load_met reads it."""
     if os.path.exists(file):
         print(
             "WARNING: {outname} ".format(outname=file)
             + "already exists and will be replaced"
         )
-
-    if met.source == "standardAtmos":
-        np.savez(
-            file,
-            source=met.source,
-            surface_temperature=met.surface_temperature,
-            surface_pressure=met.surface_pressure,
-            lapse_tropos=met.lapse_tropos,
-            lapse_stratos=met.lapse_stratos,
-            height_tropos=met.height_tropos,
-            height_stratos=met.height_stratos,
-            Ra=met.Ra,
-            g=met.g,
-            z_data=met.z_data,
-            wind_U_data=met.wind_U_data,
-            wind_V_data=met.wind_V_data,
-        )
-    elif met.source in ["netCDF", "GFS"]:
-        np.savez(
-            file,
-            source=met.source,
-            Ra=met.Ra,
-            g=met.g,
-            z_data=met.z_data,
-            wind_U_data=met.wind_U_data,
-            wind_V_data=met.wind_V_data,
-            temperature_data=met.temperature_data,
-            pressure_data=met.pressure_data,
-            density_data=met.density_data,
-        )
+    np.savez(file, source=met.source,
+             **{k: getattr(met, k) for k in _SA_KEYS + _PROFILE_KEYS})
 
 
 def load_met(met_file: str) -> MetData:
-
+    """Met data from a save_met file (also those written before the
+    profiles were saved for every source)."""
     if not os.path.exists(met_file):
         raise IOError("AshDisperse meteorological file {} not found".format(met_file))
 
-    met = MetData()
     data = np.load(met_file)
-
-    if str(data["source"]) == "standardAtmos":
-        met = MetData(
-            source="standardAtmos",
-            surface_temperature=np.float64(data["surface_temperature"]),
-            surface_pressure=np.float64(data["surface_pressure"]),
-            lapse_tropos=np.float64(data["lapse_tropos"]),
-            lapse_stratos=np.float64(data["lapse_stratos"]),
-            height_tropos=np.float64(data["height_tropos"]),
-            height_stratos=np.float64(data["height_stratos"]),
-            Ra=np.float64(data["Ra"]),
-            g=np.float64(data["g"]),
-        )
-        met.set_zuv_data(data["Z"], data["U"], data["V"])
-    elif str(data["source"]) in ["netCDF", "GFS"]:
-        met = MetData(
-            source="netCDF", Ra=np.float64(data["Ra"]), g=np.float64(data["g"])
-        )
-        met.z_data = data["z_data"]
-        met.wind_U_data = data["wind_U_data"]
-        met.wind_V_data = data["wind_V_data"]
-        met.temperature_data = data["temperature_data"]
-        met.pressure_data = data["pressure_data"]
-        met.density_data = data["density_data"]
-
+    keys = set(data.files)
+    met = MetData(source=str(data["source"]),
+                  **{k: np.float64(data[k]) for k in _SA_KEYS if k in keys})
+    old_names = {"z_data": "Z", "wind_U_data": "U", "wind_V_data": "V"}   # older files
+    for k in _PROFILE_KEYS:
+        name = k if k in keys else old_names.get(k)
+        if name in keys:
+            setattr(met, k, np.ascontiguousarray(data[name], dtype=np.float64))
+    if met.z_data.size == 0:
+        raise ValueError(f"{met_file} holds no wind profile")
     return met
+
 
 def load_met_from_repodf(met_dataset: pd.DataFrame, indx: int) -> MetData:
 
     if indx not in met_dataset.index:
         raise ValueError(f"index must be in met_dataset")
-    
-    met_data = met_dataset.iloc[indx]
 
-    met = MetData()
-    met.z_data = met_data['altitude']
-    met.wind_U_data = met_data["wind_u"]
-    met.wind_V_data = met_data["wind_v"]
-    met.temperature_data = met_data["temperature"]
-    met.pressure_data = met_data["pressure"]
-    met.density_data = met_data["density"]
-
-    return met
+    d = met_dataset.iloc[indx]
+    return _set_profiles(MetData(), "repository", d["altitude"], d["wind_u"], d["wind_v"],
+                         d["temperature"], d["pressure"], d["density"])
 
 def read_wyoming_legacy_radiosonde(fname: str) -> MetData:
     if not os.path.exists(fname):
@@ -546,14 +537,9 @@ def read_wyoming_legacy_radiosonde(fname: str) -> MetData:
     met_data['pressure'] = rs.apply(lambda row: row['PRES'].to('Pa').magnitude, axis=1).values
     met_data['density'] = rs.apply(lambda row: row['RHO'].to('kg/m**3').magnitude, axis=1).values
 
-    met = MetData()
-    met.z_data = met_data['altitude'].astype('float64')
-    met.wind_U_data = met_data["wind_u"].astype('float64')
-    met.wind_V_data = met_data["wind_v"].astype('float64')
-    met.temperature_data = met_data["temperature"].astype('float64')
-    met.pressure_data = met_data["pressure"].astype('float64')
-    met.density_data = met_data["density"].astype('float64')
-    return met
+    return _set_profiles(MetData(), "radiosonde", met_data["altitude"], met_data["wind_u"],
+                         met_data["wind_v"], met_data["temperature"], met_data["pressure"],
+                         met_data["density"])
 
 def read_wyoming_radiosonde(fname: str) -> MetData:
     if not os.path.exists(fname):
@@ -581,160 +567,60 @@ def read_wyoming_radiosonde(fname: str) -> MetData:
     met_data['pressure'] = rs.apply(lambda row: row['pressure_hPa'].to('Pa').magnitude, axis=1).values
     met_data['density'] = rs.apply(lambda row: row['RHO'].to('kg/m**3').magnitude, axis=1).values
 
-    met = MetData()
-    met.z_data = met_data['altitude'].astype('float64')
-    met.wind_U_data = met_data["wind_u"].astype('float64')
-    met.wind_V_data = met_data["wind_v"].astype('float64')
-    met.temperature_data = met_data["temperature"].astype('float64')
-    met.pressure_data = met_data["pressure"].astype('float64')
-    met.density_data = met_data["density"].astype('float64')
-    return met
+    return _set_profiles(MetData(), "radiosonde", met_data["altitude"], met_data["wind_u"],
+                         met_data["wind_v"], met_data["temperature"], met_data["pressure"],
+                         met_data["density"])
 
 def netCDF_to_Met(met: MetData, netcdf_data: NetcdfMet) -> MetData:
-    N = len(netcdf_data.altitude)
-    met.z_data = np.empty((N), dtype=np.float64)
-    met.z_data[:N] = netcdf_data.altitude[:N]
-    met.wind_U_data = np.empty((N), dtype=np.float64)
-    met.wind_U_data[:N] = netcdf_data.wind_U[:N]
-    met.wind_V_data = np.empty((N), dtype=np.float64)
-    met.wind_V_data[:N] = netcdf_data.wind_V[:N]
-    met.temperature_data = np.empty((N), dtype=np.float64)
-    met.temperature_data[:N] = netcdf_data.temperature[:N]
-    met.pressure_data = np.empty((N), dtype=np.float64)
-    met.pressure_data[:N] = netcdf_data.pressure[:N]
-    met.density_data = np.empty((N), dtype=np.float64)
-    met.density_data[:N] = netcdf_data.density[:N]
-    met.source = "netCDF"
-    return met
+    return _set_profiles(met, "netCDF", netcdf_data.altitude, netcdf_data.wind_U,
+                         netcdf_data.wind_V, netcdf_data.temperature, netcdf_data.pressure,
+                         netcdf_data.density)
 
 
 def MetProfile_to_Met(met: MetData, profile: MetProfile) -> MetData:
-    N = len(profile.altitude)
-    met.z_data = np.empty((N), dtype=np.float64)
-    met.z_data[:N] = profile.altitude[:N]
-    met.wind_U_data = np.empty((N), dtype=np.float64)
-    met.wind_U_data[:N] = profile.wind_U[:N]
-    met.wind_V_data = np.empty((N), dtype=np.float64)
-    met.wind_V_data[:N] = profile.wind_V[:N]
-    met.temperature_data = np.empty((N), dtype=np.float64)
-    met.temperature_data[:N] = profile.temperature[:N]
-    met.pressure_data = np.empty((N), dtype=np.float64)
-    met.pressure_data[:N] = profile.pressure[:N]
-    met.density_data = np.empty((N), dtype=np.float64)
-    met.density_data[:N] = profile.density[:N]
-    met.source = "netCDF"
-    return met
+    return _set_profiles(met, "netCDF", profile.altitude, profile.wind_U, profile.wind_V,
+                         profile.temperature, profile.pressure, profile.density)
 
 
-def gfs_to_Met(met: MetData, gfs_data: xr.Dataset) -> MetData:
-
-    gfs_data['Geopotential'] = (gfs_data['Geopotential_height_isobaric']*units.units(gfs_data['Geopotential_height_isobaric'].units) 
-                                * 9.80665*units.units('m/s/s') )
-
-    gfs_data['Altitude'] = metcalc.geopotential_to_height(gfs_data['Geopotential'])
-
-    N = gfs_data['isobaric'].size
-
-    met.z_data = np.empty((N), dtype=np.float64)
-    met.z_data[:N] = np.flipud(z[:])
-    # met.z_data[:N] = np.flipud(z[:].data.flatten())
-    
-    met.wind_U_data = np.empty((N), dtype=np.float64)
-    met.wind_U_data[:N] = np.flipud(u[:])
-    # met.wind_U_data[:N] = np.flipud(u[:].data.flatten())
-    
-    met.wind_V_data = np.empty((N), dtype=np.float64)
-    met.wind_V_data[:N] = np.flipud(v[:])
-    # met.wind_V_data[:N] = np.flipud(v[:].data.flatten())
-    
-    met.temperature_data = np.empty((N), dtype=np.float64)
-    met.temperature_data[:N] = np.flipud(temp[:])
-    # met.temperature_data[:N] = np.flipud(temp[:].data.flatten())
-    
-    met.pressure_data = np.empty((N), dtype=np.float64)
-    met.pressure_data[:N] = np.flipud(pres[:])
-    # met.pressure_data[:N] = np.flipud(pres[:].data.flatten())
-    
-    met.density_data = np.empty((N), dtype=np.float64)
-
-    met.density_data[:N] = met.pressure_data[:N] / Ra / met.temperature_data[:N]
-    # met.density_data[:N] = met.pressure_data[:N] / Ra / met.temperature_data[:N]
-    
-    met.source = "GFS"
-    return met
+def _isobaric_dim(da: xr.DataArray) -> str:
+    dims = [d for d in da.dims if d.startswith("isobaric")]
+    if len(dims) != 1:
+        raise ValueError(f"GFS variable {da.name} has no single isobaric dimension: {da.dims}")
+    return dims[0]
 
 
+def gfs_to_Met(met: MetData, gfs_data: xr.Dataset, latitude: float, longitude: float) -> MetData:
+    """Met profile at (latitude, longitude) from a GFS isobaric subset (the
+    NCSS query of interface._get_gfs_met): bilinear in latitude and
+    longitude, geometric heights from the geopotential heights."""
+    names = {"T": "Temperature_isobaric", "Z": "Geopotential_height_isobaric",
+             "u": "u-component_of_wind_isobaric", "v": "v-component_of_wind_isobaric"}
+    lon = longitude % 360.0 if float(gfs_data["longitude"].min()) >= 0.0 else longitude
+    point = {}
+    for key, name in names.items():
+        da = gfs_data[name]
+        for d in [d for d in da.dims if d not in ("latitude", "longitude") and not d.startswith("isobaric")]:
+            da = da.isel({d: 0})                          # the one time asked for
+        for c, x in (("latitude", latitude), ("longitude", lon)):
+            da = da.isel({c: 0}) if da.sizes[c] == 1 else da.interp({c: x})
+        point[key] = da
+    lev = _isobaric_dim(point["T"])
+    for key in ("Z", "u", "v"):
+        if _isobaric_dim(point[key]) != lev:
+            point[key] = point[key].rename({_isobaric_dim(point[key]): lev}).interp({lev: point["T"][lev]})
+    p_units = str(point["T"][lev].attrs.get("units", "Pa"))
+    pressure = (point["T"][lev].values * units.units(p_units)).to("Pa").magnitude
+    z_units = str(gfs_data[names["Z"]].attrs.get("units", "m"))
+    geopotential = (point["Z"].values * units.units(z_units)) * 9.80665 * units.units("m/s/s")
+    altitude = metcalc.geopotential_to_height(geopotential).to("m").magnitude
+    return _set_profiles(met, "GFS", altitude, point["u"].values, point["v"].values,
+                         point["T"].values, pressure)
 
 
 def gfs_archive_to_Met(met: MetData, gfs_data: pd.DataFrame):
-    z = gfs_data.altitude.values
-    temp = gfs_data.temperature.values
-    u = gfs_data.wind_U.values
-    v = gfs_data.wind_V.values
-    pres = gfs_data.pressure.values
-
-    N = gfs_data.pressure.size
-
-    met.z_data = np.empty((N), dtype=np.float64)
-    met.z_data[:N] = z[:]
-
-    met.wind_U_data = np.empty((N), dtype=np.float64)
-    met.wind_U_data[:N] = u[:]
-
-    met.wind_V_data = np.empty((N), dtype=np.float64)
-    met.wind_V_data[:N] = v[:]
-
-    met.temperature_data = np.empty((N), dtype=np.float64)
-    met.temperature_data[:N] = temp[:]
-
-    met.pressure_data = np.empty((N), dtype=np.float64)
-    met.pressure_data[:N] = pres[:]
-
-    met.density_data = np.empty((N), dtype=np.float64)
-    met.density_data[:N] = met.pressure_data[:N] / Ra / met.temperature_data[:N]
-
-    met.source = "GFS Archive"
-    return met
-
-
-def _near_lat_lon(target_lat: float, target_lon, lats, lons):
-
-    lat_i_near = np.abs(lats - target_lat).argmin()
-    lon_i_near = np.abs(lons - target_lon).argmin()
-
-    if target_lat in lats:
-        lat_i0 = lat_i_near
-        lat_i1 = lat_i_near  # won't need this
-    else:
-        lat_i0 = lat_i_near if lat_i_near < target_lat else lat_i_near + 1
-        lat_i1 = lat_i0 - 1
-    if target_lon in lons:
-        lon_i0 = lon_i_near
-        lon_i1 = lon_i_near  # won't need this
-    else:
-        lon_i0 = lon_i_near if lon_i_near < target_lon else lon_i_near - 1
-        lon_i1 = lon_i0 + 1
-
-    return lat_i0, lat_i1, lon_i0, lon_i1
-
-
-def _interp_latlon(target_lat, target_lon, data, lats, lons):
-
-    lat_i0, lat_i1, lon_i0, lon_i1 = _near_lat_lon(target_lat, target_lon, lats, lons)
-
-    d_lat = target_lat - lats[lat_i0]
-    d_lon = target_lon - lons[lon_i0]
-
-    data_00 = data[0, :, lat_i0, lon_i0]
-    data_01 = data[0, :, lat_i1, lon_i0]
-    data_10 = data[0, :, lat_i0, lon_i1]
-    data_11 = data[0, :, lat_i1, lon_i1]
-
-    data_i0 = data_00 + d_lon * (data_10 - data_00)
-    data_i1 = data_01 + d_lon * (data_11 - data_01)
-    data_ij = data_i0 + d_lat * (data_i1 - data_i0)
-
-    return data_ij
+    return _set_profiles(met, "GFS Archive", gfs_data.altitude.values, gfs_data.wind_U.values,
+                         gfs_data.wind_V.values, gfs_data.temperature.values,
+                         gfs_data.pressure.values)
 
 
 def wind_scale(max_speed):

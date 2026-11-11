@@ -22,9 +22,12 @@ from ..utilities import nice_round_down
 from .epsg_defs import webmerc, wgs84
 
 
+from ..utilities.geo import latlon_point_to_utm_code
+
+
 def latlon_to_utm_epsg(lat, lon):
-    offset = int(round((183+lon)/6.0))
-    return 32600+offset if (lat > 0) else 32700+offset
+    """EPSG code of the UTM zone of (lat, lon) (utilities.latlon_point_to_utm_code)."""
+    return latlon_point_to_utm_code(lat, lon)
 
 def expand_axes(ax,abs_x=0,abs_y=0):
     x0, x1, y0, y1 = ax.axis()
