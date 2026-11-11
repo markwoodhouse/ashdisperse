@@ -18,15 +18,6 @@ Example:
     result.plot(vmin=1e-4)
     result.to_geotiff("AshLoad.tif", threshold=1e-4)
 """
-import os
-
-os.environ["OMP_NUM_THREADS"] = "1"
-os.environ["OPENBLAS_NUM_THREADS"] = "1"
-os.environ["MKL_NUM_THREADS"] = "1"
-os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
-os.environ["NUMEXPR_NUM_THREADS"] = "1"
-os.environ["OMP_SCHEDULE"] = "dynamic"
-
 import time
 import warnings
 
@@ -34,17 +25,17 @@ import numpy as np
 from numba import parallel_chunksize
 from scipy.fft import ifft2, irfft2
 
-from .config import (get_chunk_size, get_max_threads, get_num_threads,
-                     set_default_threads, set_num_threads)
+from .config import get_chunk_size
+from .config.config import ensure_threads
 from .containers import ChebContainer, VelocityContainer
 from .core import AshDisperseResult
 from .interface import (set_met, set_met_parameters, set_model_parameters,
                         set_parameters)
 from .met.diffusivity import apply_Kappa_v_model
+from .params import copy_parameters
 from .solver import ade_ft_refine, source_xy_dimless
 from .spectral import grid_freq
 
-set_default_threads()
 
 
 class SolverConvergenceWarning(UserWarning):
@@ -145,7 +136,8 @@ def solve(parameters, met_data, timer=False, square_grid=False):
 
     Args:
         parameters (Parameters): A set of parameters contained in a Parameters
-                                 object.
+                                 object (not changed: result.params holds
+                                 the scales the solve sets).
         met_data (MetData): Meteorological data contained in a MetData object.
         timer (bool, optional): Run a timer of stages of the solver;
                                 defaults to False.
@@ -159,21 +151,34 @@ def solve(parameters, met_data, timer=False, square_grid=False):
     return _solve(parameters, met_data, None, True, timer, square_grid)
 
 
-def refine(results, parameters, met_data, timer=False, full=False):
-    """Solve on the (finer) Fourier grid of parameters, reusing results.
+def refine(parameters, met_data, previous, full=False, timer=False):
+    """Solve on the (finer) Fourier grid of parameters, reusing previous.
 
-    Interior modes of results with |C0| >= fft_tol |C0(0, 0)| are copied, with their
-    convergence flags, unless full=True; the other modes are solved.  With
-    full=True the result equals solve(parameters, met_data).
+    Interior modes of previous (an AshDisperseResult) with
+    |C0| >= fft_tol |C0(0, 0)| are copied, with their convergence flags,
+    unless full=True; the other modes are solved.  With full=True the
+    result equals solve(parameters, met_data).  parameters are not changed.
+
+    The old order refine(previous, parameters, met_data) still works, with
+    a DeprecationWarning.
     """
-    return _solve(parameters, met_data, results, full, timer, False)
+    if isinstance(parameters, AshDisperseResult):
+        warnings.warn("refine(result, parameters, met_data) is deprecated: "
+                      "call refine(parameters, met_data, result).",
+                      DeprecationWarning, stacklevel=2)
+        parameters, met_data, previous = met_data, previous, parameters
+    if not isinstance(previous, AshDisperseResult):
+        raise TypeError(f"refine: previous must be an AshDisperseResult, not {type(previous).__name__}")
+    return _solve(parameters, met_data, previous, full, timer, False)
 
 
 def _solve(parameters, met_data, old, full, timer, square_grid):
     if timer:
         timer_start = time.time()
 
-    parameters = apply_Kappa_v_model(parameters, met_data)
+    ensure_threads()
+    # the caller's parameters are not changed: the result keeps its own
+    parameters = apply_Kappa_v_model(copy_parameters(parameters), met_data)
     parameters = set_met_parameters(parameters, met_data)
     parameters = set_model_parameters(parameters, met_data, square=square_grid)
     parameters.update()

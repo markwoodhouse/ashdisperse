@@ -224,7 +224,7 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
             q.solver.Nx_log2 = top
             q.solver.Ny_log2 = top
             q.solver.set_grain_N_log2(gN.astype(np.int64))
-            result = refine(result, q, met_data)
+            result = refine(q, met_data, result)
             p = q
             steps += 1
 

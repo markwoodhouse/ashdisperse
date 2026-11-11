@@ -642,61 +642,54 @@ def set_solver_parameters(params_set, printout=False):
     return params_set
 
 
-def set_met(params_set, source="interface", **kwargs):
+MET_SOURCES = ("interface", "local", "gfs", "ecmwf")
 
+
+def _as_datetime(value):
+    """A datetime from a datetime or a "yyyy-mm-dd hh:mm" string."""
+    if isinstance(value, datetime.datetime):
+        return value
+    if isinstance(value, str):
+        return string_to_datetime(value)
+    raise TypeError(f"datetime must be a datetime or a 'yyyy-mm-dd hh:mm' string, not {type(value).__name__}")
+
+
+def set_met(params_set, source="interface", datetime=None, met_filename=None, gui=False):
+    """Meteorological data (a MetData) at the source of params_set.
+
+    Args:
+        params_set: Parameters (the source latitude and longitude are used).
+        source: "interface" (interactive prompts; gui=True for a file
+            dialog), "local" (a NetCDF file, met_filename), "gfs" (the GFS
+            archive or forecast) or "ecmwf" (ERA5, downloaded to
+            met_filename, default ./MetData/era5_download.nc).
+        datetime: time of the met data, a datetime or "yyyy-mm-dd hh:mm";
+            required for every source but "interface".
+        met_filename: the NetCDF file ("local", required; "ecmwf").
+        gui: use a tkinter file dialog ("interface").
+
+    Raises:
+        ValueError: an unknown source, a missing datetime or met_filename,
+            or (for "local") a time or position outside the file.
+    """
+    if source not in MET_SOURCES:
+        raise ValueError(f"set_met: source must be one of {', '.join(map(repr, MET_SOURCES))}, not {source!r}")
     if source == "interface":
-        if "gui" in kwargs.keys():
-            gui = kwargs["gui"]
-        else:
-            gui = False
-        met_set = _set_met_interface(params_set, gui=gui)
-    elif source == "local":
-        if "met_filename" not in kwargs.keys():
-            raise RuntimeError(
-                "In met_set, 'met_filename' must be given if source='local'"
-            )
-        if "datetime" not in kwargs.keys():
-            raise RuntimeError(
-                "In met_set, 'datetime' must be given if source='local'"
-            )
-        met_datetime = kwargs["datetime"]
-        if isinstance(met_datetime, str):
-            met_datetime = string_to_datetime(met_datetime)
-        nc_data = _get_local_netcdf_met(kwargs["met_filename"])
+        return _set_met_interface(params_set, gui=gui)
+    if datetime is None:
+        raise ValueError(f"set_met: datetime must be given when source={source!r}")
+    met_datetime = _as_datetime(datetime)
+    lat, lon = params_set.source.latitude, params_set.source.longitude
+    if source == "local":
+        if met_filename is None:
+            raise ValueError("set_met: met_filename must be given when source='local'")
+        nc_data = _get_local_netcdf_met(met_filename)
         # raises ValueError if the location or time is outside the file
-        met_set = _extract_local_netcdf_met(
-            nc_data,
-            params_set.source.latitude,
-            params_set.source.longitude,
-            met_datetime,
-        )
-    elif source == "gfs":
-        if "datetime" not in kwargs.keys():
-            raise RuntimeError("In met_set, 'date' must be given if source='gfs'")
-        date = kwargs["datetime"]
-        met_datetime = string_to_datetime(date)
-        met_set = _get_gfs_met(
-            params_set.source.latitude, params_set.source.longitude, met_datetime
-        )
-    elif source == "ecmwf":
-        if "datetime" not in kwargs.keys():
-            raise RuntimeError("In met_set, 'date' must be given if source='ecmwf'")
-        date = kwargs["datetime"]
-        met_datetime = string_to_datetime(date)
-        if "met_filename" in kwargs.keys():
-            met_filename = kwargs["met_filename"]
-        else:
-            met_filename = "./MetData/era5_download.nc"
-        met_set = _get_ecmwf_met(
-            params_set.source.latitude,
-            params_set.source.longitude,
-            met_datetime,
-            met_filename=met_filename,
-        )
-
-    # params_set = _set_met_parameters(params_set, met_set)
-
-    return met_set
+        return _extract_local_netcdf_met(nc_data, lat, lon, met_datetime)
+    if source == "gfs":
+        return _get_gfs_met(lat, lon, met_datetime)
+    return _get_ecmwf_met(lat, lon, met_datetime,
+                          met_filename=met_filename or "./MetData/era5_download.nc")
 
 
 def set_met_parameters(params_set, met_set):

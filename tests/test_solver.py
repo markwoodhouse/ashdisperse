@@ -1,4 +1,5 @@
 """Integration tests for the spectral solver on a small, reproducible case."""
+import os
 import warnings
 
 import numpy as np
@@ -85,12 +86,12 @@ def test_refine(met):
     fresh = ad.solve(_params(Nx_log2=6, Ny_log2=6), met)
 
     # full=True recomputes every mode: identical to a fresh solve
-    full = ad.refine(coarse, _params(Nx_log2=6, Ny_log2=6), met, full=True)
+    full = ad.refine(_params(Nx_log2=6, Ny_log2=6), met, coarse, full=True)
     assert np.array_equal(full.C0_FT, fresh.C0_FT)
 
     # default: interior modes present on the coarse grid with |C0| >= fft_tol
     # are copied, everything else is solved afresh
-    r = ad.refine(coarse, _params(Nx_log2=6, Ny_log2=6), met)
+    r = ad.refine(_params(Nx_log2=6, Ny_log2=6), met, coarse)
     tol = coarse.params.solver.fft_tol
     old = coarse.C0_FT
     for k in range(old.shape[2]):
@@ -374,7 +375,7 @@ def test_unconverged_modes_flagged_and_warned(met, tmp_path):
 
     # refine keeps the flags of copied modes and sets those of new ones
     with pytest.warns(ad.SolverConvergenceWarning):
-        ref = ad.refine(r, _params(Nx_log2=6, Ny_log2=6, minN_log2=4, maxN_log2=4), met)
+        ref = ad.refine(_params(Nx_log2=6, Ny_log2=6, minN_log2=4, maxN_log2=4), met, r)
     assert ref.converged is False
 
 
@@ -455,7 +456,7 @@ def test_mass_conserved_by_derived_results(met):
     r = ad.solve(_with_emission(_params(Nx_log2=4, Ny_log2=4), lower=2000.0), met)
     for d in (r.change_MER(3.7e6), r.change_duration(1234.0),
               r.change_grain_proportions([0.2, 0.8]), r.resample(5, 5),
-              ad.refine(r, _with_emission(_params(Nx_log2=5, Ny_log2=5), lower=2000.0), met)):
+              ad.refine(_with_emission(_params(Nx_log2=5, Ny_log2=5), lower=2000.0), met, r)):
         assert np.allclose(_mass_ratio(d), 1.0, rtol=0, atol=_MASS_TOL)
 
 
@@ -1026,7 +1027,7 @@ def test_resolve_load_error_bound(met):
     ad.update_parameters(q, Nx_log2=8, Ny_log2=8, grain_N_log2=list(info.grain_N_log2 + 1))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ad.GrainResolutionWarning)
-        fine = ad.refine(r, q, met)
+        fine = ad.refine(q, met, r)
     st = q.solver.Nx // r.params.solver.Nx
     D = r.params.source.duration
     actual = np.array([np.abs(r.SettlingFlux[:, :, g] - fine.SettlingFlux[::st, ::st, g]).max() * D
@@ -1055,11 +1056,51 @@ def test_resolve_load_limit_and_wrap_around_warn(met):
 
 def test_update_parameters_old_met_argument(met):
     # update_parameters(params, Met, ...) (the old form) warns and ignores
-    # the met data; any other non-str name is refused
+    # the met data; other settings are by keyword only
     p = _params()
     name = p.source.name
     with pytest.warns(DeprecationWarning, match="no longer takes the met data"):
         q = ad.update_parameters(p, met, Nx_log2=6, Ny_log2=6)
     assert q.solver.Nx_log2 == 6 and q.source.name == name
+    with pytest.raises(TypeError, match="keyword arguments only"):
+        ad.update_parameters(p, "run")
     with pytest.raises(TypeError, match="name must be a str"):
-        ad.update_parameters(p, 3.0)
+        ad.update_parameters(p, name=3.0)
+
+
+def test_solve_and_refine_leave_parameters_unchanged(met):
+    # the result keeps its own parameters (with the scales the solve sets)
+    set_num_threads(2)
+    p = _params(Nx_log2=4, Ny_log2=4)
+    assert p.model is None and p.met is None
+    r = ad.solve(p, met)
+    assert p.model is None and p.met is None
+    assert r.params.model is not None and r.params is not p
+    q = _params(Nx_log2=5, Ny_log2=5)
+    fine = ad.refine(q, met, r)
+    assert q.model is None
+    # the old argument order warns and gives the same result
+    with pytest.warns(DeprecationWarning, match="refine\\(parameters, met_data, result\\)"):
+        old = ad.refine(r, q, met)
+    assert np.array_equal(old.C0_FT, fine.C0_FT)
+    with pytest.raises(TypeError, match="previous must be an AshDisperseResult"):
+        ad.refine(q, met, None)
+
+
+def test_threading_layer_can_be_chosen_after_import():
+    # importing ashdisperse does not start numba's threads
+    import subprocess
+    import sys
+    code = ("import ashdisperse as ad, numba as nb\n"
+            "ad.config.set_threading_layer('workqueue')\n"
+            "@nb.njit(parallel=True)\n"
+            "def f(n):\n"
+            "    s = 0.0\n"
+            "    for i in nb.prange(n):\n"
+            "        s += i\n"
+            "    return s\n"
+            "f(10)\n"
+            "print(nb.threading_layer())\n")
+    env = {k: v for k, v in os.environ.items() if k != "NUMBA_THREADING_LAYER"}
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, check=True)
+    assert out.stdout.strip().splitlines()[-1] == "workqueue"

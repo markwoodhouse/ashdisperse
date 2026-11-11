@@ -5,6 +5,7 @@ import numba as nb
 import numpy as np
 
 _chunk_size = 8
+_threads_chosen = False   # set_num_threads or set_default_threads was called
 
 def get_threading_layer() -> str:
     """
@@ -97,6 +98,8 @@ def set_num_threads(n):
         >>> 6
 
     """
+    global _threads_chosen
+    _threads_chosen = True
     max_threads = get_max_threads()
     if n > max_threads:
         warnings.warn(
@@ -150,11 +153,21 @@ def set_default_threads(n=None):
         >>> 4
     """
 
+    global _threads_chosen
+    _threads_chosen = True
     if n is None:
         nb.set_num_threads(min(get_available_cpus(), nb.config.NUMBA_NUM_THREADS))
     else:
         set_num_threads(n)
     return
+
+def ensure_threads() -> None:
+    """Set the default number of threads (set_default_threads) unless the
+    number has been set; called by solve.  Setting it starts numba's
+    threads, which fixes the threading layer, so it is not done on import."""
+    if not _threads_chosen:
+        set_default_threads()
+
 
 def get_chunk_size() -> int:
     """

@@ -14,6 +14,18 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- `solve` and `refine` changed the parameters they were given (the met and
+  model scales and the Kappa_v profile were written into them); they now
+  work on a copy, and `result.params` holds what the solve set.
+- Importing ashdisperse started numba's threads (`set_default_threads` on
+  import, and the eager compilation of the parallel solver), which fixes
+  the threading layer: `config.set_threading_layer` after the import, as
+  the example notebook does, had no effect.  The threads now start at the
+  first solve (or `set_num_threads`); the solver compiles then, so the
+  import is 10 s shorter and the first solve that much longer.  The
+  OpenMP/BLAS thread variables and the tbb layer are defaults only: values
+  set in the environment (`NUMBA_THREADING_LAYER`, ...) are kept.
+- `set_met` with an unknown `source` failed with an UnboundLocalError.
 - Results (`AshDisperseResult`), found while rewriting it (see Changed):
   the total ash load (`get_total_ashload`, `get_ashload`, `plot_ashload`)
   summed cubic splines of each class evaluated outside the class's data
@@ -143,6 +155,15 @@ All notable changes to this project will be documented in this file.
   result deposits the emitted mass.  The tests run with NUMBA_BOUNDSCHECK=1.
 
 ### Changed
+- `refine(parameters, met_data, previous, full=False, timer=False)`, in the
+  order of `solve`; `refine(result, parameters, met_data)` still works,
+  with a DeprecationWarning.
+- `update_parameters(params, ...)` takes its settings by keyword only
+  (`update_parameters(params, Met, ...)` still warns and ignores `Met`).
+- `set_met(params, source, datetime=None, met_filename=None, gui=False)`:
+  explicit arguments in place of `**kwargs`; `datetime` may be a datetime
+  or "yyyy-mm-dd hh:mm".  A missing argument raises ValueError (was
+  RuntimeError), as does an unknown source.
 - `AshDisperseResult` is rewritten (`ashdisperse/core/results.py`,
   `fields.py`, `plotting.py`, `gis.py`; 2860 lines to 1600), and its
   API is new.  Every field is evaluated exactly from each grain class's

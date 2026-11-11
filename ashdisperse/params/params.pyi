@@ -28,6 +28,7 @@ def copy_parameters(A: Parameters) -> Parameters: ...
 
 def update_parameters(
     A: Parameters,
+    *,
     name: str | None = None,
     domX: int | None = None,
     domY: int | None = None,

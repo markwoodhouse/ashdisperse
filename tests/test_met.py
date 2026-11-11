@@ -39,6 +39,12 @@ def test_set_met_local_rejects_point_outside_file():
         set_met(_hekla(), source="local", met_filename=ERA5_HEKLA, datetime="2024-01-01 12:00")
 
 
-def test_set_met_local_requires_datetime():
-    with pytest.raises(RuntimeError):
+def test_set_met_argument_errors():
+    with pytest.raises(ValueError, match="datetime must be given"):
         set_met(_hekla(), source="local", met_filename=ERA5_HEKLA)
+    with pytest.raises(ValueError, match="met_filename must be given"):
+        set_met(_hekla(), source="local", datetime="2026-01-01 12:00")
+    with pytest.raises(ValueError, match="source must be one of"):
+        set_met(_hekla(), source="era5", datetime="2026-01-01 12:00")
+    with pytest.raises(TypeError, match="datetime must be"):
+        set_met(_hekla(), source="gfs", datetime=20260101)

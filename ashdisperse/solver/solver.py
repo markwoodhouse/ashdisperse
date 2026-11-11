@@ -1,5 +1,5 @@
 import numpy as np
-from numba import (boolean, complex128, float64, int64, njit,
+from numba import (complex128, float64, int64, njit,
                    parallel_chunksize, prange, set_parallel_chunksize)
 from numba.types import Tuple
 
@@ -227,23 +227,9 @@ def _shell_update(conc_0_fft, s, capX, capY, smax, active, run, fft_tol, window,
             active[k] = False
 
 
-@njit(
-    Tuple((complex128[:, :, ::1], complex128[:, :, :, ::1], boolean[:, :, ::1]))(
-        complex128[:, :, ::1],
-        complex128[:, :, :, ::1],
-        boolean[:, :, ::1],
-        float64[::1],
-        float64[::1],
-        complex128[:, :, ::1],
-        ChebContainer_type,
-        Parameters_type,
-        VelocityContainer_type,
-        boolean,
-    ),
-    parallel=True,
-    cache=True,
-    fastmath=False,
-)
+# compiled at the first call, not on import: compiling a parallel function
+# starts numba's threads, which fixes the threading layer
+@njit(parallel=True, cache=True, fastmath=False)
 def ade_ft_refine(conc_0_fft_old, conc_z_fft_old, unconv_old, kx, ky, fxy_f, cheby, params, velocities, full=False):
     """Solve every retained Fourier mode for every grain class, reusing
     modes from a previous solution on a coarser Fourier grid.
