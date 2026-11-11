@@ -14,6 +14,20 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- Results (`AshDisperseResult`), found while rewriting it (see Changed):
+  the total ash load (`get_total_ashload`, `get_ashload`, `plot_ashload`)
+  summed cubic splines of each class evaluated outside the class's data
+  window and dropped its last row and column: up to 1.9 kg/m^2 out (peak
+  20.5) on Hekla at 64^2, and 228 points above 0.01 kg/m^2 left out.
+  `plot_conc_for_grain_class` overwrote `result.C0` and `result.Cz`, and
+  `write_settling_flux_for_grain_class` overwrote `result.SettlingFlux`.
+  The maps were drawn in web-Mercator metres but labelled km from the vent
+  (2.3x too large at Hekla's 64 N); their filled contours overlapped
+  with alpha so the colours did not match the colourbar, and open or
+  holed contours filled wrongly.  `contour_ashload_for_grain_class` and
+  `folium_ashloads` failed (`_raster_contour` was commented out).  The
+  iso-surface swapped x and y.  GeoTIFFs were offset by half a cell.
+  `linear_interp` changed the series at the old grid's Nyquist modes.
 - `update_parameters(params, Met, ...)`, the old form the example notebook
   uses, passed the met data as the run name and failed in numba ("Cannot
   cast ... MetData to unicode_type").  It now warns (DeprecationWarning)
@@ -129,6 +143,36 @@ All notable changes to this project will be documented in this file.
   result deposits the emitted mass.  The tests run with NUMBA_BOUNDSCHECK=1.
 
 ### Changed
+- `AshDisperseResult` is rewritten (`ashdisperse/core/results.py`,
+  `fields.py`, `plotting.py`, `gis.py`; 2860 lines to 1600), and its
+  API is new.  Every field is evaluated exactly from each grain class's
+  Fourier series (two matrix products per class on a grid, outside its
+  domain zero), so totals over classes need no splines or regridding.
+  Quantities: `"ash_load"`, `"settling_flux"`, `"ground_conc"` and
+  `"conc"` (at an output height `z`); `grain` is `None` (the sum of all
+  classes), an index or a list.
+
+  | old | new |
+  |---|---|
+  | `get_ashload`, `get_total_ashload`, `raster_total_ashload`, `get_*_for_grain_class`, `raster_*_for_grain_class`, `max_ashload_for_grain_class` | `field(quantity, grain, z, resolution, extent, threshold)`: an `xarray.DataArray` in UTM (`result.crs`) |
+  | `POI_ashload`, `POI_groundconc`, `POI_settlingflux` and their `_for_grain_class` forms | `values_at(latlon, quantity, grain, z, by_grain)` |
+  | `plot_ashload`, `plot_ashload_for_grain_class`, `plot_settling_flux_for_grain_class` | `plot(quantity, grain, z, levels, vmin, vmax, basemap, ax, show, save, ...)` |
+  | `plot_conc_for_grain_class` | `plot_heights(grain, heights, ...)` |
+  | `plot_iso_conc_for_grain_class` | `plot_isosurface(grain, conc)` |
+  | `plot_spectrum_for_grainsize` | `plot_spectrum(grain)` |
+  | `contour_settling_flux`, `contour_ashload_for_grain_class` | `contours(levels, quantity, grain, ...)`: a GeoDataFrame of bands with holes |
+  | `write_gtiff`, `write_ashload_for_grain_class`, `write_settling_flux_for_grain_class` | `to_geotiff(filename, quantity, grain, ...)` |
+  | `folium_ashloads` | `webmap(filename, quantity, grain=None or "each")` |
+  | `linear_interp` | `resample(Nx_log2, Ny_log2)` (finer grids only) |
+  | `utm`, `utmepsg`, `source_marker`, `x_dimless`, `C0_dimless`, `kx`, ... | `crs`, `vent_xy`, `altitudes` |
+
+  `x`, `y`, `C0`, `Cz` and `SettlingFlux` (each class on its own grid)
+  are kept, computed when first used and read-only.  Maps are drawn in
+  the UTM zone with ticks in km from the vent, filled contours on the
+  colourbar's levels, and an optional OpenTopoMap basemap (`basemap=True`;
+  a scale bar and an arrow to true north come with it).  The tutorial
+  notebooks (`ashdisperse.ipynb` and `ashdisperse/notebooks/`) and the
+  dev notebook use the new names.
 - Parameter files need only `[source] latitude`, `longitude` and the
   `[grains]` and `[emission]` lists; every other key, and the `[solver]`,
   `[physical]` and `[output]` sections, may be left out and take the

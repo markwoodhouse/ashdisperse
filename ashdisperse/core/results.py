@@ -1,47 +1,34 @@
+"""Results of an AshDisperse solve.
+
+AshDisperseResult holds the Fourier coefficients of the ground concentration
+(C0_FT) and of the concentration at the output heights (Cz_FT) of every grain
+class, with the parameters of the solve, and gives the physical fields from
+them:
+
+- on each class's own grid: x, y, C0, Cz and SettlingFlux (read-only arrays,
+  computed when first used);
+- exactly, on any grid or at any points, for one class or summed over
+  classes: field(), values_at();
+- as maps and figures: plot(), plot_heights(), plot_isosurface(),
+  plot_spectrum() (ashdisperse.core.plotting);
+- for GIS: contours(), to_geotiff(), webmap() (ashdisperse.core.gis).
+
+Quantities are "ash_load" (kg/m²), "settling_flux" (kg/m²/s),
+"ground_conc" (kg/m³) and "conc" (kg/m³, at an output height z).
+"""
 from __future__ import annotations
 
 import json
-import os
 import warnings
-from math import ceil, floor
-from typing import Any, LiteralString, Optional, Self, TypeAlias, cast
+from functools import cached_property
+from typing import Sequence
 
-import branca.colormap as branca_cm
-import folium
-import geopandas as gpd
-import matplotlib as mpl
-import matplotlib.pyplot as plt
 import numpy as np
-import pandas as pd
-import rasterio as rio
-import rasterio.transform as rio_transform
-import rioxarray
-import utm
+import rioxarray  # noqa: F401  (registers the .rio accessor)
 import xarray as xa
-from branca.colormap import LinearColormap as branca_LinearColormap
-from branca.colormap import StepColormap as branca_StepColormap
-from branca.colormap import linear as branca_linear
-from folium import features as folium_features
-from matplotlib import cm, ticker
-from matplotlib.axes import Axes
-from matplotlib.colorbar import Colorbar
-from matplotlib.colors import (BoundaryNorm, Colormap, ListedColormap, LogNorm,
-                               Normalize)
-from matplotlib.figure import Figure
-from mpl_toolkits.axes_grid1 import make_axes_locatable
 from numpy.typing import NDArray
-from pandas import concat
-from pyproj import Transformer
-from rasterio.warp import Resampling, calculate_default_transform, reproject
-from rasterio.windows import get_data_window
-from scipy.fft import ifft2, irfft2
-from scipy.interpolate import RectBivariateSpline, interp1d
-from shapely.geometry import Point, Polygon
-from shapely.geometry.base import BaseGeometry
-from skimage.measure import find_contours, marching_cubes
-from xarray.core.types import InterpOptions
+from scipy.fft import irfft2
 
-from ashdisperse.params import Parameters
 from ashdisperse.params.emission_params import EmissionParameters
 from ashdisperse.params.grain_params import GrainParameters
 from ashdisperse.params.met_params import MetParameters
@@ -55,13 +42,10 @@ from ashdisperse.params.source_params import SourceParameters
 from ashdisperse.spectral import grid_freq
 from ashdisperse.version import __version__
 
-from ..mapping import (BindColormap, add_north_arrow, add_opentopo_basemap,
-                       add_scale_bar, ax_ticks, latlon_to_utm_epsg,
-                       set_figure_size, set_min_axes, stamen_zoom_level,
-                       webmerc, wgs84)
-from ..utilities import (lin_levels, log_levels, log_steps, nice_round_down,
-                         nice_round_up, pad_window, plot_rowscols)
-
+from ..mapping import latlon_to_utm_epsg
+from . import fields as _fields
+from . import gis as _gis
+from . import plotting as _plotting
 
 #: Written to result files: the source profile integrates to 1 over z/H.
 #: Files without it predate the fix (see legacy_normalisation_factors).
@@ -81,335 +65,45 @@ def legacy_normalisation_factors(lower, upper, profile, PlumeHeight):
     return np.where(profile == 0, H / (upper - lower), H)
 
 
-def compat_warning(message: str, category: type[Warning], filename:str, lineno, file=None, line=None) -> str:
+def compat_warning(message: str, category: type[Warning], filename: str, lineno, file=None, line=None) -> str:
     return f"{str(category.__name__)}: {message}"
 
-def _clip_to_window(
-        raster: NDArray[np.float64], 
-        x: NDArray[np.float64], 
-        y: NDArray[np.float64], 
-        vmin: float, 
-        pad: int=1
-) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
-    """
-    Clip a raster to values >= vmin
 
-    Parameters
-    ----------
-    raster : np.ndarray
-        2D array to clip
-    x : np.ndarray
-        1D array of x-coordinates
-    y : np.ndarray
-        1D array of y-coordinates
-    vmin : float
-        threshold for clipping
-    pad : int, optional
-        Include extra cells around clipped values, by default 1
-
-    Returns
-    -------
-    tuple[np.ndarray, np.ndarray, np.ndarray]
-        raster_clip, x_clip, y_clip
-        The clipped raster, and clipped x and y coordinates
-    """
-    
-    height, width = raster.shape
-    raster_tmp = np.copy(raster)
-    raster_tmp[raster < vmin] = -1.0
-    window = get_data_window(raster_tmp, nodata=-1.0)
-    winpad = pad_window(window, height, width, pad=pad)
-
-    row_start = winpad["row_start"]
-    row_stop = winpad["row_stop"]
-    col_start = winpad["col_start"]
-    col_stop = winpad["col_stop"]
-    raster_out = raster[row_start:row_stop, col_start:col_stop]
-    x_out = x[col_start:col_stop]
-    y_out = y[row_start:row_stop]
-    
-    return raster_out, x_out, y_out
+def _readonly(a: NDArray) -> NDArray:
+    a.setflags(write=False)
+    return a
 
 
-def _interpolate(
-        raster: NDArray[np.float64], 
-        x: NDArray[np.float64], 
-        y: NDArray[np.float64], 
-        resolution: float, 
-        extent: Optional[list[float]]=None, 
-        vmin: float=1e-6,
-        nodata: float=-1, 
-) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
-    """
-    Interpolate a raster to different grid resolution
-
-    Parameters
-    ----------
-    raster : np.ndarray
-        2D array to interpolate
-    x : np.ndarray
-        1D array of x coordinates
-    y : np.ndarray
-        1D array of y coordinates
-    resolution : float
-        grid cell size to interpolate on to
-    extent : Optional[list[float]], optional
-        bounding box to limit the extent, ordered as [min_x, min_y, max_x, max_y], by default None
-    vmin : float, optional
-        lower thresholding value.  Values in input raster < vmin are ignored, by default 1e-6
-    nodata : float, optional
-        no data value.  Values in input raster < vmin are set to nodata , by default -1
-    
-
-    Returns
-    -------
-    tuple[np.ndarray, np.ndarray, np.ndarray]
-        (x_out, y_out, raster_out)
-        The interpolated raster (raster_out) and new coordinates (x_out, y_out) as arrays.
-    """
-
-    if extent is not None:
-        min_x = extent[0]
-        min_y = extent[1]
-        max_x = extent[2]
-        max_y = extent[3]
-    else:
-        raster_tmp = np.copy(raster)
-        raster_tmp[raster < vmin] = nodata
-        window = get_data_window(raster_tmp, nodata=nodata)
-        min_x = x[window.col_off]
-        min_y = y[window.row_off]
-        max_x = x[window.col_off + window.width - 1]
-        max_y = y[window.row_off + window.height - 1]
-
-    left = floor(min_x / resolution) * resolution
-    right = ceil(max_x / resolution) * resolution
-    bottom = floor(min_y / resolution) * resolution
-    top = ceil(max_y / resolution) * resolution
-
-    width = int((right - left) / resolution) + 1
-    height = int((top - bottom) / resolution) + 1
-
-    x_out = np.linspace(left, right, num=width, endpoint=True)
-    y_out = np.linspace(bottom, top, num=height, endpoint=True)
-
-    raster_tmp, x_tmp, y_tmp = _clip_to_window(raster, x, y, vmin=vmin / 10, pad=12)
-    raster_tmp[raster_tmp < vmin / 10] = 0.0
-
-    intrp = RectBivariateSpline(y_tmp, x_tmp, raster_tmp)
-
-    raster_out = intrp(y_out, x_out)
-
-    return x_out, y_out, raster_out
-
-
-def _sample_point_from_dataset(
-    ds: xa.Dataset,
-    target_crs: rio.CRS,
-    latlon: Optional[tuple[float, float] | list[tuple[float, float]]] = None,
-    xy: Optional[tuple[float, float] | list[tuple[float, float]]] = None,
-    var: str = "ash_load",
-    fallback: float = 0.0,
-    method: InterpOptions = "linear",
-) -> float | NDArray[np.float64]:
-    """
-    Sample one or more points from an xarray Dataset using projected or geographic coordinates.
-
-    This utility interpolates values from a gridded dataset at specified locations.
-    It supports input as projected coordinates (`xy`) or geographic coordinates (`latlon`),
-    automatically transforming WGS84 coordinates to the target CRS when necessary.
-
-    Behavior
-    --------
-    - If `xy` is provided, it is used directly.
-    - If `xy` is not provided, `latlon` (in WGS84) is transformed to `target_crs`.
-    - If neither `xy` nor `latlon` is provided, returns `fallback`.
-    - Returns `fallback` for missing variables, interpolation errors, or no valid data.
-    - Handles both scalar and vector inputs; returns a float for a single point or a NumPy array for multiple points.
-
-    Parameters
-    ----------
-    ds : xarray.Dataset
-        Dataset containing the variable to sample and `x`, `y` coordinates (projected CRS preferred).
-    target_crs : rasterio.crs.CRS
-        Coordinate reference system to project into when `latlon` is provided.
-    latlon : Point or list of Point, optional
-        Geographic coordinates (latitude, longitude) in WGS84. Used if `xy` is not provided.
-    xy : Point or list of Point, optional
-        Projected coordinates in the same CRS as `ds`. Preferred over `latlon` if both are given.
-    var : str, optional
-        Name of the variable in `ds` to sample. Default is `"ash_load"`.
-    fallback : float, optional
-        Value returned when sampling fails, variable is missing, or no valid data exists. Default is `0.0`.
-    method : xarray.core.types.InterpOptions, optional
-        Interpolation method passed to `xarray.DataArray.interp`. Common options: `"linear"`, `"nearest"`.
-        Default is `"linear"`.
-
-    Returns
-    -------
-    float or ndarray
-        Interpolated value(s) for the requested variable:
-        - A single float if one point is sampled.
-        - A NumPy array if multiple points are sampled.
-        Returns `fallback` or an array filled with `fallback` if sampling fails.
-
-    Raises
-    ------
-    UserWarning
-        - If `var` is not found in the dataset.
-        - If neither `xy` nor `latlon` is provided.
-        - If an error occurs during interpolation or CRS transformation.
-
-    Notes
-    -----
-    - Negative or NaN values are replaced with `fallback`.
-    - CRS transformation uses `pyproj.Transformer` with `always_xy=True` (longitude, latitude order).
-    - For multiple points, input can be a list of tuples or a NumPy array with shape `(n, 2)`.
-
-    Examples
-    --------
-    >>> # Sample using projected coordinates
-    >>> val = _sample_point_from_dataset(ds, target_crs, xy=(500000, 5200000), var="ash_load")
-    >>> print(val)
-    0.0021
-
-    >>> # Sample multiple points using    >>> # Sample multiple points using lat/lon
-    >>> points = [(45.1, -122.3), (45.2, -122.4)]
-    >>> vals = _sample_point_from_dataset(ds, target_crs, latlon=points, var="ash_load")
-    >>> vals
-    array([0.0018, 0.0020])
-    """
-    if ds is None:
-        return fallback
-    
-    if xy is not None:
-        coords = xy
-    elif latlon is not None:
-        transformer = Transformer.from_crs("EPSG:4326", target_crs, always_xy=True)
-
-        if isinstance(latlon, list):
-            latlon_arr = np.asarray(latlon)
-            lat = latlon_arr[:,0]
-            lon = latlon_arr[:,1]
-        else:
-            lat = latlon[0]
-            lon = latlon[1]
-        x, y = transformer.transform(lon, lat)
-        coords = (x, y)
-    else:
-        warnings.warn("Need either xy or latlon to sample")
-        return fallback
-    
-    if isinstance(coords, list) or (isinstance(coords, np.ndarray) and coords.ndim == 2):
-        x = np.asarray(coords)[:, 0]
-        y = np.asarray(coords)[:, 1]
-    else:
-        x = coords[0]
-        y = coords[1]
-
-    x = np.atleast_1d(x)
-    y = np.atleast_1d(y)
-
-    try:
-        
-        target_x = xa.DataArray(np.atleast_1d(x), dims="locations")
-        target_y = xa.DataArray(np.atleast_1d(y), dims="locations")
-
-        sampled = ds[var].interp(x=target_x, y=target_y, method=method)
-        vals = np.array(sampled.values)
-
-        if vals.size == 0:
-            return fallback
-
-        vals[vals<=0] = fallback
-        vals[np.isnan(vals)] = fallback
-
-        return vals
-    except Exception as exc:
-        warnings.warn(f"Error sampling point from dataset: {exc}")
-        return fallback*np.ones_like(x)
-
-
-def _auto_vmin_vmax(data_max: float) -> tuple[float, float]:
-        
-        mag = np.log10(data_max)
-        mag = ceil(mag) if mag>0 else floor(mag)
-        vmax = nice_round_up(data_max, mag=10**mag)
-
-        vmin = 10 ** (mag - 3)
-        
-        return (vmin, vmax)
+Grain = int | Sequence[int] | None
 
 
 class AshDisperseResult:
-    """Results of an AshDisperse simulation"""
-    params: Parameters
-    utm: tuple[Any | float, Any | float, Any | int,  Any | LiteralString | None]
-    utmepsg: int
-    C0_FT: NDArray[np.complex128]
-    Cz_FT: NDArray[np.complex128]
-    x_dimless: NDArray[np.float64]
-    y_dimless: NDArray[np.float64]
-    kx: NDArray[np.float64]
-    ky: NDArray[np.float64]
-    C0_dimless: NDArray[np.float64]
-    Cz_dimless: NDArray[np.float64]
-    C0: NDArray[np.float64]
-    Cz: NDArray[np.float64]
-    SettlingFlux: NDArray[np.float64]
-    x: NDArray[np.float64]
-    y: NDArray[np.float64]
-    
-    unconverged: NDArray[np.bool_] | None
-
-    _interpolated: bool
+    """Results of an AshDisperse solve (see the module docstring)."""
 
     def __init__(
-            self, 
-            params: Parameters, 
-            C0_FT: NDArray[np.complex128], 
+            self,
+            params: Parameters,
+            C0_FT: NDArray[np.complex128],
             Cz_FT: NDArray[np.complex128],
             unconverged: NDArray[np.bool_] | None = None,
         ) -> None:
         """
-        Create a AshDisperseResult instance from parameters and arrays of Fourier coefficients
-
         Parameters
         ----------
         params : Parameters
-            Parameter settings for this result
-        C0_FT : np.ndarray
-            Array of Fourier coefficients for ground-level concentration ordered as [y,x,grain]
-        Cz_FT : np.ndarray
-            Array of Fourier coefficients for z-level concentration ordered as [y,x,z,grain]
-        unconverged : np.ndarray of bool, optional
-            Mask, ordered as [y,x,grain] like C0_FT, of Fourier modes whose
-            vertical solve did not converge to the solver tolerance at the
-            largest Chebyshev size.  None if not known (e.g. results saved by
-            an older version).
-
-        Notes
-        -----
-        params contains essential data for reconstructing the solution from the Fourier coefficient arrays.
-        It is expected that params is created using ashdisperse.set_parameters()
-        or loaded from a file saved after this construction
+            Parameters of the solve (copied).
+        C0_FT : ndarray, complex, [ky, kx, grain]
+            Fourier coefficients of the ground concentration (rfft half plane).
+        Cz_FT : ndarray, complex, [ky, kx, z, grain]
+            Fourier coefficients of the concentration at the output heights.
+        unconverged : ndarray of bool, [ky, kx, grain], optional
+            Modes whose vertical solve did not converge to the solver
+            tolerance at the largest Chebyshev size; None if not known
+            (results saved by an older version).
         """
-        
         self.params = copy_parameters(params)
-
-        self._interpolated = False
-
-        self.utm = utm.from_latlon(
-            self.params.source.latitude, self.params.source.longitude
-        )
-
-        self.utmepsg = latlon_to_utm_epsg(
-            self.params.source.latitude, self.params.source.longitude
-        )
-
         self.C0_FT = C0_FT
         self.Cz_FT = Cz_FT
-
         if unconverged is not None:
             unconverged = np.asarray(unconverged, dtype=np.bool_)
             if unconverged.shape != C0_FT.shape:
@@ -418,55 +112,8 @@ class AshDisperseResult:
                 )
         self.unconverged = unconverged
 
-        Nx = self.params.solver.Nx
-        Ny = self.params.solver.Ny
-        Ng = self.params.grains.bins
-        Nz = self.params.output.Nz
-
-        x, kx = grid_freq(Nx)
-        y, ky = grid_freq(Ny)
-
-        self.x_dimless = x
-        self.y_dimless = y
-
-        self.kx = kx
-        self.ky = ky
-
-        res_x = x[1] - x[0]
-        res_y = y[1] - y[0]
-
-        C0 = np.zeros((Ny, Nx, Ng), dtype=np.float64)
-        Cz = np.zeros((Ny, Nx, Nz, Ng), dtype=np.float64)
-        
-        for igrain in range(Ng):
-            C0[:, :, igrain] = irfft2(C0_FT[:, :, igrain], s=(Ny,Nx)) / (res_x * res_y)
-            for k in range(Nz):
-                Cz[:, :, k, igrain] = irfft2(Cz_FT[:, :, k, igrain], s=(Ny,Nx)) / (res_x * res_y)
-
-        self.C0_dimless = C0
-        self.Cz_dimless = Cz
-
-        self.C0 = np.zeros_like(C0)
-        self.Cz = np.zeros_like(Cz)
-        self.SettlingFlux = np.zeros_like(C0)
-
-        self.x = np.zeros((len(x), Ng))
-        self.y = np.zeros((len(y), Ng))
-
-        for j in range(Ng):
-            self.x[:, j] = x * params.model.xScale[j] * params.model.Lx[j] / np.pi
-            self.y[:, j] = y * params.model.yScale[j] * params.model.Ly[j] / np.pi
-            self.C0[:, :, j] = C0[:, :, j] * params.model.cScale[j]
-            self.Cz[:, :, :, j] = Cz[:, :, :, j] * params.model.cScale[j]
-            self.SettlingFlux[:, :, j] = (
-                params.met.Ws_scale[j] * C0[:, :, j] * params.model.cScale[j]
-            )
-
-
-    @classmethod
-    def create(cls, params, C0_FT, Cz_FT, unconverged=None) -> Self:
-        return cls(params, C0_FT, Cz_FT, unconverged)
-
+    # ------------------------------------------------------------------
+    # solve status and geometry
 
     @property
     def unconverged_modes(self) -> NDArray[np.int64] | None:
@@ -475,7 +122,6 @@ class AshDisperseResult:
         if self.unconverged is None:
             return None
         return self.unconverged.sum(axis=(0, 1)).astype(np.int64)
-
 
     @property
     def converged(self) -> bool | None:
@@ -486,264 +132,264 @@ class AshDisperseResult:
             return None
         return not bool(self.unconverged.any())
 
-
     @property
     def grain_classes(self) -> int:
-        """
-        Number of grain classes
-
-        Returns
-        -------
-        int
-            Number of grain classes
-        """
+        """Number of grain classes."""
         return self.params.grains.bins
-    
 
     @property
-    def interpolated(self) -> bool:
-        """
-        Check if this AshDisperseResult is produced by interpolation
+    def altitudes(self) -> NDArray[np.float64]:
+        """The output heights (m) of Cz and the quantity "conc"."""
+        return np.asarray(self.params.output.altitudes)
 
-        Returns
-        -------
-        bool
-            True if this AshDisperseResult is produced by zero-padding interpolation from a computed AshDisperseResult,
-            False otherwise
-        """
-        return self._interpolated
+    @cached_property
+    def crs(self) -> int:
+        """EPSG code of the UTM zone the fields are given in
+        (params.source.utmcode, or the zone of the vent if that is unset)."""
+        code = int(self.params.source.utmcode)
+        if code <= 0:
+            code = latlon_to_utm_epsg(self.params.source.latitude, self.params.source.longitude)
+        return code
 
+    @cached_property
+    def vent_xy(self) -> tuple[float, float]:
+        """Easting and northing (m) of the vent in crs."""
+        from pyproj import Transformer
 
-    @property
-    def source_marker(self) -> gpd.GeoDataFrame:
-        """
-        GeoDataFrame containing the source location
+        tr = Transformer.from_crs("EPSG:4326", f"EPSG:{self.crs}", always_xy=True)
+        e, n = tr.transform(self.params.source.longitude, self.params.source.latitude)
+        return float(e), float(n)
 
-        Returns
-        -------
-        gpd.GeoDataFrame
-            GeoDataFrame containing the source location in WGS84 coordinates
-        """
+    # ------------------------------------------------------------------
+    # fields on each class's own grid (read-only; computed when first used)
 
-        df = pd.DataFrame(
-            {
-                "Name":[self.params.source.name], 
-                "Latitude":[self.params.source.latitude], 
-                "Longitude":[self.params.source.longitude], 
-            }
-        )
-        source_marker = gpd.GeoDataFrame(
-            df,
-            geometry=gpd.points_from_xy(df.Longitude, df.Latitude),
-            crs=wgs84["init"],
-        )
-        return source_marker
+    def _dimless(self, C_FT: NDArray[np.complex128]) -> NDArray[np.float64]:
+        Nx = self.params.solver.Nx
+        Ny = self.params.solver.Ny
+        d = (2 * np.pi / Nx) * (2 * np.pi / Ny)
+        return irfft2(C_FT, s=(Ny, Nx), axes=(0, 1)) / d
 
+    @cached_property
+    def x(self) -> NDArray[np.float64]:
+        """x (m east of the vent) of each class's grid, [x, grain]."""
+        xd, _ = grid_freq(self.params.solver.Nx)
+        m = self.params.model
+        return _readonly(xd[:, None] * (np.asarray(m.xScale) * np.asarray(m.Lx) / np.pi)[None, :])
 
-    def linear_interp(
-            self, 
-            Nx_log2: int, 
-            Ny_log2: int
-        ) -> AshDisperseResult:
-        """
-        Return a new AshDisperseResult with bilinear interpolation by zero-padding the FFTs.
+    @cached_property
+    def y(self) -> NDArray[np.float64]:
+        """y (m north of the vent) of each class's grid, [y, grain]."""
+        yd, _ = grid_freq(self.params.solver.Ny)
+        m = self.params.model
+        return _readonly(yd[:, None] * (np.asarray(m.yScale) * np.asarray(m.Ly) / np.pi)[None, :])
 
-        Parameters
-        ----------
-        Nx_log2 : int
-            log2 of the number of Fourier modes in x
-        Ny_log2 : int
-            log2 of the number of Fourier modes in y
+    @cached_property
+    def C0(self) -> NDArray[np.float64]:
+        """Ground-level concentration (kg/m³) on each class's grid, [y, x, grain]."""
+        return _readonly(self._dimless(self.C0_FT) * np.asarray(self.params.model.cScale))
 
-        Returns
-        -------
-        AshDisperseResult
-            A new AshDisperseResult.  The original object is unchanged.
+    @cached_property
+    def Cz(self) -> NDArray[np.float64]:
+        """Concentration (kg/m³) at the output heights on each class's grid,
+        [y, x, z, grain]."""
+        return _readonly(self._dimless(self.Cz_FT) * np.asarray(self.params.model.cScale))
 
-        Notes
-        -----
-        The internal stored parameters are updated for the new sizes.
-        A class private variable _interpolated is set to True to indicate this AshDisperseResult is generated by zero-padding interpolation.
-        """
-        
-        Nx_old = self.params.solver.Nx
-        Ny_old = self.params.solver.Ny
-        Ng = self.params.grains.bins
-        Nz = self.params.output.Nz
+    @cached_property
+    def SettlingFlux(self) -> NDArray[np.float64]:
+        """Settling flux to the ground (kg/m²/s) on each class's grid, [y, x, grain]."""
+        return _readonly(self.C0 * np.asarray(self.params.met.Ws_scale))
 
-        Nx = 2**Nx_log2
-        Ny = 2**Ny_log2
+    # ------------------------------------------------------------------
+    # derived results
 
-        half_Nx_old = Nx_old // 2 + 1
-        half_Nx = Nx // 2 + 1
+    def change_MER(self, MER: float) -> AshDisperseResult:
+        """A new result with mass eruption rate MER (kg/s, > 0); the
+        fields scale with it."""
+        if MER <= 0:
+            raise ValueError(f"MER must be positive, received {MER}")
+        params = copy_parameters(self.params)
+        params.source.MER = MER
+        params.model.from_params(params, params.model.xScale, params.model.yScale)
+        return type(self)(params, self.C0_FT, self.Cz_FT, self.unconverged)
 
-        # For the ky dimension we must preserve the Nyquist/mid row when present.
-        # Copy the low-frequency block (including mid if Ny_old is even) and the
-        # high-frequency tail into the end of the new array so the spectral
-        # layout is preserved when transforming back to physical space.
-        half_Ny_old = Ny_old // 2 + 1
+    def change_duration(self, duration: float) -> AshDisperseResult:
+        """A new result with eruption duration (s, > 0); the ash load
+        scales with it, the concentrations and fluxes do not."""
+        if duration <= 0:
+            raise ValueError(f"duration must be positive, received {duration}")
+        params = copy_parameters(self.params)
+        params.source.duration = duration
+        return type(self)(params, self.C0_FT, self.Cz_FT, self.unconverged)
 
-        C0_FT = np.zeros((Ny, half_Nx, Ng), dtype=np.complex128)
-        Cz_FT = np.zeros((Ny, half_Nx, Nz, Ng), dtype=np.complex128)
+    def change_grain_proportions(self, props: Sequence[float]) -> AshDisperseResult:
+        """A new result with the given proportion (in [0, 1]) of the
+        erupted mass in each grain class."""
+        if len(props) != self.params.grains.bins:
+            raise ValueError(f"props must have one value per grain class ({self.params.grains.bins})")
+        params = copy_parameters(self.params)
+        for j, p in enumerate(props):
+            if p < 0 or p > 1:
+                raise ValueError(f"proportion must be in [0, 1], received {p}")
+            params.grains.proportion[j] = np.float64(p)
+        params.model.from_params(params, params.model.xScale, params.model.yScale)
+        return type(self)(params, self.C0_FT, self.Cz_FT, self.unconverged)
 
-        # copy low-frequency block (rows 0 .. half_Ny_old-1)
-        C0_FT[:half_Ny_old, :half_Nx_old, :] = self.C0_FT[:half_Ny_old, :, :]
-        # copy high-frequency tail to the end of the new array
-        start_row = Ny - (Ny_old - half_Ny_old)
-        C0_FT[start_row:, :half_Nx_old, :] = self.C0_FT[half_Ny_old:, :, :]
+    def resample(self, Nx_log2: int, Ny_log2: int) -> AshDisperseResult:
+        """A new result on a finer (or the same) 2^Nx_log2 x 2^Ny_log2 grid
+        holding the same Fourier series, zero-padded.  The Nyquist modes of
+        the old grid, cosines there, become the pair of modes (rows +-Ny/2)
+        or the interior mode (column Nx/2) with the same values everywhere.
+        field() evaluates the series anywhere without this."""
+        Nx_old, Ny_old = self.params.solver.Nx, self.params.solver.Ny
+        Nx, Ny = 2**Nx_log2, 2**Ny_log2
+        if Nx < Nx_old or Ny < Ny_old:
+            raise ValueError(f"resample refines only: {Nx_old} x {Ny_old} to {Nx} x {Ny}")
+        hx, hy = Nx_old // 2, Ny_old // 2
 
-        Cz_FT[:half_Ny_old, :half_Nx_old, :, :] = self.Cz_FT[:half_Ny_old, :, :, :]
-        Cz_FT[start_row:, :half_Nx_old, :, :] = self.Cz_FT[half_Ny_old:, :, :, :]
-
-        unconverged = None
-        if self.unconverged is not None:
-            unconverged = np.zeros((Ny, half_Nx, Ng), dtype=np.bool_)
-            unconverged[:half_Ny_old, :half_Nx_old, :] = self.unconverged[:half_Ny_old, :, :]
-            unconverged[start_row:, :half_Nx_old, :] = self.unconverged[half_Ny_old:, :, :]
+        def pad(a, flags=False):
+            out = np.zeros((Ny, Nx // 2 + 1) + a.shape[2:], dtype=a.dtype)
+            out[:hy, :hx + 1] = a[:hy]
+            out[Ny - hy + 1:, :hx + 1] = a[hy + 1:]
+            if Ny > Ny_old:          # cos(hy y) = (e^{i hy y} + e^{-i hy y}) / 2
+                half = a[hy] if flags else a[hy] / 2
+                out[hy, :hx + 1] = half
+                out[Ny - hy, :hx + 1] = half
+            else:
+                out[hy, :hx + 1] = a[hy]
+            if Nx > Nx_old:          # Re(g) cos(hx x) as an interior mode
+                col = out[:, hx].copy()
+                neg = col[(-np.arange(Ny)) % Ny]
+                out[:, hx] = (col | neg) if flags else (col + np.conj(neg)) / 4
+            return out
 
         params = copy_parameters(self.params)
         params.solver.Nx_log2 = Nx_log2
         params.solver.Ny_log2 = Ny_log2
+        unconverged = None if self.unconverged is None else pad(self.unconverged, flags=True)
+        return type(self)(params, pad(self.C0_FT), pad(self.Cz_FT), unconverged)
 
-        r = AshDisperseResult.create(params, C0_FT, Cz_FT, unconverged)
-        r._interpolated = True
+    # ------------------------------------------------------------------
+    # exact fields
 
-        return r
-
-
-    def change_MER(self, MER: float) -> AshDisperseResult:
-        """
-        Create a new AshDisperseResult with updated mass eruption rate (MER).
-
-        This method does not modify the original object; instead, it returns a new
-        instance with the specified MER applied.
-
-        Parameters
-        ----------
-        MER : float
-            A float representing the new MER.  The MER must be positive.
-
-        Returns
-        -------
-        AshDisperseResult
-            A new AshDisperseResult instance with updated MER.
-
-        Raises
-        ------
-        ValueError
-            If MER is not positive.
-
-        Examples
-        --------
-        Change original_result with new MER of 1e7
-            >>> result = original_result.change_duration(1e6)
-            >>> result.params.source.MER
-            1000000.0
-        """
-
-        if MER<=0:
-            raise ValueError(f"MER must be positive, received {MER}")
-        
-        params = copy_parameters(self.params)
-        params.source.MER = MER
-        params.model.from_params(
-            params,
-            params.model.xScale,
-            params.model.yScale
-        )
-        return AshDisperseResult.create(params, self.C0_FT, self.Cz_FT, self.unconverged)
-
-
-    def change_duration(self, duration: float) -> AshDisperseResult:
-        """
-        Create a new AshDisperseResult with updated duration.
-
-        This method does not modify the original object; instead, it returns a new
-        instance with the specified duration applied.
+    def field(
+        self,
+        quantity: str = "ash_load",
+        grain: Grain = None,
+        z: float | None = None,
+        resolution: float | None = None,
+        extent: tuple[float, float, float, float] | None = None,
+        threshold: float | None = None,
+    ) -> xa.DataArray:
+        """A physical field on a regular grid, evaluated exactly from the
+        Fourier series of each grain class and summed over the classes.
 
         Parameters
         ----------
-        duration : float
-            A float representing the new duration.  The duration must be positive.
+        quantity : "ash_load" (kg/m²), "settling_flux" (kg/m²/s),
+            "ground_conc" (kg/m³) or "conc" (kg/m³, needs z)
+        grain : None (sum over all classes), a class index or a list of them
+        z : output height (m) for "conc" (one of result.altitudes)
+        resolution : grid spacing (m); default the finest grid spacing of the
+            classes, refined to at least 512 and coarsened to at most 2048
+            points across the larger side of the extent
+        extent : (xmin, ymin, xmax, ymax), m from the vent; default the box
+            where the field may reach threshold
+        threshold : value bounding the default extent; default 1e-4 of the
+            peak
 
         Returns
         -------
-        AshDisperseResult
-            A new AshDisperseResult instance with updated duration.
-
-        Raises
-        ------
-        ValueError
-            If duration is not positive.
-
-        Examples
-        --------
-        Change original_result with new duration of one hour
-            >>> result = original_result.change_duration(3600)
-            >>> result.params.source.duration
-            3600.0
+        xarray.DataArray, dims (y, x): UTM easting and northing (m) in
+        result.crs (set with rioxarray), y increasing; attrs give the units,
+        grain classes, resolution and vent position.  Values below threshold
+        are kept, not masked.
         """
-        if duration<=0:
-            raise ValueError(f"duration must be positive, received {duration}")
+        return _fields.field(self, quantity, grain, z, resolution, extent, threshold)
 
-        params = copy_parameters(self.params)
-        params.source.duration = duration
-        return AshDisperseResult.create(params, self.C0_FT, self.Cz_FT, self.unconverged)
+    def values_at(
+        self,
+        latlon,
+        quantity: str = "ash_load",
+        grain: Grain = None,
+        z: float | None = None,
+        by_grain: bool = False,
+    ):
+        """Exact values of a quantity at points.
 
-
-    def change_grain_proportions(self, props: list[float]) -> AshDisperseResult:
+        latlon is (latitude, longitude) or a list of them.  Returns the sum
+        over the selected classes (a float for one point, an array for a
+        list), or with by_grain=True one value per class (an array [class],
+        or [point, class]).  Points outside a class's domain get 0.
         """
-        Create a new AshDisperseResult with updated grain size proportions.
+        return _fields.values_at(self, latlon, quantity, grain, z, by_grain)
 
-        This method does not modify the original object; instead, it returns a new
-        instance with the specified grain size proportions applied.
+    # ------------------------------------------------------------------
+    # figures (ashdisperse.core.plotting)
 
-        Parameters
-        ----------
-        props : list of float
-            A list of floats representing the new proportions for each grain size class.
-            The length of this list must equal the number of grain size classes defined
-            in `self.params.grains.bins`. Each value must be in the range [0, 1].
+    def plot(self, quantity: str = "ash_load", grain: Grain = None, z: float | None = None, **kwargs):
+        """Map of a quantity as filled contours: (fig, ax, cbar).
 
-        Returns
-        -------
-        AshDisperseResult
-            A new AshDisperseResult instance with updated grain proportions.
-
-        Raises
-        ------
-        RuntimeError
-            If the length of `props` does not match the number of grain size classes
-            (`self.params.grains.bins`).
-        ValueError
-            If any element in `props` is outside the valid range [0, 1]. Each proportion
-            must be a float between 0 and 1 inclusive, representing the fraction of material
-            in that grain size class.
-
-        Examples
-        --------
-        Change original_result with three grain classes
-            >>> result = original_result.change_grain_proportions([0.2, 0.3, 0.5])
-            >>> result.params.grains.proportion
-            array([0.2, 0.3, 0.5])
+        Keywords: levels (contour levels; default 1-9 per decade from vmin
+        to vmax), vmin (default vmax/1000, or vmax/20 linear), vmax (default
+        the peak rounded up), logscale (True), cmap ("viridis"), alpha
+        (0.7), basemap (False; OpenTopoMap tiles, needs a network),
+        scalebar and north_arrow (default: with the basemap), resolution and
+        extent (as field), ax (draw into these axes), colorbar (True), title,
+        show (True: call plt.show), save (file name), dpi (200).
         """
-        
-        if len(props) != self.params.grains.bins:
-            raise RuntimeError(f'length of props must equal number of grain size classes ({self.params.grains.bins})')
+        return _plotting.plot_map(self, quantity, grain, z, **kwargs)
 
-        params = copy_parameters(self.params)
-        for j, p in enumerate(props):
-            if p<0 or p>1:
-                raise ValueError(f"proportion must be in range [0,1], recieved {p}")
-            params.grains.proportion[j] = np.float64(p)
+    def plot_heights(self, grain: Grain = None, **kwargs):
+        """Concentration maps at the output heights, one panel each, on
+        common levels: (fig, axes, cbar).
 
-        params.model.from_params(
-            params,
-            params.model.xScale,
-            params.model.yScale
-        )
-        return AshDisperseResult.create(params, self.C0_FT, self.Cz_FT, self.unconverged)
+        Keywords: heights (default every output height, top first), levels,
+        vmin, vmax, logscale, cmap, resolution, ncols, show, save, dpi (as
+        plot).
+        """
+        return _plotting.plot_heights(self, grain, **kwargs)
 
+    def plot_isosurface(self, grain: int, conc: float, **kwargs):
+        """3-D surface where the concentration of a grain class is conc
+        (kg/m³), from its own grid and output heights: (fig, ax).
+        Keywords: cmap, show, save, dpi."""
+        return _plotting.plot_isosurface(self, grain, conc, **kwargs)
+
+    def plot_spectrum(self, grain: int, **kwargs):
+        """|C0| of a grain class over its Fourier modes, relative to the
+        mean mode: (fig, ax, cbar).  Keywords: vmin (1e-12), cmap, show,
+        save, dpi."""
+        return _plotting.plot_spectrum(self, grain, **kwargs)
+
+    # ------------------------------------------------------------------
+    # GIS (ashdisperse.core.gis)
+
+    def contours(self, levels: Sequence[float], quantity: str = "ash_load", grain: Grain = None,
+                 z: float | None = None, resolution: float | None = None, extent=None, crs=None):
+        """Filled contours as a GeoDataFrame: one row per band
+        [lower, upper) of levels (the last band unbounded above), with
+        (multi)polygons and their holes, in result.crs or crs."""
+        return _gis.contours(self, levels, quantity, grain, z, resolution, extent, crs)
+
+    def to_geotiff(self, filename: str, quantity: str = "ash_load", grain: Grain = None,
+                   z: float | None = None, resolution: float | None = None, extent=None,
+                   threshold: float | None = None, nodata: float = np.nan, crs=None,
+                   compress: str = "LZW") -> str:
+        """Write a quantity to a GeoTIFF (north-up, in result.crs, or
+        reprojected bilinearly to crs).  Values below threshold, if given,
+        are nodata.  Returns filename."""
+        return _gis.to_geotiff(self, filename, quantity, grain, z, resolution, extent, threshold,
+                               nodata, crs, compress)
+
+    def webmap(self, filename: str | None = None, quantity: str = "ash_load", grain=None, **kwargs):
+        """A folium web map of filled contours: grain None (the total), a
+        class index or list (their sum) or "each" (one layer per class).
+        Keywords: levels, cmap, opacity, resolution.  Saved as HTML if
+        filename is given; returns the folium.Map."""
+        return _gis.webmap(self, filename, quantity, grain, **kwargs)
+
+    # ------------------------------------------------------------------
+    # files
 
     @classmethod
     def from_netcdf(cls, filename: str) -> AshDisperseResult:
@@ -956,7 +602,7 @@ class AshDisperseResult:
         if "unconverged" in da:
             unconverged = da.unconverged.values.astype(np.bool_)
 
-        return AshDisperseResult.create(p, C0_FT, Cz_FT, unconverged)
+        return cls(p, C0_FT, Cz_FT, unconverged)
 
     
     def to_netcdf(
@@ -1010,8 +656,8 @@ class AshDisperseResult:
 
         **Coordinates**:
         - ``grains``: ``range(self.params.grains.bins)``
-        - ``kx``: ``self.kx[: Nx // 2 + 1]`` (positive and zero wavenumbers)
-        - ``ky``: ``self.ky``
+        - ``kx``: the first Nx // 2 + 1 wavenumbers of ``grid_freq(Nx)`` (the rfft half plane)
+        - ``ky``: the wavenumbers of ``grid_freq(Ny)``
         - ``z``: ``self.params.output.altitudes``
 
         **Global attributes** include the full solver section (``solver``, as JSON,
@@ -1049,8 +695,8 @@ class AshDisperseResult:
             ),
             coords=dict(
                 grains=np.arange(self.params.grains.bins),
-                kx=self.kx[:Nx//2+1],
-                ky=self.ky,
+                kx=grid_freq(Nx)[1][:Nx // 2 + 1],
+                ky=grid_freq(self.params.solver.Ny)[1],
                 z=self.params.output.altitudes,
             ),
             attrs=dict(
@@ -1141,1717 +787,3 @@ class AshDisperseResult:
         )
 
         return
-
-
-    def _check_valid_grain(self, grain_i: int) -> None:
-        """
-        Utility to check if requested grain index is within result set
-
-        Parameters
-        ----------
-        grain_i : int
-            index for the grain class
-
-        Raises
-        ------
-        IndexError
-            If requested index, grain_i, is not in the grain class
-        ValueError
-            If grain_i is negative
-        """
-        if grain_i >= self.params.grains.bins:
-            raise IndexError(
-                "Requested grain class not found; given {}".format(grain_i)
-                + " in results with"
-                + " {} grain classes.".format(self.params.grains.bins)
-            )
-        if grain_i < 0:
-            raise ValueError("Grain class index must be non-negative")
-        return
-
-
-    
-    def get_groundconc_for_grain_class(
-        self,
-        grain_i: int,
-        vmin: float = 1e-9,
-        masked: bool = False,
-        clipped: bool = True
-    ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]] | None:
-        """
-        Retrieve the ground-level concentration grid for a specific grain size class.
-
-        This method extracts the concentration field for the given grain class at
-        ground level, optionally masking low values and/or clipping the grid to the
-        minimal bounding region containing valid data.
-
-        Parameters
-        ----------
-        grain_i : int
-            Zero-based index of the grain size class to extract.
-        vmin : float, optional
-            Minimum concentration threshold. Values below this threshold are treated
-            as absent. Default is ``1e-9``.
-        masked : bool, optional
-            If ``True``, return a masked array where values below ``vmin`` are masked.
-            Default is ``False``.
-        clipped : bool, optional
-            If ``True``, clip the returned grid to the smallest bounding box that
-            contains all values above ``vmin``. If ``False``, return the full model
-            grid for the grain class. Default is ``True``.
-
-        Returns
-        -------
-        tuple of ndarray or None
-            If valid data exists, returns a tuple ``(x, y, conc)``:
-            - ``x`` : 1D ndarray of x-coordinates (model units)
-            - ``y`` : 1D ndarray of y-coordinates (model units)
-            - ``conc`` : 2D ndarray or MaskedArray of concentrations with shape
-            ``(ny, nx)``
-            If no valid data exists (e.g., all values below ``vmin`` or clipped
-            region is empty), returns ``None``.
-
-        Raises
-        ------
-        IndexError
-            If ``grain_i`` is out of range for the available grain size classes.
-        ValueError
-            If ``grain_i`` is negative.
-
-        Notes
-        -----
-        - Use ``masked=True`` to obtain a masked array suitable for plotting or
-        further filtering.
-        - When ``clipped=True``, the returned coordinates and grid are cropped to
-        the minimal region containing concentrations above ``vmin``.
-        - If all concentrations are below ``vmin``, the method returns ``None``.
-
-        Examples
-        --------
-        >>> x, y, conc = result.get_groundconc_for_grain_class(0, vmin=1e-8, masked=True)
-        """
-        self._check_valid_grain(grain_i)
-
-        x = self.x[:, grain_i]
-        y = self.y[:, grain_i]
-
-        conc = self.C0[:, :, grain_i]
-
-        if clipped:
-            conc, x, y = _clip_to_window(conc, x, y, vmin=vmin)
-
-            # If the clipped window is empty, return None to indicate no data
-            if conc.size == 0:
-                return None
-
-        # If all values are below vmin, treat as no-data for consistency
-        if np.nanmax(conc) < vmin:
-            return None
-
-        if masked:
-            conc = np.ma.masked_less(conc, vmin)
-
-        return x, y, conc
-
-
-    def get_settlingflux_for_grain_class(
-        self,
-        grain_i: int,
-        vmin: float = 1e-7,
-        masked: bool = False,
-        clipped: bool = True
-    ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]] | None:
-        """
-        Retrieve the ground-level settling flux (mass flux to surface) for a specific grain size class.
-
-        This method extracts the settling flux field for the given grain class at ground level,
-        optionally masking low values and/or clipping the grid to the minimal bounding region
-        containing valid flux data.
-
-        Parameters
-        ----------
-        grain_i : int
-            Zero-based index of the grain size class to extract.
-        vmin : float, optional
-            Minimum flux threshold (kg/m²/s). Values below this threshold are treated as absent.
-            Default is ``1e-7``.
-        masked : bool, optional
-            If ``True``, return a masked array where values below ``vmin`` are masked.
-            Default is ``False``.
-        clipped : bool, optional
-            If ``True``, clip the returned grid to the smallest bounding box that contains all
-            values above ``vmin``. If ``False``, return the full model grid for the grain class.
-            Default is ``True``.
-
-        Returns
-        -------
-        tuple of ndarray or None
-            If valid data exists, returns a tuple ``(x, y, flux)``:
-            - ``x`` : 1D ndarray of x-coordinates (model units)
-            - ``y`` : 1D ndarray of y-coordinates (model units)
-            - ``flux`` : 2D ndarray or MaskedArray of settling flux values with shape ``(ny, nx)``
-            If no valid data exists (e.g., all values below ``vmin`` or clipped region is empty),
-            returns ``None``.
-
-        Raises
-        ------
-        IndexError
-            If ``grain_i`` is out of range for the available grain size classes.
-        ValueError
-            If ``grain_i`` is negative.
-
-        Notes
-        -----
-        - Settling flux represents the mass flux to the ground surface for the specified grain class.
-        - Use ``masked=True`` to obtain a masked array suitable for plotting or further filtering.
-        - When ``clipped=True``, the returned coordinates and grid are cropped to the minimal region
-        containing flux values above ``vmin``.
-        - If all flux values are below ``vmin``, the method returns ``None``.
-
-        Examples
-        --------
-        >>> x, y, flux = result.get_settlingflux_for_grain_class(1, vmin=1e-6, masked=True)
-        """
-        self._check_valid_grain(grain_i)
-
-        x = self.x[:, grain_i]
-        y = self.y[:, grain_i]
-
-        flux = self.SettlingFlux[:, :, grain_i]
-
-        if clipped:
-            flux, x, y = _clip_to_window(flux, x, y, vmin=vmin)
-
-        if flux.size == 0:
-            return None
-
-        if np.nanmax(flux) < vmin:
-            return None
-
-        if masked:
-            flux = np.ma.masked_less(flux, vmin)
-
-        return x, y, flux
-
-    
-    def get_ashload_for_grain_class(
-        self,
-        grain_i: int,
-        vmin: float = 1e-5,
-        masked: bool = False,
-        clipped: bool = True
-    ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]] | None:
-        """
-        Retrieve the ground-level ash load grid for a specific grain size class.
-
-        Ash load represents the total deposited mass per unit area (kg/m²) for the
-        specified grain class, computed as:
-
-        ``ashload = settling_flux * eruption_duration``
-
-        Parameters
-        ----------
-        grain_i : int
-            Zero-based index of the grain size class to extract.
-        vmin : float, optional
-            Minimum ash load threshold (kg/m²). Values below this threshold are treated
-            as absent. Default is ``1e-5``.
-        masked : bool, optional
-            If ``True``, return a masked array where values below ``vmin`` are masked.
-            Default is ``False``.
-        clipped : bool, optional
-            If ``True``, clip the returned grid to the smallest bounding box that contains
-            all values above ``vmin``. If ``False``, return the full model grid for the
-            grain class. Default is ``True``.
-
-        Returns
-        -------
-        tuple of ndarray or None
-            If valid data exists, returns a tuple ``(x, y, ashload)``:
-            - ``x`` : 1D ndarray of x-coordinates (model units)
-            - ``y`` : 1D ndarray of y-coordinates (model units)
-            - ``ashload`` : 2D ndarray or MaskedArray of ash load values (kg/m²) with
-            shape ``(ny, nx)``
-            If no valid data exists (e.g., all values below ``vmin`` or clipped region
-            is empty), returns ``None``.
-
-        Raises
-        ------
-        IndexError
-            If ``grain_i`` is out of range for the available grain size classes.
-        ValueError
-            If ``grain_i`` is negative.
-
-        Notes
-        -----
-        - Ash load is derived from the precomputed settling flux multiplied by the
-        eruption duration.
-        - Use ``masked=True`` to obtain a masked array suitable for plotting or further
-        filtering.
-        - When ``clipped=True``, the returned coordinates and grid are cropped to the
-        minimal region containing ash load values above ``vmin``.
-        - If all ash load values are below ``vmin``, the method returns ``None``.
-
-        See Also
-        --------
-        get_settlingflux_for_grain_class : Retrieve settling flux (kg/m²/s) for a grain class.
-        raster_ashload_for_grain_class : Export ash load as an xarray.Dataset with geospatial metadata.
-
-        Examples
-        --------
-        >>> x, y, ashload = result.get_ashload_for_grain_class(2, vmin=1e-4, masked=True)
-        """
-        self._check_valid_grain(grain_i)
-
-        x = self.x[:, grain_i]
-        y = self.y[:, grain_i]
-
-        ashload = self.SettlingFlux[:, :, grain_i] * self.params.source.duration
-
-        if clipped:
-            ashload, x, y = _clip_to_window(ashload, x, y, vmin=vmin)
-
-        if ashload.size == 0:
-            return None
-
-        if np.nanmax(ashload) < vmin:
-            return None
-
-        if masked:
-            ashload = np.ma.masked_less(ashload, vmin)
-
-        return x, y, ashload
-
-
-    def POI_ashload_for_grain_class(
-        self, 
-        grain_i: int, 
-        latlon: tuple[float, float] | list[tuple[float, float]], 
-        vmin: float = 1e-5
-    ) -> float | NDArray[np.float64] | None:
-        """
-        Retrieve the ground-level ash load at a points-of-interest for a specific grain class
-
-        Ash load represents the total deposited mass per unit area (kg/m²) for the
-        specified grain class, computed as:
-
-        ``ashload = settling_flux * eruption_duration``
-
-        Parameters
-        ----------
-        grain_i : int
-            Zero-based index of the grain size class to extract.
-        latlon : tuple[float, float] | list[tuple[float, float]]
-            Point- or points-of-interest.
-            A single point is passed as a tuple as (latitude, longitude).
-            Multiple points-of-interest are passed as a list of single points.
-            
-        vmin : float, optional
-            Minimum ash load threshold (kg/m²). Values below this threshold are treated
-            as absent. Default is ``1e-5``.
-
-        Returns
-        -------
-        float | NDArray[np.float64] | None
-            If valid data exists, returns:
-            - a float if latlon is a single point
-            - a 1D ndarray of floats if latlon is a list of points
-            If no valid data exists (e.g., all values below ``vmin``), returns ``None``.
-        """
-        self._check_valid_grain(grain_i)
-        ds = self.raster_ashload_for_grain_class(
-            grain_i, vmin=vmin, nodata=np.nan, masked=False, crs=None
-        )
-
-        if ds is None:
-            return None
-        else:
-            return _sample_point_from_dataset(ds, ds.rio.crs, latlon=latlon, var="ash_load", fallback=0)
-
-    def POI_ashload(
-            self, 
-            latlon: tuple[float, float] | list[tuple[float, float]], 
-            vmin: float = 1e-5
-    ) -> tuple[float | NDArray[np.float64], list[dict[str, float | NDArray[np.float64] | None]]]:
-        """
-        Retrieve the ground-level ash load at a points-of-interest, aggregated over all grain classes.
-
-        Ash load represents the total deposited mass per unit area (kg/m²) summed over all
-        grain class, computed as:
-
-        ``ashload = sum (settling_flux_igrain) * eruption_duration``
-
-        Parameters
-        ----------
-        latlon : tuple[float, float] | list[tuple[float, float]]
-            Point- or points-of-interest.
-            A single point is passed as a tuple as (latitude, longitude).
-            Multiple points-of-interest are passed as a list of single points.
-            
-        vmin : float, optional
-            Minimum ash load threshold (kg/m²). Values below this threshold are treated
-            as absent. Default is ``1e-5``.
-
-        Returns
-        -------
-        tuple[float | NDArray[np.float64], list[dict[str, float | NDArray[np.float64] | None]]]
-            If valid data exists, returns a tuple ``(total_load, load_by_grain)``:
-            - ``total_load``: the cummulative ash load, returned as either:
-                - float if latlon is a single point
-                - list[float] if latlon is a list of points
-                If no valid data is found, the total load is zero.
-            - ``load_by_grain``: the loads for each grain class, returned as dict containing:
-                - ``diameter``: the grain diameter
-                - ``density``: the grain density
-                - ``proportion``: the grain proportion
-                - ``load``: the grain load, returned as
-                    - float if latlon is a single point
-                    - list[float] if latlon is a list of points
-                    - None if no valid data is found
-        """
-
-        loads: list[dict[str, float | NDArray[np.float64] | None]] = []
-        total_load = 0.0
-        for j in range(self.grain_classes):
-            this_ashload = self.POI_ashload_for_grain_class(j, latlon, vmin)
-            loads.append(
-                {
-                    "diameter": self.params.grains.diameter[j],
-                    "density": self.params.grains.density[j],
-                    "proportion": self.params.grains.proportion[j],
-                    "load": this_ashload,
-                }
-            )
-            if this_ashload is not None:
-                total_load += this_ashload
-
-        return total_load, loads
-
-    def POI_groundconc_for_grain_class(
-        self, 
-        grain_i: int, 
-        latlon: tuple[float, float] | list[tuple[float, float]], 
-        vmin: float = 1e-3
-    ) -> float | NDArray[np.float64] | None:
-        self._check_valid_grain(grain_i)
-        ds = self.raster_groundconc_for_grain_class(
-            grain_i, vmin=vmin, nodata=np.nan, masked=False, crs=None
-        )
-
-        if ds is None:
-            return None
-        else:
-            return _sample_point_from_dataset(ds, ds.rio.crs, latlon=latlon, var="ground_concentration", fallback=0)
-
-    def POI_groundconc(self, latlon: tuple[float, float] | list[tuple[float, float]], vmin: float = 1e-3) -> tuple[float | NDArray[np.float64], list[dict[str, float|NDArray[np.float64]]]]:
-
-        concs = []
-        total_conc = 0
-        for j in range(self.grain_classes):
-            this_conc = self.POI_groundconc_for_grain_class(j, latlon, vmin)
-            concs.append(
-                {
-                    "diameter": self.params.grains.diameter[j],
-                    "density": self.params.grains.density[j],
-                    "proportion": self.params.grains.proportion[j],
-                    "ground_concentration": this_conc,
-                }
-            )
-            if this_conc is not None:
-                total_conc += this_conc
-
-        return total_conc, concs
-    
-    def POI_settlingflux_for_grain_class(
-        self, grain_i: int, latlon: tuple[float, float] | list[tuple[float, float]], vmin: float = 1e-3
-    ) -> float | NDArray[np.float64] | None:
-        self._check_valid_grain(grain_i)
-        ds = self.raster_settlingflux_for_grain_class(
-            grain_i, vmin=vmin, nodata=np.nan, masked=False, crs=None
-        )
-        if ds is None:
-            return None
-        else:
-            return _sample_point_from_dataset(ds, ds.rio.crs, latlon=latlon, var="settling_flux", fallback=0)
-
-    def POI_settlingflux(self, latlon: tuple[float, float] | list[tuple[float, float]], vmin: float = 1e-3) -> tuple[float | NDArray[np.float64], list[dict[str, float|NDArray[np.float64]]]]:
-
-        fluxes = []
-        total_flux = 0
-        for j in range(self.grain_classes):
-            this_flux = self.POI_settlingflux_for_grain_class(j, latlon, vmin)
-            fluxes.append(
-                {
-                    "diameter": self.params.grains.diameter[j],
-                    "density": self.params.grains.density[j],
-                    "proportion": self.params.grains.proportion[j],
-                    "settling_flux": this_flux,
-                }
-            )
-            if this_flux is not None:
-                total_flux += this_flux
-
-        return total_flux, fluxes
-
-    def max_ashload_for_grain_class(self, grain_i: int) -> float:
-        self._check_valid_grain(grain_i)
-        return np.nanmax(self.SettlingFlux[:, :, grain_i]) * self.params.source.duration
-
-    def _array_to_dataset(
-        self,
-        name: str,
-        x: NDArray[np.float64],
-        y: NDArray[np.float64],
-        arr:NDArray[np.float64] | None,
-        units: str,
-        short_name: Optional[str]=None,
-        long_name: Optional[str]=None,
-        nodata: Optional[float]=np.nan,
-        crs: Optional[str]=None,
-    ) -> xa.Dataset | None:
-        """Helper: wrap x/y/array into an xarray.Dataset with rio metadata.
-
-        Returns None if `arr` is None.
-        """
-        if arr is None:
-            return None
-
-        ds = xa.Dataset()
-        ds.coords["x"] = x + self.utm[0]
-        ds.coords["y"] = y + self.utm[1]
-
-        ds[name] = (("y", "x"), arr)
-        if short_name is not None:
-            ds[name].attrs["short_name"] = short_name
-        if long_name is not None:
-            ds[name].attrs["long_name"] = long_name
-        ds[name].attrs["units"] = units
-        ds[name].rio.write_nodata(nodata, inplace=True)
-
-        ds.x.attrs["units"] = "metres"
-        ds.y.attrs["units"] = "metres"
-
-        ds = ds.rio.write_crs(self.utmepsg)
-
-        if crs is not None:
-            ds = ds.rio.reproject(crs, resampling=Resampling.cubic)
-
-        return ds
-
-
-    def raster_groundconc_for_grain_class(
-        self, grain_i: int, vmin: float=1e-9, nodata: float=np.nan, masked: bool=False, clipped: bool=True, crs: Optional[str]=None
-    ) -> xa.Dataset | None:
-        data = self.get_groundconc_for_grain_class(grain_i, vmin=vmin, masked=masked, clipped=clipped)
-        if data is None:
-            return None
-        x, y, conc = data
-
-        ds = self._array_to_dataset(
-            name="ground_concentration",
-            x=x,
-            y=y,
-            arr=conc,
-            units="kg/m**3",
-            short_name=f"ground_concentration_{grain_i}",
-            long_name=(
-                f"concentration at ground level for grain size {self.params.grains.diameter[grain_i]} m"
-            ),
-            nodata=nodata,
-            crs=crs,
-        )
-
-        return ds
-
-
-    def raster_settlingflux_for_grain_class(
-        self, grain_i: int, vmin: float=1e-6, nodata: float=np.nan, masked: bool=False, clipped: bool=True, crs: Optional[str]=None
-    ) -> xa.Dataset | None:
-        data = self.get_settlingflux_for_grain_class(grain_i, vmin=vmin, masked=masked, clipped=clipped)
-        if data is None:
-            return None
-        x, y, flux = data
-
-        ds = self._array_to_dataset(
-            name="settling_flux",
-            x=x,
-            y=y,
-            arr=flux,
-            units="kg/m**2/s",
-            short_name=f"settling_flux_{grain_i}",
-            long_name=(
-                f"settling flux at ground level for grain size {self.params.grains.diameter[grain_i]} m"
-            ),
-            nodata=nodata,
-            crs=crs,
-        )
-
-        return ds
-
-
-    def raster_ashload_for_grain_class(
-        self, grain_i: int, vmin: float=1e-2, nodata: float=np.nan, masked: bool=False, clipped: bool=True, crs: Optional[str]=None
-    ) -> xa.Dataset | None:
-        data = self.get_ashload_for_grain_class(
-            grain_i, vmin=vmin, masked=masked, clipped=clipped,
-        )
-        if data is None:
-            return None
-        x, y, ashload = data
-
-        ds = self._array_to_dataset(
-            name="ash_load",
-            x=x,
-            y=y,
-            arr=ashload,
-            units="kg/m**2",
-            short_name=f"ash_load_{grain_i}",
-            long_name=(
-                f"ash load at ground level for grain size {self.params.grains.diameter[grain_i]} m"
-            ),
-            nodata=nodata,
-            crs=crs,
-        )
-
-        return ds
-    
-
-    # def _raster_contour(self, raster, name, cntrs):
-
-    #     data = raster.data
-    #     x = raster.x.data
-    #     y = raster.y.data
-    #     crs = raster.rio.crs
-
-    #     data_min = np.nanmin(data)
-    #     data_max = np.nanmax(data)
-    #     data_max = nice_round_up(data_max, mag=10 ** np.floor(np.log10(data_max)))
-
-    #     fx = interp1d(np.arange(0, len(x)), x)
-    #     fy = interp1d(np.arange(0, len(y)), y)
-
-    #     cntrs = cntrs[cntrs > data_min]
-    #     cntrs = cntrs[cntrs < data_max]
-
-    #     for kk, this_cntr in enumerate(cntrs):
-
-    #         C = find_contours(data, this_cntr)
-
-    #         if len(C) == 0:
-    #             pass
-    #         for jj, p in enumerate(C):
-    #             p[:, 0] = fy(p[:, 0])
-    #             p[:, 1] = fx(p[:, 1])
-
-    #             p[:, [0, 1]] = p[:, [1, 0]]
-
-    #             if len(p[:, 1]) > 2:
-    #                 thisPoly = Polygon(p).buffer(0)
-    #                 if not thisPoly.is_empty:
-    #                     if jj == 0:
-    #                         geom = thisPoly
-    #                         g_tmp = gpd.GeoDataFrame(
-    #                             columns=["contour", "name", "geometry"], crs=crs
-    #                         )
-    #                         g_tmp.loc[0, "contour"] = this_cntr
-    #                         g_tmp.loc[[0], "geometry"] = gpd.GeoSeries([geom])
-    #                         g_tmp.loc[0, "name"] = name
-    #                     else:
-    #                         if g_tmp.loc[0, "geometry"].contains(thisPoly):
-    #                             geom = g_tmp.loc[0, "geometry"].difference(thisPoly)
-    #                         else:
-    #                             try:
-    #                                 geom = g_tmp.loc[0, "geometry"].union(thisPoly)
-    #                             except:
-    #                                 print(
-    #                                     "Error processing polygon contour -- skipping.  Better check the result!"
-    #                                 )
-    #                         g_tmp.loc[[0], "geometry"] = gpd.GeoSeries([geom])
-
-    #         if kk == 0:
-    #             g = gpd.GeoDataFrame(g_tmp).set_geometry("geometry")
-    #         else:
-    #             g = gpd.GeoDataFrame(pd.concat([g, g_tmp], ignore_index=True))
-
-    #     g["contour"] = g["contour"].astype("float64")
-    #     g.crs = crs
-
-    #     return g
-
-    def write_gtiff(self,
-                    raster: NDArray[np.float64], 
-                    x: NDArray[np.float64], 
-                    y: NDArray[np.float64], 
-                    outname: str, 
-                    nodata: float = -1, 
-                    vmin: float = 1e-6, 
-                    resolution: float | None = None) -> None:
-
-        print("Writing data to {outname}".format(outname=outname))
-        if os.path.isfile(outname):
-            print(
-                "WARNING: {outname} ".format(outname=outname)
-                + "already exists and will be replaced"
-            )
-
-        utmcode = self.params.source.utmcode
-
-        if resolution is not None:
-            x, y, raster = _interpolate(
-                raster, x, y, resolution, nodata=nodata, vmin=vmin
-            )
-
-        height, width = raster.shape
-        raster[raster < vmin] = nodata
-
-        transform = rio_transform.from_bounds(
-            x[0] + self.utm[0],
-            y[0] + self.utm[1],
-            x[-1] + self.utm[0],
-            y[-1] + self.utm[1],
-            width,
-            height,
-        )
-
-        with rio.open(
-            outname,
-            "w",
-            driver="GTiff",
-            height=height,
-            width=width,
-            count=1,
-            dtype=str(raster.dtype),
-            crs=utmcode,
-            nodata=nodata,
-            transform=transform,
-            resampling=Resampling.cubic,
-            compress="lzw",
-        ) as dst:
-            dst.write(np.flipud(raster), 1)
-
-
-    def write_settling_flux_for_grain_class(
-        self,
-        grain_i: int, 
-        nodata: float = -1.0, 
-        vmin: float = 1e-6, 
-        resolution: float | None = None,
-    ) -> None:
-        self._check_valid_grain(grain_i)
-        self.write_gtiff(
-            self.SettlingFlux[:, :, grain_i],
-            self.x[:, grain_i],
-            self.y[:, grain_i],
-            "SettlingFlux_{}.tif".format(grain_i),
-            nodata=nodata,
-            vmin=vmin,
-            resolution=resolution,
-        )
-
-
-    def write_ashload_for_grain_class(
-        self,
-        grain_i: int, 
-        vmin: float = 1e-3, 
-        resolution: float | None = None, 
-        outname: str | None = None, 
-        compress: str='LZW',
-    ) -> None:
-        self._check_valid_grain(grain_i)
-
-        ashload = self.raster_ashload_for_grain_class(grain_i, vmin=vmin, masked=False)
-        if ashload is None:
-            warnings.warn(f"No ashload found above {vmin}.  Nothing will be saved")
-            return
-
-        res_x, res_y = ashload.rio.resolution()
-        height = ashload.rio.height
-        width = ashload.rio.width
-        if resolution is not None:
-            new_width = round(width * res_x / resolution)
-            new_height = round(height * res_y / resolution)
-            ashload = ashload.rio.reproject(
-                ashload.rio.crs,
-                shape=(new_height, new_width),
-                resampling=Resampling.cubic,
-            )
-
-        if outname is None:
-            outname = "AshLoad_{}.tif".format(grain_i)
-
-        print("Writing data to {outname}".format(outname=outname))
-        if os.path.isfile(outname):
-            print(
-                "WARNING: {outname} ".format(outname=outname)
-                + "already exists and will be replaced"
-            )
-
-        ashload.rio.to_raster(outname, compress=compress)
-    
-
-    def get_ashload(
-        self,
-        resolution: float = 300.0,
-        vmin: float = 1e-3,
-        nodata: float = -1.0,
-    ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
-        # Delegate numeric aggregation to compute_total_ashload
-        x_out, y_out, totalAshLoad = self.get_total_ashload(
-            resolution=resolution, vmin=vmin, nodata=nodata
-        )
-
-        return x_out, y_out, totalAshLoad
-
-    def get_total_ashload(self, 
-                        resolution: float = 300.0, 
-                        vmin: float = 1e-3, 
-                        nodata: float = -1.0, 
-                        ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
-        """
-        Compute aggregated total ash load raster from all grain-class settling fluxes.
-
-        Parameters
-        ----------
-        resolution : float, optional
-            Output grid resolution in model units (default: 300.0).
-        vmin : float, optional
-            Minimum value to keep (values below are masked/nodata, default: 1e-3).
-        nodata : float, optional
-            Value to use for nodata in output arrays (default: -1).
-
-        Returns
-        -------
-        (x, y, totalAshLoad) : tuple of arrays,
-            x, y are 1D arrays of coordinates; totalAshLoad is a masked 2D array.
-                            
-        """
-        ash_load_grains = self.SettlingFlux * self.params.source.duration
-        Ngrains = self.params.grains.bins
-
-        row_off = []
-        col_off = []
-        h = []
-        w = []
-        x_min = []
-        y_min = []
-        x_max = []
-        y_max = []
-
-        for igrain in range(Ngrains):
-            thisAshLoad = ash_load_grains[:, :, igrain]
-            thisAshLoad[thisAshLoad < vmin / Ngrains / 10] = nodata
-            window = get_data_window(thisAshLoad, nodata=nodata)
-            row_off.append(window.row_off)
-            col_off.append(window.col_off)
-            h.append(window.height)
-            w.append(window.width)
-            x_min.append(self.x[window.col_off, igrain])
-            x_max.append(self.x[window.col_off + window.width - 1, igrain])
-            y_min.append(self.y[window.row_off, igrain])
-            y_max.append(self.y[window.row_off + window.height - 1, igrain])
-
-        min_x = min(x_min)
-        min_y = min(y_min)
-        max_x = max(x_max)
-        max_y = max(y_max)
-
-        left = floor(min_x / resolution) * resolution
-        right = ceil(max_x / resolution) * resolution
-        bottom = floor(min_y / resolution) * resolution
-        top = ceil(max_y / resolution) * resolution
-
-        width = int((right - left) / resolution) + 1
-        height = int((top - bottom) / resolution) + 1
-
-        x_out = np.linspace(left, right, num=width, endpoint=True)
-        y_out = np.linspace(bottom, top, num=height, endpoint=True)
-
-        totalAshLoad = np.zeros((height, width), dtype=np.float64)
-
-        for igrain in range(Ngrains):
-            thisAshLoad = ash_load_grains[
-                row_off[igrain] : row_off[igrain] + h[igrain] - 1,
-                col_off[igrain] : col_off[igrain] + w[igrain] - 1,
-                igrain,
-            ]
-            thisAshLoad[thisAshLoad < vmin / Ngrains / 10] = 0
-            x = self.x[col_off[igrain] : col_off[igrain] + w[igrain] - 1, igrain]
-            y = self.y[row_off[igrain] : row_off[igrain] + h[igrain] - 1, igrain]
-            intrp = RectBivariateSpline(y, x, thisAshLoad)
-
-            totalAshLoad += intrp(y_out, x_out)
-
-        totalAshLoad[totalAshLoad < vmin] = nodata
-        window = get_data_window(totalAshLoad, nodata=nodata)
-        winpad = pad_window(window, height, width)
-        totalAshLoad = totalAshLoad[
-            winpad["row_start"] : winpad["row_stop"],
-            winpad["col_start"] : winpad["col_stop"],
-        ]
-        x_out = x_out[winpad["col_start"] : winpad["col_stop"]]
-        y_out = y_out[winpad["row_start"] : winpad["row_stop"]]
-
-        totalAshLoad = np.ma.masked_where(totalAshLoad < vmin, totalAshLoad)
-
-        totalAshLoad, x_out, y_out = _clip_to_window(totalAshLoad, x_out, y_out, vmin=vmin)
-        return x_out, y_out, totalAshLoad
-    
-
-    def raster_total_ashload(self,
-                        resolution: float=300.0, 
-                        vmin: float=1e-3, 
-                        nodata: float=-1.0, 
-                        crs: Optional[str]=None,
-    ) -> xa.Dataset | None:
-        """
-        Compute aggregated total ash load raster from all grain-class settling fluxes
-
-        Parameters
-        ----------
-        resolution : float, optional
-            Output grid resolution in model units (default: 300.0).
-        vmin : float, optional
-            Minimum value to keep (values below are masked/nodata, default: 1e-3).
-        nodata : float, optional
-            Value to use for nodata in output arrays (default: -1).
-
-        Returns
-        -------
-                                    
-        """
-        
-        x, y, totalAshLoad = self.get_total_ashload(resolution=resolution, vmin=vmin, nodata=nodata)
-    
-        if totalAshLoad is None:
-            return None
-        
-        ds = xa.Dataset()
-        ds.coords["x"] = x + self.utm[0]
-        ds.coords["y"] = y + self.utm[1]
-        ds["ash_load"] = (("y", "x"), totalAshLoad)
-        ds["ash_load"].attrs["short_name"] = "ash_load"
-        ds["ash_load"].attrs["long_name"] = "total ash load at ground level for all grain classes"
-        ds["ash_load"].attrs["units"] = "kg/m**2"
-        ds["ash_load"].rio.write_nodata(nodata, inplace=True)
-        ds.x.attrs["units"] = "metres"
-        ds.y.attrs["units"] = "metres"
-        ds = ds.rio.write_crs(self.utmepsg)
-        if crs is not None:
-            ds = ds.rio.reproject(crs, resampling=Resampling.cubic)
-        return ds
-
-    
-    # def raster_ashload(self,
-    #     resolution=300.0,
-    #     vmin=1e-3,
-    #     nodata=-1,
-    #     export_gtiff=True,
-    #     export_name="AshLoad.tif",
-    #     crs=None):
-
-    #     Ngrains = self.params.grains.bins
-
-    #     if Ngrains==1:
-    #         ds = self.raster_ashload_for_grain_class(0, vmin=vmin, nodata=0.0, clipped=True)
-    #     else:
-    #         # Find largest extent, will be smallest grain size
-    #         # imax = np.argmax(self.params.model.xyScale)
-    #         imax = np.argmax(np.maximum(self.params.model.xScale, self.params.model.yScale))
-
-    #         # Initialize with this ash load
-    #         ds = self.raster_ashload_for_grain_class(imax, vmin= vmin/Ngrains/10, nodata=0.0, clipped=False)
-
-    #         ds = ds.rio.reproject(ds.rio.crs, resolution=resolution, resampling=Resampling.cubic, nodata=0.0)
-
-    #         # Loop through remaining, reproject to match
-    #         for igrain in range(Ngrains):
-    #             # skip over the already used result
-    #             if igrain==imax:
-    #                 continue
-
-    #             ds_tmp = self.raster_ashload_for_grain_class(igrain, vmin= vmin/Ngrains/100, nodata=0.0, clipped=False)
-
-    #             ds_tmp = ds_tmp.rio.reproject_match(ds, nodata=0.0, resampling=Resampling.cubic)
-
-    #             ds += ds_tmp
-
-    #     ds = ds.where(ds.ash_load >= vmin, nodata)
-
-    #     ds["ash_load"].attrs["short_name"] = "ash_load"
-    #     ds["ash_load"].attrs[
-    #         "long_name"
-    #     ] = "total ash load at ground level for all grain classes"
-    #     ds["ash_load"].attrs["units"] = "kg/m**2"
-    #     ds["ash_load"].rio.write_nodata(nodata, inplace=True)
-
-    #     ds.x.attrs["units"] = "metres"
-    #     ds.y.attrs["units"] = "metres"
-
-    #     if crs is not None:
-    #         ds = ds.rio.reproject(crs, resampling=Resampling.cubic)
-
-    #     return ds
-
-    def contour_settling_flux(self, grain_i, logscale=True, vmin=1e-6):
-
-        self._check_valid_grain(grain_i)
-        data = self.SettlingFlux[:, :, grain_i]
-        vmax = np.nanmax(data)
-        mag = np.log10(vmax)
-        if mag > 0:
-            mag = ceil(mag)
-        else:
-            mag = floor(mag)
-        vmax = nice_round_up(vmax, mag=10**mag)
-
-        fx = interp1d(np.arange(0, len(self.x)), self.x[:, grain_i] + self.utm[0])
-        fy = interp1d(np.arange(0, len(self.y)), self.y[:, grain_i] + self.utm[1])
-
-        if logscale:
-            levels = log_levels(vmin, vmax)
-        else:
-            levels = lin_levels(vmin, vmax)
-
-        g = None
-        for level in levels:
-            C = find_contours(data, level)
-
-            if len(C) > 0:
-                for jj, p in enumerate(C):
-                    pxy = np.zeros_like(p)
-                    px = fx(p[:, 1])
-                    py = fy(p[:, 0])
-                    pxy[:, 0] = px
-                    pxy[:, 1] = py
-
-                    this_poly = Polygon(pxy)
-                    if not this_poly.is_empty:
-                        if jj == 0:
-                            geom = this_poly
-                            g_tmp = gpd.GeoDataFrame(
-                                {
-                                    "SettlingFlux": [level],
-                                    "GrainClass": [grain_i],
-                                    "GrainSize": [self.params.grains.diameter[grain_i]],
-                                },
-                                geometry = [geom],
-                                crs=self.params.source.utmcode,
-                            )
-                        else:
-                            current_geom = cast(BaseGeometry, g_tmp.geometry.iloc[0])
-                            if current_geom.contains(this_poly):
-                                geom = current_geom.difference(this_poly)
-                            else:
-                                geom = current_geom.union(this_poly)
-                            g_tmp.set_geometry(gpd.GeoSeries([geom], crs=g_tmp.crs), inplace=True)
-
-            if g is None:
-                g = gpd.GeoDataFrame(g_tmp).set_geometry("geometry")
-            else:
-                g = gpd.GeoDataFrame(concat([g, g_tmp], ignore_index=True))
-
-        if g is not None:
-            g["SettlingFlux"] = g["SettlingFlux"].astype("float64")
-            g["GrainClass"] = g["GrainClass"].astype("int64")
-        else:
-            # Handle the "no geometry produced" case
-            g = gpd.GeoDataFrame(
-                columns=["SettlingFlux", "GrainClass", "GrainSize", "geometry"],
-                geometry="geometry",
-                crs=self.params.source.utmcode)
-
-        return g
-
-    def plot_settling_flux_for_grain_class(
-        self,
-        grain_i: int,
-        logscale: bool = True,
-        vmin: float = 1e-6,
-        vmax: float | None =None,
-        cmap: str | Colormap = "Purples",
-        basemap: bool = True,
-        alpha: float = 0.5,
-        max_zoom: int | None = None,
-        show: bool = True,
-        save: bool = False,
-        save_name: str = "ashdisperse_result.png",
-        min_ax_width: float | None = None,
-        min_ax_height: float | None = None,
-    ) -> tuple[Figure, Axes, Colorbar]:
-        
-        self._check_valid_grain(grain_i)
-
-        if isinstance(cmap, str):
-            cmap = plt.get_cmap(cmap)
-
-        ds = self.raster_settlingflux_for_grain_class(
-            grain_i, vmin=vmin, crs=webmerc["init"]
-        )
-        if ds is None:
-            raise RuntimeError("No data in plot_settling_flux_for_grain_class()")
-
-        x = ds.x
-        y = ds.y
-        data = ds["settling_flux"].values
-
-        x_intrp = interp1d(np.arange(len(x)), x)
-        y_intrp = interp1d(np.arange(len(y)), y)
-
-        auto_vmin, auto_vmax = _auto_vmin_vmax(np.nanmax(data))
-
-        if vmax is None:
-            vmax = auto_vmax
-        else:
-            mag = np.log10(vmax)
-            mag = ceil(mag) if mag>0 else floor(mag)
-
-        if vmin is None:
-            vmin = auto_vmin
-        
-        if logscale:
-            levels = log_levels(vmin, vmax)
-            norm = LogNorm(vmin=vmin, vmax=vmax)
-        else:
-            levels = lin_levels(vmin, vmax, num=20)
-            norm = Normalize(vmin=vmin, vmax=vmax)
-
-        n_intervals = max(len(levels) - 1, 1)
-        interval_colors = [cmap(i / n_intervals) for i in range(n_intervals)]
-        banded_cmap = ListedColormap(interval_colors)
-        banded_norm = BoundaryNorm(levels, ncolors=banded_cmap.N, clip=False)
-
-        fig, ax = plt.subplots()
-        for j in range(n_intervals):
-            l_low = levels[j]
-            l_high = levels[j + 1]
-            # Choose a representative threshold to find contours;
-            # to fill the band, we can fill between contours of l_low and l_high.
-            # Since find_contours finds a single-level isovalue, a simple approach
-            # is to fill using the lower bound and color it by band j.
-            cntrs = find_contours(data, l_low)
-            for c in cntrs:
-                ax.fill(
-                    x_intrp(c[:, 1]),
-                    y_intrp(c[:, 0]),
-                    color=interval_colors[j],
-                    alpha=alpha,
-                    zorder=1,
-                )
-
-        source = self.source_marker.to_crs(webmerc["init"])
-        source.plot(ax=ax, marker="^", color="k", markersize=20, zorder=2)
-
-        xlim = list(ax.get_xlim())
-        ylim = list(ax.get_ylim())
-
-        x_width = xlim[1] - xlim[0]
-        y_height = ylim[1] - ylim[0]
-
-        min_ax_width = int(1.5 * x_width)
-        min_ax_height = int(1.5 * y_height)
-
-        set_min_axes(ax, min_width=min_ax_width, min_height=min_ax_height)
-
-        fig = set_figure_size(fig, ax)
-
-        ax.get_xaxis().set_visible(False)
-        ax.get_yaxis().set_visible(False)
-
-        divider = make_axes_locatable(ax)
-        cax = divider.append_axes("right", size="5%", pad=0.1)
-
-        sm = cm.ScalarMappable(norm=banded_norm, cmap=banded_cmap)
-        # sm = cm.ScalarMappable(norm=norm, cmap=cmap)
-        sm.set_array([])  # required for some Matplotlib versions
-        cbar = fig.colorbar(sm, cax=cax)
-
-        if logscale:
-            cbar.locator = ticker.LogLocator(base=10)
-            cbar.formatter = ticker.LogFormatterSciNotation(base=10)
-            cbar.update_ticks()
-
-        cbar.set_label("Settling flux (kg/m\u00B2/s)")
-
-        source_geom = source.geometry.iloc[0]
-        if not isinstance(source_geom, Point):
-            raise TypeError(f"source geometry must be a Point")
-
-        ax = ax_ticks(ax, source_geom.x, source_geom.y)
-        if basemap:
-            ax = add_opentopo_basemap(ax, zorder=0)
-            (Narrow, ntext) = add_north_arrow(ax, zorder=11, fontsize=16)
-            (scalebar, sbframe) = add_scale_bar(ax, segments=1)
-
-        plt.draw()
-        if save:
-            plt.savefig(save_name, dpi=300, transparent=True, format="png")
-
-        if show:
-            plt.show()
-        else:
-            plt.close(fig)
-        return (fig, ax, cbar)
-
-    def plot_ashload_for_grain_class(
-        self,
-        grain_i: int,
-        logscale: bool=True,
-        vmin: float = 1e-6,
-        vmax: float | None = None,
-        cmap: str | Colormap = "plasma",
-        basemap: bool = True,
-        alpha: float = 0.5,
-        max_zoom: int | None = None,
-        show: bool = True,
-        save: bool = False,
-        save_name: str = "ashdisperse_result.png",
-        min_ax_width: float | None = None,
-        min_ax_height: float | None = None,
-    ) -> tuple[Figure, Axes, Colorbar]:
-        
-        self._check_valid_grain(grain_i)
-
-        if isinstance(cmap, str):
-            cmap = plt.get_cmap(cmap)
-
-        ds = self.raster_ashload_for_grain_class(
-            grain_i, vmin=vmin, crs=webmerc["init"]
-        )
-        if ds is None:
-            raise RuntimeError("No data in plot_ashload_for_grain_class()")
-
-        x = ds.x
-        y = ds.y
-        data = ds["ash_load"].values
-
-        x_intrp = interp1d(np.arange(len(x)), x)
-        y_intrp = interp1d(np.arange(len(y)), y)
-
-        auto_vmin, auto_vmax = _auto_vmin_vmax(np.nanmax(data))
-
-        if vmax is None:
-            vmax = auto_vmax
-        else:
-            mag = np.log10(vmax)
-            if mag > 0:
-                mag = ceil(mag)
-            else:
-                mag = floor(mag)
-
-        if logscale:
-            levels = log_levels(vmin, vmax)
-            norm = LogNorm(vmin=vmin, vmax=vmax)
-        else:
-            levels = lin_levels(vmin, vmax, num=20)
-            norm = Normalize(vmin=vmin, vmax=vmax)
-
-        n_intervals = max(len(levels) - 1, 1)
-        interval_colors = [cmap(i / n_intervals) for i in range(n_intervals)]
-        banded_cmap = ListedColormap(interval_colors)
-        banded_norm = BoundaryNorm(levels, ncolors=banded_cmap.N, clip=False)
-
-        fig, ax = plt.subplots()
-        for j in range(n_intervals):
-            l_low = levels[j]
-            # Choose a representative threshold to find contours;
-            # to fill the band, we can fill between contours of l_low and l_high.
-            # Since find_contours finds a single-level isovalue, a simple approach
-            # is to fill using the lower bound and color it by band j.
-            cntrs = find_contours(data, l_low)
-            for c in cntrs:
-                ax.fill(
-                    x_intrp(c[:, 1]),
-                    y_intrp(c[:, 0]),
-                    color=interval_colors[j],
-                    alpha=alpha,
-                    zorder=1,
-                )
-
-        source = self.source_marker.to_crs(webmerc["init"])
-        source.plot(ax=ax, marker="^", color="k", markersize=20, zorder=2)
-
-        xlim = list(ax.get_xlim())
-        ylim = list(ax.get_ylim())
-
-        x_width = xlim[1] - xlim[0]
-        y_height = ylim[1] - ylim[0]
-
-        min_ax_width = int(1.5 * x_width)
-        min_ax_height = int(1.5 * y_height)
-
-        set_min_axes(ax, min_width=min_ax_width, min_height=min_ax_height)
-
-        fig = set_figure_size(fig, ax)
-
-        ax.get_xaxis().set_visible(False)
-        ax.get_yaxis().set_visible(False)
-
-        divider = make_axes_locatable(ax)
-        cax = divider.append_axes("right", size="5%", pad=0.1)
-
-        sm = cm.ScalarMappable(norm=banded_norm, cmap=banded_cmap)
-        # sm = cm.ScalarMappable(norm=norm, cmap=cmap)
-        sm.set_array([])  # required for some Matplotlib versions
-        cbar = fig.colorbar(sm, cax=cax)
-
-        if logscale:
-            cbar.locator = ticker.LogLocator(base=10)
-            cbar.formatter = ticker.LogFormatterSciNotation(base=10)
-            cbar.update_ticks()
-
-        cbar.set_label("Ash load (kg/m\u00B2)")
-
-        source_geom = source.geometry.iloc[0]
-        if not isinstance(source_geom, Point):
-            raise TypeError(f"source geometry must be a Point")
-
-        ax = ax_ticks(ax, source_geom.x, source_geom.y)
-        if basemap:
-            ax = add_opentopo_basemap(ax, zorder=0)
-            (Narrow, ntext) = add_north_arrow(ax, zorder=11, fontsize=16)
-            (scalebar, sbframe) = add_scale_bar(ax, segments=1)
-
-        plt.draw()
-        if save:
-            plt.savefig(save_name, dpi=300, transparent=True, format="png")
-
-        if show:
-            plt.show()
-        else:
-            plt.close(fig)
-        return (fig, ax, cbar)
-
-    def contour_ashload_for_grain_class(self, grain_i, cntrs_levels="log", vmin=1e-2):
-
-        self._check_valid_grain(grain_i)
-
-        ashload = self.raster_ashload_for_grain_class(
-            grain_i,
-            vmin=1e-6,
-            nodata=np.nan,
-            masked=False,
-            crs=webmerc["init"],
-        )
-        if ashload is None:
-            return None
-
-        maxload = np.nanmax(ashload["ash_load"])
-        mag = np.log10(maxload)
-        if mag > 0:
-            mag = ceil(mag)
-        else:
-            mag = floor(mag)
-        vmax = nice_round_up(maxload, mag=10**mag)
-
-        if vmin is None:
-            vmin = 10 ** (mag - 3)
-
-        if cntrs_levels == "log":
-            levels = log_levels(vmin, vmax)
-        else:
-            levels = lin_levels(vmin, vmax)
-
-        g = self._raster_contour(
-            ashload["ash_load"], str(self.params.grains.diameter[grain_i]), levels
-        )
-        g.rename(columns={"contour": "load", "name": "grain_size"}, inplace=True)
-        return g
-
-    def plot_conc_for_grain_class(
-        self, grain_i, logscale=True, vmin=1e-6, cmap="bone", basemap=False
-    ):
-        
-        self._check_valid_grain(grain_i)
-
-        if isinstance(cmap, str):
-            cmap = plt.get_cmap(cmap)
-
-        Nz = self.params.output.Nz
-        rows, cols = plot_rowscols(Nz + 1)
-        fig, axes = plt.subplots(nrows=rows, ncols=cols, sharex=True, sharey=True)
-        maxc = np.nanmax(self.Cz[:, :, :, grain_i])
-        mag = np.log10(maxc)
-        if mag > 0:
-            mag = ceil(mag)
-        else:
-            mag = floor(mag)
-        vmax = nice_round_up(maxc, mag=10**mag)
-
-        cbar_fig, cbar_ax = plt.subplots()
-        if logscale:
-            levels = log_levels(vmin, vmax)
-            tmp = cbar_ax.scatter(
-                levels, np.ones_like(levels), c=levels, cmap=cmap, norm=LogNorm()
-            )
-        else:
-            levels = lin_levels(vmin, vmax, num=20)
-            tmp = cbar_ax.scatter(
-                levels, np.ones_like(levels), c=levels, cmap=cmap, norm=Normalize()
-            )
-
-        x = self.x[:, grain_i] / 1e3
-        y = self.y[:, grain_i] / 1e3
-        for j, ax in enumerate(axes.reshape(-1)):
-            if j < Nz:
-                data = self.Cz[:, :, Nz - j - 1, grain_i]
-                if np.nanmax(data) > vmin:
-                    # # data = np.ma.masked_where(data <= vmin, data)
-                    data[data <= vmin] = np.nan
-                    if logscale:
-                        CS = ax.contourf(
-                            x,
-                            y,
-                            data,
-                            levels,
-                            locator=ticker.LogLocator(),
-                            cmap=cmap,
-                            origin="lower",
-                        )
-                    else:
-                        CS = ax.contourf(
-                            x,
-                            y,
-                            data,
-                            levels,
-                            cmap=cmap,
-                            origin="lower",
-                            vmin=vmin,
-                            vmax=vmax,
-                        )
-                ax.set_title(
-                    f"z = {self.params.output.altitudes[Nz - j - 1]} m", fontsize=10
-                )
-            elif j == Nz:
-                data = self.C0[:, :, grain_i]
-                data[data <= 1e-6] = np.nan
-                if np.nanmax(data) > vmin:
-                    if logscale:
-                        CS = ax.contourf(
-                            x,
-                            y,
-                            data,
-                            levels,
-                            locator=ticker.LogLocator(),
-                            cmap=cmap,
-                            origin="lower",
-                        )
-                    else:
-                        CS = ax.contourf(
-                            x,
-                            y,
-                            data,
-                            levels,
-                            cmap=cmap,
-                            origin="lower",
-                            vmax=vmax,
-                        )
-                ax.set_title("z = 0 m")
-            else:
-                ax.axis("off")
-
-        fig.subplots_adjust(right=0.75)
-        cbar_ax = fig.add_axes(rect=(0.8, 0.2, 0.05, 0.7))
-
-        cbar = fig.colorbar(tmp, cax=cbar_ax)
-        cbar.minorticks_off()
-        cbar.set_label("Ash concentration (kg/m\u00B3)")
-        plt.close(cbar_fig)
-
-        if basemap:
-            ax = add_opentopo_basemap(ax, zorder=0)
-            (Narrow, ntext) = add_north_arrow(ax, zorder=11, fontsize=16)
-            (scalebar, sbframe) = add_scale_bar(ax, segments=1)
-
-        return (fig, ax, cbar)
-
-    def plot_iso_conc_for_grain_class(self, grain_i, conc):
-        self._check_valid_grain(grain_i)
-        C = self.Cz[:, :, :, grain_i]
-
-        if np.nanmax(C) < conc:
-            message = (
-                "In plotIsoConc, no concentration values in excess of"
-                + " {}".format(conc)
-            )
-            print(message)
-            return
-
-        # xyScale = self.params.model.xyScale[grain_i]
-        xScale = self.params.model.xScale[grain_i]
-        yScale = self.params.model.yScale[grain_i]
-
-        z = self.params.output.altitudes
-
-        verts, faces, _, _ = marching_cubes(
-            np.where(C > conc, np.ones_like(C), np.zeros_like(C)),
-            0.5,
-            spacing=(1, 1, 1),
-        )
-
-        dx = self.x_dimless[1] - self.x_dimless[0]
-        dy = self.y_dimless[1] - self.y_dimless[0]
-        dz = z[1] - z[0]
-
-        yv = (
-            (verts[:, 0] * dx - np.pi)
-            * xScale #xyScale
-            * self.params.model.Lx[grain_i]
-            / np.pi
-            / 1e3
-        )
-        xv = (
-            (verts[:, 1] * dy - np.pi)
-            * yScale #xyScale
-            * self.params.model.Ly[grain_i]
-            / np.pi
-            / 1e3
-        )
-        zv = verts[:, 2] * dz
-
-        fig = plt.figure()
-        ax = fig.add_subplot(111, projection="3d")
-
-        ax.plot_trisurf(xv, yv, faces, zv, cmap="Spectral", lw=1)
-        ax.set_xlabel("Easting (km)")
-        ax.set_ylabel("Northing (km)")
-        ax.set_zlabel("Altitude (m)")
-
-    def plot_ashload(
-        self,
-        resolution=300.0,
-        logscale=True,
-        cmap="viridis",
-        vmin=1e-3,
-        nodata=-1,
-        alpha=0.5,
-        basemap=False,
-        export_gtiff=False,
-        export_name="AshLoad.tif",
-        show=True,
-        ds=None,
-    ):
-        """
-        Plot total ash load as filled contours.
-
-        Parameters
-        ----------
-        resolution : float, optional
-            Output grid resolution (default: 300.0). Ignored if ds is provided.
-        logscale : bool, optional
-            Use logarithmic color scale (default: True).
-        cmap : matplotlib colormap, optional
-            Colormap to use (default: viridis).
-        vmin : float, optional
-            Minimum value to plot (default: 1e-3).
-        nodata : float, optional
-            Value to use for nodata (default: -1).
-        alpha : float, optional
-            Alpha blending for filled contours (default: 0.5).
-        basemap : bool, optional
-            If True, add a basemap (default: False).
-        export_gtiff : bool, optional
-            If True, write a GeoTIFF (default: False).
-        export_name : str, optional
-            Filename for GeoTIFF (default: 'AshLoad.tif').
-        show : bool, optional
-            If True, show the plot (default: True).
-        ds : xarray.Dataset, optional
-            If provided, use this dataset (must have 'ash_load'). Otherwise, compute from model.
-
-        Returns
-        -------
-        fig, ax, cbar : tuple
-            Matplotlib Figure, Axes, and Colorbar objects.
-
-        Notes
-        -----
-        If ds is not provided, the function computes the total ash load using current model parameters.
-        """
-
-        if isinstance(cmap, str):
-            cmap = plt.get_cmap(cmap)
-
-        if ds is None:
-            ds = self.raster_total_ashload(
-                resolution=resolution, 
-                vmin=vmin/10, 
-                nodata=nodata, 
-                crs=webmerc["init"]
-            )
-        if ds is None:
-            raise RuntimeError("No data in plot_ashload()")
-
-        if export_gtiff:
-            arr = ds["ash_load"].values
-            x = ds.x.values
-            y = ds.y.values
-            self.write_gtiff(arr, x, y, export_name, nodata=nodata, vmin=vmin, resolution=None)
-        
-        x = ds.x
-        y = ds.y
-        data = ds["ash_load"].values
-
-        x_intrp = interp1d(np.arange(len(x)), x)
-        y_intrp = interp1d(np.arange(len(y)), y)
-
-        maxc = np.nanmax(data)
-        mag = np.log10(maxc)
-        if mag > 0:
-            mag = ceil(mag)
-        else:
-            mag = floor(mag)
-        vmax = nice_round_up(maxc, mag=10**mag)
-        data = np.ma.masked_where(data <= vmin, data)
-
-        cbar_fig, cbar_ax = plt.subplots()
-        if logscale:
-            levels = log_levels(vmin, vmax)
-            tmp = cbar_ax.scatter(
-                levels, np.ones_like(levels), c=levels, cmap=cmap, norm=LogNorm()
-            )
-        else:
-            levels = lin_levels(vmin, vmax, num=20)
-            tmp = cbar_ax.scatter(
-                levels, np.ones_like(levels), c=levels, cmap=cmap, norm=Normalize()
-            )
-
-        fig, ax = plt.subplots()
-        for j, l in enumerate(levels):
-            cntrs = find_contours(data, l)
-            for c in cntrs:
-                ax.fill(
-                    x_intrp(c[:, 1]),
-                    y_intrp(c[:, 0]),
-                    color=cmap(j / len(levels)),
-                    alpha=alpha,
-                    zorder=1,
-                )
-
-        source = self.source_marker.to_crs(webmerc["init"])
-        source.plot(ax=ax, marker="^", color="k", markersize=20, zorder=2)
-
-        xlim = list(ax.get_xlim())
-        ylim = list(ax.get_ylim())
-
-        x_width = xlim[1] - xlim[0]
-        y_height = ylim[1] - ylim[0]
-
-        min_ax_width = int(1.5 * x_width)
-        min_ax_height = int(1.5 * y_height)
-
-        set_min_axes(ax, min_width=min_ax_width, min_height=min_ax_height)
-
-        fig = set_figure_size(fig, ax)
-
-        ax.get_xaxis().set_visible(False)
-        ax.get_yaxis().set_visible(False)
-
-        divider = make_axes_locatable(ax)
-        cax = divider.append_axes("right", size="5%", pad=0.1)
-
-        cbar = plt.colorbar(tmp, ax=ax, cax=cax)
-        cbar.minorticks_off()
-        cbar.set_label("Ash load (kg/m\u00B2)")
-        plt.close(cbar_fig)
-
-        source_geom = source.geometry.iloc[0]
-        if not isinstance(source_geom, Point):
-            raise TypeError(f"source geometry must be a Point")
-
-        ax = ax_ticks(ax, source_geom.x, source_geom.y)
-
-        if basemap:
-            ax = add_opentopo_basemap(ax, zorder=0)
-            (Narrow, ntext) = add_north_arrow(ax, zorder=11, fontsize=16)
-            (scalebar, sbframe) = add_scale_bar(ax, segments=1)
-
-        plt.draw()
-
-        if show:
-            plt.show()
-        else:
-            plt.close(fig)
-
-        return (fig, ax, cbar)
-    
-    def plot_spectrum_for_grainsize(self, grain_i, vmin=None, vmax=None):
-        fig, ax = plt.subplots()
-        im = ax.imshow(np.log10(np.absolute(self.C0_FT[:,:,grain_i])), vmin=vmin, vmax=vmax)
-        plt.colorbar(im)
-        plt.show()
-
-    def folium_ashloads(self, savename, vmin=1e-3):
-
-        m = folium.Map(
-            location=[self.params.source.latitude, self.params.source.longitude],
-            zoom_start=13,
-            control_scale=True,
-            prefer_canvas=True,
-            tiles="https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",
-            attr="OpenTopoMap"
-        )
-
-        style_func = lambda x: {
-            "weight": 0.1,
-            "color": "black",
-            "fillColor": cmap(x["properties"]["load"]),
-            "fillOpacity": 0.5,
-        }
-
-        for grain_i in range(self.params.grains.bins):
-            g = self.contour_ashload_for_grain_class(grain_i, vmin=1e-4)
-            if g is None:
-                continue
-            else:
-                g = g.to_crs(webmerc["init"])
-                g["geoid"] = g.index.astype(str)
-                loads = g[["geoid", "load", "grain_size", "geometry"]]
-                loads["grain_size"] = loads["grain_size"].astype(float) * 1e6
-                loads["grain_size"] = loads["grain_size"].map("{0:.2f}".format)
-
-                geo_str = loads.to_json()
-
-                if vmin is None:
-                    vmin = loads.load.min()
-                vmax = loads.load.max()
-
-                levels = log_steps(
-                    nice_round_down(vmin, mag=10 ** np.floor(np.log10(vmin))),
-                    nice_round_up(vmax),
-                    step=10,
-                )
-
-                
-                viridis: branca_LinearColormap = cast(branca_LinearColormap, getattr(branca_linear, "viridis"))
-                cmap: branca_StepColormap = viridis.to_step(
-                    data=loads["load"], index=levels, method="log", round_method="log10"
-                )
-
-                cmap.caption = "ash load (kg/m^2) for {0:.2f} micron grains".format(
-                    self.params.grains.diameter[grain_i] * 1e6
-                )
-
-                lm = folium_features.GeoJson(
-                    loads,
-                    style_function=style_func,
-                    control=True,
-                    name="Grain size = {0:.2f} microns".format(
-                        self.params.grains.diameter[grain_i] * 1e6
-                    ),
-                    tooltip=folium_features.GeoJsonTooltip(
-                        fields=["grain_size", "load"],
-                        aliases=["Grain size (microns)", "Ash load (kg/m^2)"],
-                        style=(
-                            "background-color: white; color: #333333; font-family: arial; font-size: 12px; padding: 10px;"
-                        ),
-                        sticky=True,
-                    ),
-                )
-
-                m.add_child(lm)
-                m.add_child(cmap)
-                m.add_child(BindColormap(lm, cmap))
-
-        folium.LayerControl().add_to(m)
-
-        m.save(savename)

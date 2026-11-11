@@ -11,12 +11,12 @@ Example:
     result = solve(params, met, timer=True)
 
     for grain_i in range(0, params.grains.bins):
-        result.plot_settling_flux_for_grain_class(grain_i)
-        result.plot_conc_for_grain_class(grain_i)
-        result.plot_iso_conc_for_grain_class(grain_i, 1e-4)
+        result.plot("settling_flux", grain=grain_i)
+        result.plot_heights(grain=grain_i)
+        result.plot_isosurface(grain_i, 1e-4)
 
-    result.plot_ashload(resolution=500., vmin=1e-4, nodata=-1,
-                        export_gtiff=True, export_name='AshLoad.tif')
+    result.plot(vmin=1e-4)
+    result.to_geotiff("AshLoad.tif", threshold=1e-4)
 """
 import os
 
@@ -234,16 +234,9 @@ if __name__ == "__main__":
     result = solve(params, Met, timer=True)
 
     for grain_i in range(0, params.grains.bins):
-        result.plot_settling_flux_for_grain_class(grain_i)
-        result.plot_conc_for_grain_class(grain_i)
-        result.plot_iso_conc_for_grain_class(grain_i, 1e-4)
+        result.plot("settling_flux", grain=grain_i)
+        result.plot_heights(grain=grain_i)
+        result.plot_isosurface(grain_i, 1e-4)
 
-    _ = result.get_ashload(
-        resolution=500.0,
-        vmin=1e-4,
-        nodata=-1,
-        export_gtiff=True,
-        export_name="AshLoad.tif",
-    )
-
-    result.plot_ashload(resolution=500, vmin=0.1)
+    result.to_geotiff("AshLoad.tif", threshold=1e-4)
+    result.plot(vmin=0.1)

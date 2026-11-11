@@ -300,10 +300,9 @@ def test_per_grain_resolution_equals_own_grid(met):
     assert np.array_equal(mixed.C0_FT[..., 1], fine.C0_FT[..., 1])
     assert np.array_equal(mixed.Cz_FT[..., 1], fine.Cz_FT[..., 1])
     # grains combine as before
-    _, _, tot_mixed = mixed.get_total_ashload(resolution=5000.0)
-    _, _, tot_fine = fine.get_total_ashload(resolution=5000.0)
-    assert tot_mixed.shape == tot_fine.shape
-    assert np.ma.max(np.abs(tot_mixed - tot_fine)) < 0.05 * np.ma.max(tot_fine)
+    tot_mixed = mixed.field(resolution=5000.0, extent=(-3e5, -3e5, 3e5, 3e5)).values
+    tot_fine = fine.field(resolution=5000.0, extent=(-3e5, -3e5, 3e5, 3e5)).values
+    assert np.abs(tot_mixed - tot_fine).max() < 0.05 * tot_fine.max()
 
 
 def test_grain_N_log2_cut_off_warned(met):
@@ -363,9 +362,11 @@ def test_unconverged_modes_flagged_and_warned(met, tmp_path):
 
     # carried by derived results, regridding and NetCDF files
     assert r.change_MER(2e6).converged is False
-    up = r.linear_interp(6, 6)
+    up = r.resample(6, 6)
     assert up.unconverged.shape == up.C0_FT.shape
-    assert up.unconverged_modes.sum() == r.unconverged_modes.sum()
+    # a flagged Nyquist mode of the old grid flags both modes it becomes
+    assert np.array_equal(up.unconverged[:16, :16], r.unconverged[:16, :16])
+    assert up.unconverged_modes.sum() >= r.unconverged_modes.sum()
     fname = tmp_path / "r.nc"
     r.to_netcdf(str(fname))
     back = ad.load_result(str(fname))
@@ -453,7 +454,7 @@ def test_mass_conserved_by_derived_results(met):
     set_num_threads(2)
     r = ad.solve(_with_emission(_params(Nx_log2=4, Ny_log2=4), lower=2000.0), met)
     for d in (r.change_MER(3.7e6), r.change_duration(1234.0),
-              r.change_grain_proportions([0.2, 0.8]), r.linear_interp(5, 5),
+              r.change_grain_proportions([0.2, 0.8]), r.resample(5, 5),
               ad.refine(r, _with_emission(_params(Nx_log2=5, Ny_log2=5), lower=2000.0), met)):
         assert np.allclose(_mass_ratio(d), 1.0, rtol=0, atol=_MASS_TOL)
 

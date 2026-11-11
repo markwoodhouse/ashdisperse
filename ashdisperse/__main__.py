@@ -54,12 +54,4 @@ set_default_threads()
 result = solve(params, met, timer=True)
 
 for grain_i in range(0, params.grains.bins):
-    result.plot_ashload_for_grain_class(0, vmin=1e-2, save_name=save_name)
-
-# for grain_i in range(0, params.grains.bins):
-#     result.plotSettlingFlux(grain_i)
-#     result.plotConc(grain_i)
-#     result.plotIsoConc(grain_i, 1e-4)
-
-# _ = result.getAshLoad(resolution=500., vmin=1e-4, nodata=-1,
-#                       export_gtiff=True, export_name='AshLoad.tif')
+    result.plot(grain=grain_i, vmin=1e-2, save=f"{save_name}_grain{grain_i}.png")
