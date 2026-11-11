@@ -14,6 +14,11 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- `update_parameters(params, Met, ...)`, the old form the example notebook
+  uses, passed the met data as the run name and failed in numba ("Cannot
+  cast ... MetData to unicode_type").  It now warns (DeprecationWarning)
+  and ignores the met data; any other name that is not a str raises a
+  TypeError.
 - Horizontal scaling: the vertical ODE of each Fourier mode is scaled with
   the horizontal length U_scale H / W_s (= Velocity_ratio H), but its
   wavenumbers were taken on the grid of the physical domain, which is

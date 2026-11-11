@@ -1050,3 +1050,15 @@ def test_resolve_load_limit_and_wrap_around_warn(met):
     assert info.wraps
     with pytest.raises(ValueError):
         ad.resolve_load(_params(), met, 0.0)
+
+
+def test_update_parameters_old_met_argument(met):
+    # update_parameters(params, Met, ...) (the old form) warns and ignores
+    # the met data; any other non-str name is refused
+    p = _params()
+    name = p.source.name
+    with pytest.warns(DeprecationWarning, match="no longer takes the met data"):
+        q = ad.update_parameters(p, met, Nx_log2=6, Ny_log2=6)
+    assert q.solver.Nx_log2 == 6 and q.source.name == name
+    with pytest.raises(TypeError, match="name must be a str"):
+        ad.update_parameters(p, 3.0)

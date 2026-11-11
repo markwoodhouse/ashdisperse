@@ -1,5 +1,6 @@
 import datetime
 import os
+import warnings
 from collections import OrderedDict
 from typing import Optional
 
@@ -213,6 +214,19 @@ def update_parameters(
     heat_flux=None,
     mixing_length=None,
 ):
+
+    # update_parameters(A, Met, ...) was the old form: the met data are no
+    # longer used here (solve applies them), and would land in name
+    if name is not None and not isinstance(name, str):
+        from ..met.met import MetData
+        if isinstance(name, MetData):
+            warnings.warn("update_parameters no longer takes the met data: "
+                          "call update_parameters(params, ...) without it.",
+                          DeprecationWarning, stacklevel=2)
+            name = None
+        else:
+            raise TypeError(f"update_parameters: name must be a str, not {type(name).__name__} "
+                            f"(pass the other settings by keyword)")
 
     # solver
     if domX is not None:
