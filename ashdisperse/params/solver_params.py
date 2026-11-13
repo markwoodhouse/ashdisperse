@@ -22,6 +22,7 @@ solver_spec["upper_map_factor"] = float64  # upper-domain map scale / settling-d
 solver_spec["element_factor"] = float64  # lower-domain element size / settling-diffusion length
 solver_spec["emission_breakpoints"] = boolean  # element boundaries at emission ends (always True; False only for tests)
 solver_spec["met_fit_tol"] = float64  # largest error of the met profiles fitted on an element
+solver_spec["element_min_N_log2"] = int64  # lower elements' ladder start (log2 N); 0 = by epsilon
 solver_spec["grain_N_log2"] = int64[::1]  # optional per-grain horizontal resolution (log2); empty = global
 
 
@@ -43,6 +44,7 @@ class SolverParameters:
         element_factor=30.0,
         fft_window=4,
         met_fit_tol=1e-4,
+        element_min_N_log2=0,
     ):
         self.meps = np.finfo(np.float64).eps
 
@@ -100,6 +102,15 @@ class SolverParameters:
         # larger one is faster.  (One fit over [0, H] was 0.1-1% out on
         # reanalysis levels.)
         self.met_fit_tol = np.float64(met_fit_tol)
+        # The lower elements start their Chebyshev ladder at N =
+        # 2^element_floor_log2() (or minN, if larger): element_min_N_log2,
+        # or with 0 (the default) 5 (N = 32) when epsilon <= 1e-10 and 6
+        # (N = 64) otherwise.  At epsilon = 1e-8, N = 32 lets the chop test
+        # accept series resolved only to about epsilon (errors up to 2
+        # epsilon, against epsilon/3 from N = 64); at 1e-10 the two agree to
+        # about epsilon or better (2e-13 on Hekla, where N = 32 is 15-30%
+        # faster at 256^2-1024^2).
+        self.element_min_N_log2 = np.int64(element_min_N_log2)
         # Optional per-grain horizontal resolution, log2 of the number of
         # Fourier modes in each direction (empty: every grain uses
         # Nx_log2/Ny_log2).  Set with set_grain_N_log2().  A grain with
@@ -112,6 +123,14 @@ class SolverParameters:
         """Set per-grain resolutions from an int64 array of log2 sizes, one
         per grain class; an empty array restores the global resolution."""
         self.grain_N_log2 = n_log2.copy()
+
+    def element_floor_log2(self):
+        """log2 of the N at which the lower elements' ladders start."""
+        if self.element_min_N_log2 > 0:
+            return self.element_min_N_log2
+        if self.epsilon <= 1e-10:
+            return 5
+        return 6
 
     def grain_Nx(self, grain_i):
         """Number of Fourier modes in x used for grain class grain_i."""
@@ -168,6 +187,8 @@ class SolverParameters:
             raise ValueError("In SolverParameters, must have met_fit_tol>0")
         if self.z_top <= 0:
             raise ValueError("In SolverParameters, must have z_top>0")
+        if self.element_min_N_log2 != 0 and self.element_min_N_log2 < 4:
+            raise ValueError("In SolverParameters, must have element_min_N_log2 = 0 (automatic) or >= 4")
         # if self.fft_tol < 10 * self.meps:
         #     raise ValueError(
         #         f"In SolverParameters, must have fft_tol >= 10*machine epsilon = {10 * self.meps}"
@@ -221,6 +242,8 @@ class SolverParameters:
         print("  Upper-domain map factor, upper_map_factor = ", self.upper_map_factor)
         print("  Lower-domain element factor, element_factor = ", self.element_factor)
         print("  Met profile fit tolerance on the lower domain, met_fit_tol = ", self.met_fit_tol)
+        print("  Lower elements start at N = ", 2**self.element_floor_log2(),
+              " (element_min_N_log2 = ", self.element_min_N_log2, ", 0 = by epsilon)")
         if self.grain_N_log2.size > 0:
             print("  Per-grain resolution (log2), grain_N_log2 = ", self.grain_N_log2)
         print("  Resolution in x, Nx = ", self.Nx, " (Nx_log2 = ", self.Nx_log2, ")")
@@ -248,6 +271,7 @@ def _solver_dict(p):
         'element_factor': float(p.element_factor),
         'met_fit_tol': float(p.met_fit_tol),
         'grain_N_log2': [int(n) for n in p.grain_N_log2],
+        'element_min_N_log2': int(p.element_min_N_log2),
     }
 
 def _solver_params_equal(p1: SolverParameters, p2: SolverParameters) -> bool:
@@ -267,6 +291,7 @@ def _solver_params_equal(p1: SolverParameters, p2: SolverParameters) -> bool:
         (p1.element_factor == p2.element_factor) and
         (p1.emission_breakpoints == p2.emission_breakpoints) and
         (p1.met_fit_tol == p2.met_fit_tol) and
+        (p1.element_min_N_log2 == p2.element_min_N_log2) and
         (list(p1.grain_N_log2) == list(p2.grain_N_log2))
     )
     return test

@@ -183,6 +183,14 @@ All notable changes to this project will be documented in this file.
   result deposits the emitted mass.  The tests run with NUMBA_BOUNDSCHECK=1.
 
 ### Changed
+- The lower elements start their Chebyshev ladder at N = 32 when
+  `epsilon` <= 1e-10, and at N = 64 otherwise (as before).  At 1e-10 the two
+  agree to within epsilon (2e-13 on the Hekla ERA5 case) and N = 32 is
+  15-30% faster (Hekla 256^2-1024^2, Fortran CPU and GPU); at 1e-8 the chop
+  test can stop at N = 32 with errors of about 2 epsilon, against epsilon/3
+  from N = 64.  `[solver] element_min_N_log2` (default 0 = by epsilon; >= 4
+  to set it) overrides it, also in the Fortran code, and is saved with the
+  result.
 - `refine(parameters, met_data, previous, full=False, timer=False)`, in the
   order of `solve`; `refine(result, parameters, met_data)` still works,
   with a DeprecationWarning.

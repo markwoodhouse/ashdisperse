@@ -21,11 +21,6 @@ def _cheb_val(c, x):
     return x * b1 - b2 + c[0]
 
 
-# Minimum element resolution: with fewer points the chop test can accept
-# series that are not yet resolved (seen as ~1e-6 errors in testing).
-_ELEMENT_MIN_N = 64
-
-
 @njit(
     Tuple((complex128, complex128[::1], int64, int64))(
         int64, float64, float64, complex128,
@@ -50,9 +45,11 @@ def ade_mode_solve_grain_from(grain_i, kx, ky, fxy_ij, cheby, parameters, vel, k
     ell = vel.ell[grain_i]
     upper_flux = (2.0 / ell) * cheb.cheb_dif_m1(l2_c)
 
+    # lower elements start at N = 2^element_floor_log2() (SolverParameters)
+    n_floor = 2 ** parameters.solver.element_floor_log2()
     k0 = cheby.N.size - 1
     for k in range(cheby.N.size):
-        if cheby.N[k] >= _ELEMENT_MIN_N:
+        if cheby.N[k] >= n_floor:
             k0 = k
             break
     if k_lower > k0:

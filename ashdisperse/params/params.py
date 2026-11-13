@@ -135,6 +135,7 @@ def copy_parameters(A):
         element_factor=A.solver.element_factor,
         fft_window=A.solver.fft_window,
         met_fit_tol=A.solver.met_fit_tol,
+        element_min_N_log2=A.solver.element_min_N_log2,
         Nx_log2=A.solver.Nx_log2,
         Ny_log2=A.solver.Ny_log2,
     )
@@ -488,6 +489,7 @@ _SOLVER_KEYS = {
     "Nx_log2": int, "Ny_log2": int, "epsilon": float, "fft_tol": float,
     "met_cheb_N": int, "z_top": float, "upper_map_factor": float,
     "element_factor": float, "fft_window": int, "met_fit_tol": float,
+    "element_min_N_log2": int,
 }
 
 
@@ -502,8 +504,7 @@ def solver_from_dict(d: dict) -> SolverParameters:
 
     Missing keys take the SolverParameters defaults.  Keys of options that
     have been removed (plateau_factor, upper_map, emission_breakpoints,
-    met_elements) and the Fortran-only h_refine, h_refine_N_log2 are
-    ignored."""
+    met_elements, h_refine, h_refine_N_log2) are ignored."""
     solver = SolverParameters(**_given(d, _SOLVER_KEYS))
 
     gn = d.get("grain_N_log2", [])

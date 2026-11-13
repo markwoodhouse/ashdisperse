@@ -919,7 +919,7 @@ _FILE_DEFAULTS = dict(
     source=dict(radius=10e3, PlumeHeight=10e3, MER=1e6, duration=18000.0, name=""),
     solver=dict(domX=1.5, domY=1.5, minN_log2=4, maxN_log2=8, Nx_log2=8, Ny_log2=8, epsilon=1e-8,
                 fft_tol=1e-10, fft_window=4, met_cheb_N=33, z_top=50e3, upper_map_factor=10.0,
-                element_factor=30.0, met_fit_tol=1e-4),
+                element_factor=30.0, met_fit_tol=1e-4, element_min_N_log2=0),
     physical=dict(Kappa_h=100.0, Kappa_v=10.0, g=9.81, mu=1.85e-5, Kappa_v_model="none", blh=0.0,
                   u_star=0.0, heat_flux=0.0, mixing_length=150.0),
     output=dict(start=0.0, stop=40e3, step=1e3),
@@ -956,6 +956,23 @@ def test_parameter_file_defaults(tmp_path):
                  "[emission]\nlower = [0.0]\nupper = [10000.0]\nSuzuki_k = [10.0]\n")
     with pytest.raises(ValueError, match="latitude is required"):
         load_parameters(str(f))
+
+
+def test_element_floor_follows_epsilon(met):
+    # The lower elements start at N = 32 when epsilon <= 1e-10 and at N = 64
+    # otherwise, unless element_min_N_log2 is set (as the Fortran code's); at
+    # epsilon = 1e-10 the two starts agree to about epsilon (1e-10 here,
+    # 2e-13 on the Hekla case).
+    from ashdisperse.params import SolverParameters
+    assert SolverParameters().element_floor_log2() == 6
+    assert SolverParameters(epsilon=1e-10).element_floor_log2() == 5
+    assert SolverParameters(epsilon=1e-10, element_min_N_log2=7).element_floor_log2() == 7
+    with pytest.raises(ValueError, match="element_min_N_log2"):
+        ad.solve(_params(element_min_N_log2=3), met)
+    set_num_threads(2)
+    a = ad.solve(_params(epsilon=1e-10), met)
+    b = ad.solve(_params(epsilon=1e-10, element_min_N_log2=6), met)
+    assert np.abs(a.C0_FT - b.C0_FT).max() < 1e-9 * np.abs(b.C0_FT).max()
 
 
 def test_deposit_moments_match_exact():
