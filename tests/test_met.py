@@ -178,3 +178,22 @@ def test_utm_zone():
         s = SourceParameters(lat, lon, 0, 1e4, 1e4, 1e6, 1.8e4)
         s.utm_from_latlon()
         assert s.utmcode == code, (lat, lon)
+
+
+def test_settling_reynolds_number_to_rounding():
+    # White's drag law Cd Re^2 = K solved to rounding for any grain size
+    # (Newton on the quintic in sqrt(Re)), smooth in the air density: the
+    # old Brent solve stopped at |dRe| < 1e-8 within Re in [1e-6, 1e4]
+    # (errors up to 6e-6 on the Hekla sizes, far off outside that range).
+    from ashdisperse.met.met import MetData
+    g, mu = 9.81, 1.85e-5
+    for d in np.logspace(-6.5, -1.5, 21):
+        for rho_p in (1000.0, 2500.0):
+            for rho_a in (0.05, 0.6, 1.3):
+                Re, n = MetData._solve_settling_function(d, g, rho_p, rho_a, mu)
+                K = 4.0 / 3.0 * (rho_p - rho_a) * g / rho_a * d**3 * (rho_a / mu) ** 2
+                Cd = 0.25 + 24.0 / Re + 6.0 / (1.0 + np.sqrt(Re))
+                assert abs(Cd * Re * Re - K) < 1e-13 * K and n <= 12, (d, rho_p, rho_a)
+                Re2, _ = MetData._solve_settling_function(d, g, rho_p, rho_a * (1 + 1e-15), mu)
+                assert abs(Re2 - Re) < 1e-14 * Re
+    assert MetData._solve_settling_function(1e-4, g, 1.0, 1.2, mu)[0] == 0.0   # lighter than air

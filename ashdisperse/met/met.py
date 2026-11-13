@@ -272,73 +272,41 @@ class MetData:
 
     @staticmethod
     def _solve_settling_function(diam, g, rho_p, rho_a, mu, max_iter=50):
+        """Particle Reynolds number Re from White's drag law,
 
-        tolerance = 1e-8
+            Cd Re^2 = K,  Cd = 0.25 + 24/Re + 6/(1 + sqrt(Re)),
+            K = 4/3 g' d^3 (rho_a/mu)^2,  g' = (rho_p - rho_a) g / rho_a.
 
-        x0 = np.float64(1e-6)
-        x1 = np.float64(10000)
+        With s = sqrt(Re), and multiplying by 1 + s, this is the quintic
 
-        def _settling_func_white(Re, d, g, rho_p, rho_a, mu):
-            gp = (rho_p - rho_a) * g / rho_a
-            C1 = 0.25
-            C2 = 6.0
-            Cd = C1 + 24.0 / Re + C2 / (1 + np.sqrt(Re))
-            d3 = d**3
-            f = Cd * Re * Re - 4.0 / 3.0 * gp * d3 * (rho_a / mu) ** 2
-            return f
+            P(s) = 0.25 s^5 + 6.25 s^4 + 24 s^3 + 24 s^2 - K s - K = 0,
 
-        fx0 = _settling_func_white(x0, diam, g, rho_p, rho_a, mu)
-        fx1 = _settling_func_white(x1, diam, g, rho_p, rho_a, mu)
-
-        if np.abs(fx0) < np.abs(fx1):
-            x0, x1 = x1, x0
-            fx0, fx1 = fx1, fx0
-
-        x2, fx2 = x0, fx0
-        d = x2
-
-        mflag = True
+        which is convex for s > 0 with P(0) = -K < 0, so it has one positive
+        root and Newton's method from any s above it decreases monotonically
+        to it.  It starts from Re = min(K/24, 2 sqrt(K)) (Cd Re^2 >= 24 Re and
+        >= Re^2/4), and stops when an iterate no longer decreases: Re to
+        rounding (~1e-16), smooth in rho_a, for any Re, in 4-9 iterations.
+        The Fortran code (settling_reynolds) does the same operations in the
+        same order.  Returns (Re, iterations); iterations > max_iter if it
+        did not stop.  Re = 0 when rho_p <= rho_a."""
+        gp = (rho_p - rho_a) * g / rho_a
+        r = rho_a / mu
+        K = 4.0 / 3.0 * gp * (diam * diam * diam) * (r * r)
+        if not K > 0.0:
+            return 0.0, 0
+        s = np.sqrt(min(K / 24.0, 2.0 * np.sqrt(K)))
         steps_taken = 0
-
-        while steps_taken < max_iter and np.abs(x1 - x0) > tolerance:
-            fx0 = _settling_func_white(x0, diam, g, rho_p, rho_a, mu)
-            fx1 = _settling_func_white(x1, diam, g, rho_p, rho_a, mu)
-            fx2 = _settling_func_white(x2, diam, g, rho_p, rho_a, mu)
-
-            if fx0 != fx2 and fx1 != fx2:
-                L0 = (x0 * fx1 * fx2) / ((fx0 - fx1) * (fx0 - fx2))
-                L1 = (x1 * fx0 * fx2) / ((fx1 - fx0) * (fx1 - fx2))
-                L2 = (x2 * fx1 * fx0) / ((fx2 - fx0) * (fx2 - fx1))
-                new = L0 + L1 + L2
-            else:
-                new = x1 - fx1 * (x1 - x0) / (fx1 - fx0)
-
-            if (
-                (new < 0.25 * (3 * x0 + x1) or new > x1)
-                or (mflag and np.abs(new - x1) >= 0.5 * np.abs(x1 - x2))
-                or ((not mflag) and np.abs(new - x1) >= 0.5 * np.abs(x2 - d))
-                or (mflag and np.abs(x1 - x2) < tolerance)
-                or ((not mflag) and np.abs(x2 - d) < tolerance)
-            ):
-                new = 0.5 * (x0 + x1)
-                mflag = True
-            else:
-                mflag = False
-
-            fnew = _settling_func_white(new, diam, g, rho_p, rho_a, mu)
-            d, x2 = x2, x1
-
-            if fx0 * fnew < 0:
-                x1 = new
-            else:
-                x0 = new
-
-            if np.abs(fx0) < np.abs(fx1):
-                x0, x1 = x1, x0
-
+        while True:
+            if steps_taken >= max_iter:
+                return s * s, max_iter + 1
+            P = (((0.25 * s + 6.25) * s + 24.0) * s + 24.0) * s * s - K * s - K
+            dP = (((1.25 * s + 25.0) * s + 72.0) * s + 48.0) * s - K
+            t = s - P / dP
             steps_taken += 1
-
-        return x1, steps_taken
+            if not t < s:
+                break
+            s = t
+        return s * s, steps_taken
 
     def calculate_settling_speed_array(self, params, z):
 

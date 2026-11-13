@@ -14,6 +14,18 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- Settling speeds: the particle Reynolds number (White's drag law) was
+  found by Brent's method in Re in [1e-6, 1e4], stopping at |dRe| < 1e-8.
+  Settling speeds were up to 6e-6 out on the Hekla grain sizes (30 um to
+  1 mm), and far off outside that range (grains of about 1 um, or clasts
+  of 1 cm and more, by 20-600%, with no warning).  The result also jumped
+  by up to 3e-6 for density changes at rounding, which put Python and
+  Fortran results 1e-7 apart.  It is now solved by Newton's method on the
+  equivalent quintic in sqrt(Re), which converges monotonically from a
+  bound given by the drag law: to rounding for any Re, smooth in the air
+  density, in 4-9 iterations.  The Fortran code does the same, and the two
+  now agree to 1e-13 on the ERA5 Hekla case (results change by up to 1e-7
+  there).
 - Python and Fortran results on ERA5 met were up to 6e-6 apart (Hekla
   128^2, relative to the peak ground concentration), now 2e-7.  Two causes:
   the dispersal distance that sets each grain's domain scale was integrated
