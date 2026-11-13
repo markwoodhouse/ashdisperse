@@ -7,7 +7,7 @@ from tkinter.filedialog import askopenfilename
 
 import numpy as np
 import xarray as xr
-from scipy.integrate import solve_ivp
+from numba import njit
 from siphon.catalog import TDSCatalog
 from xarray.backends import NetCDF4DataStore
 
@@ -705,32 +705,60 @@ def set_met_parameters(params_set, met_set):
     return params_set
 
 
-def advected_settling_trajectories(params, met) -> tuple(list[dict[str, np.typing.NDArray]]):
+@njit(cache=True)
+def _settling_trajectory(params, met, grain_i):
+    """The advected settling trajectory of grain class grain_i from the
+    plume top H to the ground,
 
+        dx/dz = -U(z)/ws(z),  dy/dz = -V(z)/ws(z),  dt/dz = -1/ws(z),
+        x(H) = y(H) = t(H) = 0,
+
+    by classical RK4 with ceil(H/10) equal steps (at most 10 m).  The right
+    side does not depend on (x, y, t), so this is Simpson's rule.  The
+    Fortran code (dispersal_distance) uses the same steps and the same
+    order of operations, so the two give the same domain scales: the winds
+    are piecewise linear between met levels, so any integrator is only
+    accurate to about 1e-7 here, and two different ones (solve_ivp RK45 was
+    used before) disagree by that much, which set the Fortran and Python
+    results 1e-6 apart."""
+    H = params.source.PlumeHeight
+    n = max(1, int(np.ceil(H / 10.0)))
+    h = -H / n
+    zs = np.empty(n + 1)
+    xs = np.zeros(n + 1)
+    ys = np.zeros(n + 1)
+    zs[0] = H
+    x = 0.0
+    y = 0.0
+    t = 0.0
+    for s in range(n):
+        z = H + s * h
+        w1 = met.settling_speed_for_grain_class_value(params, grain_i, z)
+        w2 = met.settling_speed_for_grain_class_value(params, grain_i, z + 0.5 * h)
+        w4 = met.settling_speed_for_grain_class_value(params, grain_i, z + h)
+        u1 = -met.wind_U_value(z) / w1
+        u2 = -met.wind_U_value(z + 0.5 * h) / w2
+        u4 = -met.wind_U_value(z + h) / w4
+        v1 = -met.wind_V_value(z) / w1
+        v2 = -met.wind_V_value(z + 0.5 * h) / w2
+        v4 = -met.wind_V_value(z + h) / w4
+        x = x + h / 6.0 * (u1 + 2.0 * u2 + 2.0 * u2 + u4)
+        y = y + h / 6.0 * (v1 + 2.0 * v2 + 2.0 * v2 + v4)
+        t = t + h / 6.0 * (-1.0 / w1 + 2.0 * (-1.0 / w2) + 2.0 * (-1.0 / w2) + (-1.0 / w4))
+        zs[s + 1] = H + (s + 1) * h
+        xs[s + 1] = x
+        ys[s + 1] = y
+    return xs, ys, zs, t
+
+
+def advected_settling_trajectories(params, met) -> list[dict[str, np.typing.NDArray]]:
+    """The advected settling trajectory of each grain class from the plume
+    top to the ground (_settling_trajectory): dicts of x, y (m) at the
+    heights z (m, from H down to 0) and the settling time T (s)."""
     trajectories = []
-
     for j in range(params.grains.bins):
-        def dfdz(z,f):
-            """f is the vector [x(z),y(z),t(z)] and the equations are
-            
-                dx/dz = -U(z)/ws(z)
-                dy/dz = -V(z)/ws(z)
-                dt/dz = -1/ws(z)
-
-            with boundary conditions
-                x(H)=y(H)=t(H) = 0
-
-            We solve the equations for z in [H,0)
-            
-            """
-
-            ws = met.settling_speed_for_grain_class_value(params, j, z)
-            df = [-met.wind_U_value(z)/ws, -met.wind_V_value(z)/ws, -1.0/ws]
-            return df
-        
-        sol = solve_ivp(dfdz, [params.source.PlumeHeight,0], [0,0,0], max_step=10)
-        trajectories.append({'x':sol.y[0,:], 'y':sol.y[1,:], 'z': sol.t, 'T': sol.y[2,-1]})
-
+        x, y, z, T = _settling_trajectory(params, met, j)
+        trajectories.append({'x': x, 'y': y, 'z': z, 'T': T})
     return trajectories
 
 

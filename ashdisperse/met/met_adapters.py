@@ -61,7 +61,10 @@ class ERA5_Adapter(BaseAdapter):
             units = ds["geopotential"].attrs.get("units", "").lower()
             if "m2" in units or "m**2" in units:
                 print("🧮 Converting ERA5 geopotential to geometric height...")
-                z = metcalc.geopotential_to_height(ds["geopotential"])
+                # in double precision: ERA5 stores geopotential as float32,
+                # and MetPy keeps the input's precision (heights 6e-8, a few
+                # mm, out; the Fortran code converts in double)
+                z = metcalc.geopotential_to_height(ds["geopotential"].astype("float64"))
                 z.attrs.update({"units": "m", "long_name": "geopotential_height"})
                 ds["geopotential_height"] = z
         # if "density" not in ds:

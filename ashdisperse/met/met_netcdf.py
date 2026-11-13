@@ -136,7 +136,11 @@ class MetDataset:
             if geo_var is not None:
                 try:
                     # Quantify and convert using MetPy
-                    geopot = dat[geo_var]
+                    # in double precision: ERA5 stores geopotential as
+                    # float32, and MetPy keeps the input's precision
+                    # (heights 6e-8, a few mm, out; the Fortran code
+                    # converts in double)
+                    geopot = dat[geo_var].astype("float64")
                     if hasattr(geopot, "metpy"):
                         geopot_q = geopot.metpy.quantify()
                     else:

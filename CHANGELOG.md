@@ -14,6 +14,16 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- Python and Fortran results on ERA5 met were up to 6e-6 apart (Hekla
+  128^2, relative to the peak ground concentration), now 2e-7.  Two causes:
+  the dispersal distance that sets each grain's domain scale was integrated
+  with `solve_ivp` (RK45) in Python and fixed-step RK4 in Fortran; the
+  winds are piecewise linear between met levels, so neither converges
+  beyond about 1e-7 and the two disagreed by that much.  Python now uses
+  the Fortran scheme (RK4, steps of at most 10 m, jitted:
+  `advected_settling_trajectories` returns the same dicts).  And ERA5
+  geopotential (float32 in the files) was converted to height in single
+  precision (heights up to 3 mm out); it is now converted in double.
 - Met data read from radiosondes (`read_wyoming_radiosonde`,
   `read_wyoming_legacy_radiosonde`) or the met repository
   (`load_met_from_repodf`) kept the source "standardAtmos", so their
