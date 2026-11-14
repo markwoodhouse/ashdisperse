@@ -59,6 +59,7 @@ def update_parameters(
     element_factor: float | None = None,
     grain_N_log2: list[int] | None = None,
     met_fit_tol: float | None = None,
+    interest_radius: float | None = None,
     fft_window: int | None = None,
     Kappa_v_z: list[float] | None = None,
     Kappa_v_model: str | None = None,

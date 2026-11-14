@@ -594,6 +594,8 @@ class AshDisperseResult:
                 da.sigma_hat,
                 da.sigma_hat_scale,
             )
+        if "emission_cut" in da.attrs:
+            p.model.set_emission_cut(np.atleast_1d(np.asarray(da.emission_cut, dtype=np.float64)))
 
         C0_FT = da.C0_FT_r.values + 1j*da.C0_FT_i.values
         Cz_FT = da.Cz_FT_r.values + 1j*da.Cz_FT_i.values
@@ -762,6 +764,8 @@ class AshDisperseResult:
                 Diffusion_ratio=self.params.model.Diffusion_ratio,
                 sigma_hat=list(self.params.model.sigma_hat),
                 sigma_hat_scale=list(self.params.model.sigma_hat_scale),
+                **({} if self.params.model.emission_cut.size == 0 else dict(
+                    emission_cut=list(self.params.model.emission_cut))),
                 start=self.params.output.start,
                 stop=self.params.output.stop,
                 step=self.params.output.step,

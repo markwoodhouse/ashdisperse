@@ -18,6 +18,7 @@ class SolverParameters:
     element_factor: float
     emission_breakpoints: bool  # always True; False only for tests
     met_fit_tol: float
+    interest_radius: float
     grain_N_log2: NDArray[np.int64]
 
     def __init__(
@@ -36,6 +37,8 @@ class SolverParameters:
         element_factor: float=30.0,
         fft_window: int=4,
         met_fit_tol: float=1e-4,
+        element_min_N_log2: int=0,
+        interest_radius: float=0.0,
     ): ...
 
     def validate(self) -> int: ...

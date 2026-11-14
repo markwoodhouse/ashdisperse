@@ -232,7 +232,9 @@ def _series(result, g, C, xs, ys, d=None):
 class _ContourGrid:
     """The common grid over the min_load contour, and each class's load,
     gradient and last three octaves of modes there (recomputed when its grid
-    changes)."""
+    changes).  With an area of interest (solver.interest_radius = R > 0)
+    only the contour within R of the vent counts: the grid is clipped to the
+    disc's box (and a margin, so that the disc does not touch its edge)."""
 
     def __init__(self, result, min_load):
         from .core import fields as F
@@ -245,6 +247,13 @@ class _ContourGrid:
         w, h = box[2] - box[0], box[3] - box[1]
         pad = 0.25 * max(w, h)
         box = (box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad)
+        self.radius = float(result.params.solver.interest_radius)
+        if self.radius > 0:
+            c = 1.05 * self.radius
+            box = (max(box[0], -c), max(box[1], -c), min(box[2], c), min(box[3], c))
+            self.ok = box[0] < box[2] and box[1] < box[3]
+            if not self.ok:
+                return
         self.res = max(box[2] - box[0], box[3] - box[1]) / (CONTOUR_GRID_POINTS - 1)
         self.xs, self.ys = F.grid_axes(box, self.res)
         self.min_load = min_load
@@ -277,6 +286,10 @@ class _ContourGrid:
         on[:, :-1] |= cx
         on[1:, :] |= cy
         on[:-1, :] |= cy
+        if self.radius > 0:
+            disc = np.hypot(*np.meshgrid(self.xs, self.ys)) <= self.radius
+            on &= disc
+            above &= disc
         Gx = sum(self.fields(result, g)[1] for g in range(Ng))
         Gy = sum(self.fields(result, g)[2] for g in range(Ng))
         G = np.hypot(Gx, Gy)[on]

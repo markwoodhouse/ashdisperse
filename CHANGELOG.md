@@ -147,6 +147,27 @@ All notable changes to this project will be documented in this file.
   Above the plume, a fit that is not positive is refused.
 
 ### Added
+- `[solver] interest_radius` (m; default 0, none): the radius of the area
+  of interest around the vent.  The model (horizontally uniform, steady
+  winds on a flat earth) is for proximal to medial deposits, but each
+  grain class's periodic domain was sized to hold all of its ash, so fine
+  classes, most of whose mass travels hundreds to thousands of km, needed
+  domains of up to 5600 x 11600 km (Hekla, 30 um) and grids of 2048^2 to
+  resolve a 10 km source on them.  With interest_radius > 0, each class's
+  emission is cut at the height above which its ash lands beyond 1.5 x the
+  radius (`INTEREST_MARGIN`; its advected settling trajectory: ash released
+  at z is carried by the winds below z), the profile truncated, not
+  rescaled (`emission_cuts`, `ModelParameters.emission_cut`; the dropped
+  fraction, `distal_fraction`, is printed), and the class's domain is sized
+  from the cut.  `resolve_load` then resolves the min_load contour within
+  the radius only.  On ERA5 Hekla and Etna (contour 0.1 kg/m², from 64²,
+  8 cores): Hekla's 30 um class keeps 1-2% of its mass at 300-500 km, its
+  domain 450-880 km instead of 5600 km; at contour_tol 250 m resolve_load
+  takes 42 s (300 km) and 72 s (500 km) instead of 630 s, with the contour
+  inside the radius within 49 and 55 m of the full solution (the load
+  within 0.003 kg/m²).  At the default tolerance: Hekla 31 s and 57 s
+  (56 s without), Etna 19 s and 27 s (68 s without), contours within
+  72-201 m inside the radius.
 - `resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
   max_memory_GB=8.0, verbose=True, contour_tol=None, contour_tol_rel=0.005)`
   (`ashdisperse/load_resolution.py`; command line `--min-load`,

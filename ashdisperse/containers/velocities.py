@@ -346,7 +346,10 @@ def element_breakpoints(parameters, delta, part):
         eta = min(c * delta[ig], ELEMENT_MAX_FRACTION)
         if parameters.solver.emission_breakpoints:
             zl[0] = parameters.emission.lower[ig] / H
-            zu[0] = parameters.emission.upper[ig] / H
+            top = parameters.model.emission_top(ig, parameters.emission.upper[ig])
+            if top <= parameters.emission.lower[ig]:
+                top = parameters.emission.upper[ig]     # cut below the emission: no source at all
+            zu[0] = top / H
         else:
             zl[0] = 0.0
             zu[0] = 1.0

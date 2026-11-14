@@ -22,6 +22,7 @@ model_spec["Peclet_number"] = float64 # Peclet number
 model_spec["Diffusion_ratio"] = float64 # Kappa_h/Kappa_v
 model_spec["sigma_hat"] = ListType(float64)  # source radius/xyScale
 model_spec["sigma_hat_scale"] = ListType(float64)  # sigma_hat scaled to -pi->pi
+model_spec["emission_cut"] = float64[::1]  # height (m) above which each class's emission is dropped; empty = none
 
 
 @jitclass(model_spec)
@@ -43,8 +44,21 @@ class ModelParameters:
         self.Diffusion_ratio = np.nan
         self.sigma_hat = List.empty_list(np.float64)
         self.sigma_hat_scale = List.empty_list(np.float64)
+        self.emission_cut = np.zeros(0, dtype=np.float64)
 
-        
+    def set_emission_cut(self, cut):
+        """Set the height (m) above which each grain class's emission is
+        dropped (its ash lands outside the area of interest: interest_radius),
+        one per class; an empty array: none."""
+        self.emission_cut = cut.copy()
+
+    def emission_top(self, grain_i, upper):
+        """The top (m) of grain class grain_i's emission: its upper height,
+        or the cut if lower."""
+        if self.emission_cut.size == 0:
+            return upper
+        return min(upper, self.emission_cut[grain_i])
+
     def from_params(
         self, params, xScale, yScale,
     ):

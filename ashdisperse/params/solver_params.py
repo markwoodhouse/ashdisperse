@@ -23,6 +23,7 @@ solver_spec["element_factor"] = float64  # lower-domain element size / settling-
 solver_spec["emission_breakpoints"] = boolean  # element boundaries at emission ends (always True; False only for tests)
 solver_spec["met_fit_tol"] = float64  # largest error of the met profiles fitted on an element
 solver_spec["element_min_N_log2"] = int64  # lower elements' ladder start (log2 N); 0 = by epsilon
+solver_spec["interest_radius"] = float64  # radius (m) of the area of interest around the vent; 0 = none
 solver_spec["grain_N_log2"] = int64[::1]  # optional per-grain horizontal resolution (log2); empty = global
 
 
@@ -45,6 +46,7 @@ class SolverParameters:
         fft_window=4,
         met_fit_tol=1e-4,
         element_min_N_log2=0,
+        interest_radius=0.0,
     ):
         self.meps = np.finfo(np.float64).eps
 
@@ -111,6 +113,15 @@ class SolverParameters:
         # about epsilon or better (2e-13 on Hekla, where N = 32 is 15-30%
         # faster at 256^2-1024^2).
         self.element_min_N_log2 = np.int64(element_min_N_log2)
+        # The radius (m) of the area of interest around the vent (0: none,
+        # the default).  The model is for proximal to medial deposits; with
+        # interest_radius > 0, each grain class's emission is cut at the
+        # height above which its ash lands beyond INTEREST_MARGIN times this
+        # radius (its advected settling trajectory), that ash is not
+        # modelled, and the class's domain is sized from the cut.  Fine
+        # grains, most of whose mass travels far, then need far smaller
+        # domains and grids.
+        self.interest_radius = np.float64(interest_radius)
         # Optional per-grain horizontal resolution, log2 of the number of
         # Fourier modes in each direction (empty: every grain uses
         # Nx_log2/Ny_log2).  Set with set_grain_N_log2().  A grain with
@@ -187,6 +198,8 @@ class SolverParameters:
             raise ValueError("In SolverParameters, must have met_fit_tol>0")
         if self.z_top <= 0:
             raise ValueError("In SolverParameters, must have z_top>0")
+        if self.interest_radius < 0:
+            raise ValueError("In SolverParameters, must have interest_radius >= 0 (0: none)")
         if self.element_min_N_log2 != 0 and self.element_min_N_log2 < 4:
             raise ValueError("In SolverParameters, must have element_min_N_log2 = 0 (automatic) or >= 4")
         # if self.fft_tol < 10 * self.meps:
@@ -244,6 +257,8 @@ class SolverParameters:
         print("  Met profile fit tolerance on the lower domain, met_fit_tol = ", self.met_fit_tol)
         print("  Lower elements start at N = ", 2**self.element_floor_log2(),
               " (element_min_N_log2 = ", self.element_min_N_log2, ", 0 = by epsilon)")
+        if self.interest_radius > 0:
+            print("  Area of interest: radius (m), interest_radius = ", self.interest_radius)
         if self.grain_N_log2.size > 0:
             print("  Per-grain resolution (log2), grain_N_log2 = ", self.grain_N_log2)
         print("  Resolution in x, Nx = ", self.Nx, " (Nx_log2 = ", self.Nx_log2, ")")
@@ -272,6 +287,7 @@ def _solver_dict(p):
         'met_fit_tol': float(p.met_fit_tol),
         'grain_N_log2': [int(n) for n in p.grain_N_log2],
         'element_min_N_log2': int(p.element_min_N_log2),
+        'interest_radius': float(p.interest_radius),
     }
 
 def _solver_params_equal(p1: SolverParameters, p2: SolverParameters) -> bool:
@@ -292,6 +308,7 @@ def _solver_params_equal(p1: SolverParameters, p2: SolverParameters) -> bool:
         (p1.emission_breakpoints == p2.emission_breakpoints) and
         (p1.met_fit_tol == p2.met_fit_tol) and
         (p1.element_min_N_log2 == p2.element_min_N_log2) and
+        (p1.interest_radius == p2.interest_radius) and
         (list(p1.grain_N_log2) == list(p2.grain_N_log2))
     )
     return test

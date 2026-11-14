@@ -705,10 +705,17 @@ def set_met_parameters(params_set, met_set):
     return params_set
 
 
+#: with an area of interest (solver.interest_radius), each grain class's
+#: emission is cut at the height above which its ash lands beyond this
+#: multiple of the radius (a margin for diffusion, which spreads ash from
+#: just above the cut back inside)
+INTEREST_MARGIN = 1.5
+
+
 @njit(cache=True)
-def _settling_trajectory(params, met, grain_i):
-    """The advected settling trajectory of grain class grain_i from the
-    plume top H to the ground,
+def _settling_trajectory(params, met, grain_i, H):
+    """The advected settling trajectory of grain class grain_i from height H
+    (the plume top, or the top of the class's emission) to the ground,
 
         dx/dz = -U(z)/ws(z),  dy/dz = -V(z)/ws(z),  dt/dz = -1/ws(z),
         x(H) = y(H) = t(H) = 0,
@@ -721,7 +728,6 @@ def _settling_trajectory(params, met, grain_i):
     accurate to about 1e-7 here, and two different ones (solve_ivp RK45 was
     used before) disagree by that much, which set the Fortran and Python
     results 1e-6 apart."""
-    H = params.source.PlumeHeight
     n = max(1, int(np.ceil(H / 10.0)))
     h = -H / n
     zs = np.empty(n + 1)
@@ -751,21 +757,62 @@ def _settling_trajectory(params, met, grain_i):
     return xs, ys, zs, t
 
 
-def advected_settling_trajectories(params, met) -> list[dict[str, np.typing.NDArray]]:
+def advected_settling_trajectories(params, met, tops=None) -> list[dict[str, np.typing.NDArray]]:
     """The advected settling trajectory of each grain class from the plume
-    top to the ground (_settling_trajectory): dicts of x, y (m) at the
-    heights z (m, from H down to 0) and the settling time T (s)."""
+    top (or tops[j], m) to the ground (_settling_trajectory): dicts of x, y
+    (m) at the heights z (m, from the top down to 0) and the settling time T
+    (s)."""
     trajectories = []
     for j in range(params.grains.bins):
-        x, y, z, T = _settling_trajectory(params, met, j)
+        top = params.source.PlumeHeight if tops is None else float(tops[j])
+        x, y, z, T = _settling_trajectory(params, met, j, top)
         trajectories.append({'x': x, 'y': y, 'z': z, 'T': T})
     return trajectories
 
 
-def estimate_dispersal_distance(params, met) -> np.typing.NDArray:
+def emission_cuts(params, met) -> np.typing.NDArray:
+    """Per grain class, the height (m) above which its emission is cut for
+    the area of interest (solver.interest_radius > 0): the highest release
+    height at and below which all of its ash lands within INTEREST_MARGIN
+    times the radius of the vent (its advected settling trajectory; ash
+    released at z lands displaced by the trajectory's travel from z to the
+    ground).  The plume top where all of it does."""
+    H = params.source.PlumeHeight
+    reach = INTEREST_MARGIN * params.solver.interest_radius
+    cuts = np.full(params.grains.bins, H)
+    for j in range(params.grains.bins):
+        x, y, z, _ = _settling_trajectory(params, met, j, H)
+        land = np.hypot(x[-1] - x, y[-1] - y)[::-1]       # releases from the ground up
+        far = land > reach
+        if far.any():
+            k = int(np.argmax(far))
+            cuts[j] = z[::-1][k - 1] if k > 0 else 0.0
+    return cuts
+
+
+def distal_fraction(params, grain_i, top) -> float:
+    """The fraction of grain class grain_i's emitted mass above top (m): the
+    ash an emission cut drops (exact: the Suzuki profile k^2 u exp(-k u),
+    u = 1 - xi, has the cumulative 1 - (1 + k u) exp(-k u))."""
+    lo, up = params.emission.lower[grain_i], params.emission.upper[grain_i]
+    if top >= up:
+        return 0.0
+    if top <= lo:
+        return 1.0
+    if params.emission.profile[grain_i] != 0:
+        return float((up - top) / (up - lo))
+    k = params.emission.Suzuki_k[grain_i]
+    u = (up - top) / (up - lo)
+    return float((1.0 - (1.0 + k * u) * np.exp(-k * u)) / (1.0 - (1.0 + k) * np.exp(-k)))
+
+
+def estimate_dispersal_distance(params, met, tops=None) -> np.typing.NDArray:
+    """Per grain class, the (x, y) extent (m) of its advected settling
+    trajectory from the plume top (or tops[j]), or the diffusion distance
+    10 sqrt(Kappa_h T) if larger."""
     dispersal_distance = np.zeros((params.grains.bins,2))
 
-    trajectories = advected_settling_trajectories(params, met)
+    trajectories = advected_settling_trajectories(params, met, tops)
 
     for j in range(params.grains.bins):
 
@@ -780,7 +827,14 @@ def set_model_parameters(params, met, square=False):
 
     xScale = np.zeros((params.grains.bins))
     yScale = np.zeros((params.grains.bins))
-    dispersal_distance = estimate_dispersal_distance(params, met)
+    cuts = None
+    tops = None
+    if params.solver.interest_radius > 0:
+        # the domains are sized from the top of each class's (cut) emission
+        cuts = emission_cuts(params, met)
+        tops = [max(min(params.emission.upper[j], cuts[j]), params.emission.lower[j])
+                for j in range(params.grains.bins)]
+    dispersal_distance = estimate_dispersal_distance(params, met, tops)
 
     for j in range(params.grains.bins):
 
@@ -799,6 +853,15 @@ def set_model_parameters(params, met, square=False):
         params,
         xScale, yScale
     )
+    if cuts is not None:
+        params.model.set_emission_cut(np.asarray(cuts, dtype=np.float64))
+        R = params.solver.interest_radius
+        for j in range(params.grains.bins):
+            f = distal_fraction(params, j, cuts[j])
+            if f > 0.0:
+                print_text(f"Grain class {j}: emission above {cuts[j]/1e3:.2f} km ({100*f:.3g}% of its mass) "
+                           f"lands beyond {INTEREST_MARGIN*R/1e3:.0f} km ({INTEREST_MARGIN:g} x interest_radius) "
+                           f"and is not modelled")
 
     return params
 

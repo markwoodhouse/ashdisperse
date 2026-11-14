@@ -136,6 +136,7 @@ def copy_parameters(A):
         fft_window=A.solver.fft_window,
         met_fit_tol=A.solver.met_fit_tol,
         element_min_N_log2=A.solver.element_min_N_log2,
+        interest_radius=A.solver.interest_radius,
         Nx_log2=A.solver.Nx_log2,
         Ny_log2=A.solver.Ny_log2,
     )
@@ -170,6 +171,7 @@ def copy_parameters(A):
             A.model.sigma_hat,
             A.model.sigma_hat_scale,
         )
+        new_A.model.set_emission_cut(np.array(A.model.emission_cut, dtype=np.float64))
     new_A.output = OutputParameters(A.output.start, A.output.stop, A.output.step)
     new_A.output.set_altitudes()
     return new_A
@@ -209,6 +211,7 @@ def update_parameters(
     step=None,
     met_fit_tol=None,
     fft_window=None,
+    interest_radius=None,
     Kappa_v_z=None,
     Kappa_v_model=None,
     blh=None,
@@ -254,6 +257,8 @@ def update_parameters(
         A.solver.met_fit_tol = float(met_fit_tol)
     if fft_window is not None:
         A.solver.fft_window = int(fft_window)
+    if interest_radius is not None:
+        A.solver.interest_radius = float(interest_radius)
     if Kappa_v_z is not None and Kappa_v is None:
         raise ValueError("Kappa_v_z needs Kappa_v (the values at those heights)")
     if Kappa_v_model is not None:
@@ -489,7 +494,7 @@ _SOLVER_KEYS = {
     "Nx_log2": int, "Ny_log2": int, "epsilon": float, "fft_tol": float,
     "met_cheb_N": int, "z_top": float, "upper_map_factor": float,
     "element_factor": float, "fft_window": int, "met_fit_tol": float,
-    "element_min_N_log2": int,
+    "element_min_N_log2": int, "interest_radius": float,
 }
 
 

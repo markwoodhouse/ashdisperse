@@ -451,6 +451,43 @@ def test_mass_conserved_for_solver_options(met, solver):
     assert np.allclose(_mass_ratio(r), 1.0, rtol=0, atol=_MASS_TOL)
 
 
+@pytest.mark.parametrize("profile", [0, 1])
+def test_interest_radius_cuts_distal_emission(met, tmp_path, profile):
+    # with an area of interest, the emission of a class whose ash travels
+    # far is cut at the height above which it lands beyond
+    # INTEREST_MARGIN * interest_radius: the deposit holds exactly the mass
+    # emitted below the cut (the profile truncated, not rescaled), and the
+    # class's domain is sized from the cut
+    from ashdisperse.interface import (INTEREST_MARGIN, distal_fraction, emission_cuts,
+                                       set_met_parameters, set_model_parameters)
+    set_num_threads(2)
+    R = 50e3
+    q = _with_emission(_params(Nx_log2=4, Ny_log2=4, interest_radius=R), profile=profile)
+    full = ad.solve(_with_emission(_params(Nx_log2=4, Ny_log2=4), profile=profile), met)
+    r = ad.solve(q, met)
+    H = q.source.PlumeHeight
+    cut = r.params.model.emission_cut
+    assert cut[0] == H and 0.0 < cut[1] < H          # the 1 mm class lands within reach, 100 um does not
+    assert list(cut) == list(emission_cuts(set_model_parameters(set_met_parameters(q, met), met), met))
+    f = distal_fraction(r.params, 1, cut[1])
+    assert 0.0 < f < 1.0 and distal_fraction(r.params, 0, cut[0]) == 0.0
+    assert np.allclose(_mass_ratio(r), [1.0, 1.0 - f], rtol=0, atol=_MASS_TOL)
+    # the cut class's domain shrinks; the other's is unchanged
+    w = [r.params.model.Lx[g] * r.params.model.xScale[g] for g in range(2)]
+    w0 = [full.params.model.Lx[g] * full.params.model.xScale[g] for g in range(2)]
+    assert w[0] == w0[0] and w[1] < w0[1]
+    # the class's ash released at the cut lands within the reach (margin)
+    assert w[1] < q.solver.domX * (INTEREST_MARGIN * R + 3 * q.source.radius) * 1.01
+    # kept by copies, results files and parameter files
+    assert list(ad.params.params.copy_parameters(r.params).model.emission_cut) == list(cut)
+    r.to_netcdf(str(tmp_path / "r.nc"))
+    assert list(ad.load_result(str(tmp_path / "r.nc")).params.model.emission_cut) == list(cut)
+    ad.save_parameters(q, str(tmp_path / "p.toml"))
+    assert ad.load_parameters(str(tmp_path / "p.toml")).solver.interest_radius == R
+    # none by default
+    assert full.params.model.emission_cut.size == 0
+
+
 def test_mass_conserved_by_derived_results(met):
     set_num_threads(2)
     r = ad.solve(_with_emission(_params(Nx_log2=4, Ny_log2=4), lower=2000.0), met)
