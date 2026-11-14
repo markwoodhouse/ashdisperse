@@ -167,7 +167,7 @@ All notable changes to this project will be documented in this file.
   inside the radius within 49 and 55 m of the full solution (the load
   within 0.003 kg/m²).  At the default tolerance: Hekla 31 s and 57 s
   (56 s without), Etna 19 s and 27 s (68 s without), contours within
-  72-201 m inside the radius.
+  72-201 m inside the radius.  Command line `--interest-radius M`.
 - `resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
   max_memory_GB=8.0, verbose=True, contour_tol=None, contour_tol_rel=0.005)`
   (`ashdisperse/load_resolution.py`; command line `--min-load`,

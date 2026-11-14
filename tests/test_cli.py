@@ -17,6 +17,7 @@ from test_met import ERA5_HEKLA, _hekla
     (["--contour-tol", "500"], "--contour-tol needs --min-load"),
     (["--min-load", "0.1", "--contour-tol", "0"], "--contour-tol must be > 0"),
     (["--min-load", "0"], "--min-load must be > 0"),
+    (["--interest-radius", "-1"], "--interest-radius must be > 0"),
     (["--threads", "0"], "--threads must be >= 1"),
     (["-m", "era5"], "invalid choice"),
 ])
@@ -42,10 +43,11 @@ def test_run_writes_the_outputs(tmp_path, capsys):
     out = tmp_path / "out"
     rc = main(["-p", str(pfile), "-m", "local", "-f", ERA5_HEKLA, "-d", "2026-01-01 12:00",
                "-o", str(out), "--name", "run", "--geotiff", "--threshold", "1e-3",
-               "--save-result", "--threads", "2", "--no-timer"])
+               "--save-result", "--threads", "2", "--no-timer", "--interest-radius", "300000"])
     assert rc == 0
     names = sorted(f.name for f in out.iterdir())
     assert names == ["run.nc", "run_load.png", "run_load.tif", "run_load_grain0.png"]
     back = ad.load_result(str(out / "run.nc"))
     assert back.params.source.name == "Hekla"
+    assert back.params.solver.interest_radius == 300000.0 and back.params.model.emission_cut.size == 1
     assert "wrote" in capsys.readouterr().out

@@ -1102,6 +1102,37 @@ def test_resolve_load_contour(met):
     assert p.solver.Nx_log2 == 4 and p.solver.grain_N_log2.size == 0
 
 
+def test_resolve_load_interest_radius(met):
+    # with an area of interest only the contour within interest_radius
+    # counts: here the 1 kg/m^2 contour has a near-vent part (the 1 mm class,
+    # to about 28 km) and a distal one (100 um, beyond 50 km, which the
+    # emission cut removes); the size and tolerance are those of the part
+    # inside, and against grids four times as fine it moves by less than
+    # the prediction there
+    from ashdisperse.load_resolution import _ContourGrid
+    set_num_threads(2)
+    R = 50e3
+    _, full = ad.resolve_load(_params(Nx_log2=4, Ny_log2=4), met, 1.0, max_N_log2=8, verbose=False)
+    r, info = ad.resolve_load(_params(Nx_log2=4, Ny_log2=4, interest_radius=R), met, 1.0, max_N_log2=8,
+                              verbose=False)
+    assert info.resolved and full.resolved
+    assert info.contour_size < 0.5 * full.contour_size
+    assert info.contour_tol == pytest.approx(0.005 * info.contour_size)
+    grid = _ContourGrid(r, 1.0)
+    on, G, _ = grid.contour(r)
+    X, Y = np.meshgrid(grid.xs, grid.ys)
+    assert on.any() and np.hypot(X, Y)[on].max() <= R
+    q = ad.params.params.copy_parameters(r.params)
+    ad.update_parameters(q, Nx_log2=int(info.grain_N_log2.max()) + 2, Ny_log2=int(info.grain_N_log2.max()) + 2,
+                         grain_N_log2=list(info.grain_N_log2 + 2))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ad.GrainResolutionWarning)
+        fine = ad.refine(q, met, r)
+    L = sum(grid.fields(r, g)[0] for g in range(2))[on]
+    Lf = sum(grid.fields(fine, g)[0] for g in range(2))[on]
+    assert np.max(np.abs(Lf - L) / G) <= info.contour_shift
+
+
 def test_resolve_load_series_derivative(met):
     # the exact series of a class and its derivatives (the contour grid's
     # fields) against the class's load and a central difference

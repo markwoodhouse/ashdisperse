@@ -40,6 +40,10 @@ def _parser() -> argparse.ArgumentParser:
                         "contour's size, the square root of its area)")
     s.add_argument("--load-error", type=float, metavar="KG_M2",
                    help="bound on the load error anywhere with --min-load (default min-load/2)")
+    s.add_argument("--interest-radius", type=float, metavar="M",
+                   help="radius (m) of the area of interest around the vent: ash that lands "
+                        "beyond 1.5 times it is not modelled, so fine grains need far smaller "
+                        "domains (default: the parameter file's [solver] interest_radius, or none)")
     s.add_argument("--threads", type=int, metavar="N", help="number of threads (default: all CPUs)")
     s.add_argument("--threading-layer", choices=("tbb", "omp", "workqueue"),
                    help="numba threading layer (default tbb, or NUMBA_THREADING_LAYER)")
@@ -78,7 +82,7 @@ def _check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     for name in ("load_error", "contour_tol"):
         if getattr(args, name) is not None and args.min_load is None:
             parser.error(f"--{name.replace('_', '-')} needs --min-load")
-    for name in ("min_load", "load_error", "contour_tol", "vmin", "threshold"):
+    for name in ("min_load", "load_error", "contour_tol", "interest_radius", "vmin", "threshold"):
         v = getattr(args, name)
         if v is not None and v <= 0:
             parser.error(f"--{name.replace('_', '-')} must be > 0")
@@ -111,6 +115,8 @@ def main(argv: list[str] | None = None) -> int:
     params = ad.load_parameters(args.parameters) if args.parameters is not None else ad.set_parameters()
     met = ad.set_met(params, source=args.met_source, datetime=args.met_datetime,
                      met_filename=None if args.met_file is None else str(args.met_file))
+    if args.interest_radius is not None:
+        ad.update_parameters(params, interest_radius=args.interest_radius)
 
     if args.name is not None:
         stem = args.name
