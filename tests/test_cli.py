@@ -14,6 +14,8 @@ from test_met import ERA5_HEKLA, _hekla
     (["-m", "local", "-d", "2026-01-01 12:00"], "--met-file is required"),
     (["-m", "gfs", "-d", "1 Jan 2026"], "not a valid datetime"),
     (["--load-error", "0.1"], "--load-error needs --min-load"),
+    (["--contour-tol", "500"], "--contour-tol needs --min-load"),
+    (["--min-load", "0.1", "--contour-tol", "0"], "--contour-tol must be > 0"),
     (["--min-load", "0"], "--min-load must be > 0"),
     (["--threads", "0"], "--threads must be >= 1"),
     (["-m", "era5"], "invalid choice"),

@@ -1031,29 +1031,61 @@ def test_load_tail_estimate_geometric():
     assert _tail(np.array([1.0, 0.5, 0.0, 0.0])) == 0.0            # truncated
 
 
-def test_resolve_load_error_bound(met):
-    # the classes are refined until the estimated error is within error;
-    # the estimate is above the error against a grid twice as fine
+def test_resolve_load_contour(met):
+    # the classes are refined until the predicted shift of the min_load
+    # contour is within contour_tol (by default 0.5% of the contour's size),
+    # each class that matters there refined at least once,
+    # and the load error within error (min_load / 2); against grids four
+    # times as fine, the contour moves by less than the prediction
+    from ashdisperse.load_resolution import _ContourGrid
     set_num_threads(2)
-    r, info = ad.resolve_load(_params(Nx_log2=4, Ny_log2=4), met, 60.0, error=6.0,
-                              max_N_log2=8, verbose=False)
+    r, info = ad.resolve_load(_params(Nx_log2=4, Ny_log2=4), met, 60.0, max_N_log2=8, verbose=False)
     assert info.resolved and not info.wraps and not info.limited
-    assert info.load_error.sum() <= 6.0
-    assert list(info.grain_N_log2) == [5, 6]
+    assert info.contour_tol == pytest.approx(0.005 * info.contour_size)
+    assert info.contour_shift <= info.contour_tol and info.load_error.sum() <= 30.0
+    assert list(info.grain_N_log2) == [6, 5]
     q = ad.params.params.copy_parameters(r.params)
-    ad.update_parameters(q, Nx_log2=8, Ny_log2=8, grain_N_log2=list(info.grain_N_log2 + 1))
+    ad.update_parameters(q, Nx_log2=8, Ny_log2=8, grain_N_log2=list(info.grain_N_log2 + 2))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ad.GrainResolutionWarning)
         fine = ad.refine(q, met, r)
-    st = q.solver.Nx // r.params.solver.Nx
-    D = r.params.source.duration
-    actual = np.array([np.abs(r.SettlingFlux[:, :, g] - fine.SettlingFlux[::st, ::st, g]).max() * D
-                       for g in range(2)])
-    assert np.all(actual <= info.load_error) and actual.sum() <= 6.0
+    grid = _ContourGrid(r, 60.0)
+    on, G, _ = grid.contour(r)
+    L = sum(grid.fields(r, g)[0] for g in range(2))[on]
+    Lf = sum(grid.fields(fine, g)[0] for g in range(2))[on]
+    assert np.max(np.abs(Lf - L) / G) <= info.contour_shift
+    # an absolute tolerance: fewer refinements
+    _, info = ad.resolve_load(_params(Nx_log2=4, Ny_log2=4), met, 60.0, contour_tol=500.0,
+                              max_N_log2=8, verbose=False)
+    assert info.resolved and info.contour_tol == 500.0 and info.contour_shift <= 500.0
+    assert list(info.grain_N_log2) == [6, 4]
     # the caller's parameters are not changed
     p = _params(Nx_log2=4, Ny_log2=4)
     ad.resolve_load(p, met, 1e3, verbose=False)
     assert p.solver.Nx_log2 == 4 and p.solver.grain_N_log2.size == 0
+
+
+def test_resolve_load_series_derivative(met):
+    # the exact series of a class and its derivatives (the contour grid's
+    # fields) against the class's load and a central difference
+    from ashdisperse.load_resolution import _series
+    set_num_threads(2)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ad.GrainResolutionWarning)
+        r = ad.solve(_params(Nx_log2=6, Ny_log2=6, grain_N_log2=[5, 6]), met, timer=False)
+    for g in range(2):
+        x, y = r.x[:, g], r.y[:, g]
+        load = r.SettlingFlux[:, :, g] * r.params.source.duration
+        C = r.C0_FT[:, :, g]
+        assert np.abs(_series(r, g, C, x, y) - load).max() < 1e-10 * load.max()
+        h = 1e-4 * (x[1] - x[0])
+        fd = (_series(r, g, C, x[1:] + h, y) - _series(r, g, C, x[1:] - h, y)) / (2 * h)
+        d = _series(r, g, C, x[1:], y, "x")
+        assert np.abs(d - fd).max() < 1e-5 * np.abs(d).max()
+        h = 1e-4 * (y[1] - y[0])
+        fd = (_series(r, g, C, x, y[1:] + h) - _series(r, g, C, x, y[1:] - h)) / (2 * h)
+        d = _series(r, g, C, x, y[1:], "y")
+        assert np.abs(d - fd).max() < 1e-5 * np.abs(d).max()
 
 
 def test_resolve_load_limit_and_wrap_around_warn(met):

@@ -147,6 +147,48 @@ All notable changes to this project will be documented in this file.
   Above the plume, a fit that is not positive is refused.
 
 ### Added
+- `resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
+  max_memory_GB=8.0, verbose=True, contour_tol=None, contour_tol_rel=0.005)`
+  (`ashdisperse/load_resolution.py`; command line `--min-load`,
+  `--contour-tol`, `--load-error`): chooses each grain class's resolution
+  (`grain_N_log2`) so that the min_load contour of the total ground load
+  moves by at most `contour_tol` (m; default 0.5% of the contour's size,
+  the square root of the area inside it) from that of the exact solution,
+  with the load nowhere in error by more than `error` (default
+  min_load / 2, so that no spurious contour appears).  Each Fourier
+  coefficient is exact for its mode, so the error of a grid is the sum of
+  the modes it leaves out; a load error dL at the contour moves it by
+  dL / |grad L|, evaluated exactly from the series on a common grid over the
+  contour.  A class's contribution is predicted from its outermost octave
+  of modes at the contour, times its estimated tail (extrapolated from the
+  outer shells) over that octave; the class with the largest predicted
+  shift is refined, reusing the solved modes (`refine`).  Each refinement
+  measures how far the class's new modes move the contour, and when that
+  is more than predicted (spectra with two scales, e.g. a narrow near-vent
+  deposit under a broad one) its estimates are scaled up; before stopping,
+  each class whose predicted shift is at least 10% of the tolerance is
+  refined once if it has not been, so that its estimate has been checked
+  (without this, Etna at 1 km stopped with the 30 um class unrefined and
+  the contour 1.4x further off than predicted), unless its decay is
+  established: the contour shifts of its last three octaves of modes each
+  fall by at least half (`DECAY_RATIO`, `LoadResolution.octave_ratio`).
+  A class's share of the load at the contour does not tell: the 30 um
+  class carries 0-3% of it on average but its ringing dominates the
+  error.  Warns when the
+  deposit wraps around the periodic domain or a class would need more
+  than 2^max_N_log2 or max_memory_GB; returns a `LoadResolution` with what
+  was chosen and estimated.  On ERA5 Hekla and Etna (contour 0.1 kg/m², 128
+  and 85 km across, from 64²) the default tolerance gives contours within
+  0.27 and 0.02 km of reference solves on finer grids, in 56 s and 68 s
+  on 8 cores (Fortran 42 s and 51 s, against 88 s and 52 s for a uniform
+  512² solve, which these grids would otherwise need); 1 km takes 37 s on
+  Etna (within 0.19 km, predicted 0.76 km).  A
+  criterion on the load error alone (tried first: the sum of the
+  classes' tail estimates within min_load / 10) was too strict where it
+  matters and unreliable where it does not: the contour moved by at most
+  0.6 km even at an error of min_load / 2, while the finest class (30 um,
+  peaking at an eighth of the contour's load) needed 2048² for its ringing
+  far from the contour, and its tail estimate was 3.6x too low at 128².
 - `[solver] met_fit_tol` (default 1e-4): the lower domain is partitioned at met levels (and Kappa_v profile points)
   until the winds, every grain's settling speed and the Kappa_v shape,
   interpolated on each piece with the fewest of 2, 3, 5, 9, ... met_cheb_N
@@ -226,8 +268,8 @@ All notable changes to this project will be documented in this file.
   `ashdisperse` command): `main(argv)`, options `--met-file` (so
   `-m local` works), `--out`, `--name`, `--plots none|total|each|all`
   (the total load was not drawn), `--basemap`, `--vmin`, `--geotiff`,
-  `--threshold`, `--save-result`, `--min-load`/`--load-error`
-  (`resolve_load`), `--threads`, `--threading-layer` and `--no-timer`;
+  `--threshold`, `--save-result`, `--min-load`/`--contour-tol`/
+  `--load-error` (`resolve_load`), `--threads`, `--threading-layer` and `--no-timer`;
   dashed option names (the underscore forms still work).  Figures are
   saved, not shown, so a run no longer stops at each one; argument errors
   are reported by argparse, and `--help` no longer starts a run.

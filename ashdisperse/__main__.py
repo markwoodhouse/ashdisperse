@@ -33,10 +33,13 @@ def _parser() -> argparse.ArgumentParser:
                    help="NetCDF met file (local: required; ecmwf: where ERA5 is downloaded)")
     s = p.add_argument_group("solver")
     s.add_argument("--min-load", type=float, metavar="KG_M2",
-                   help="refine each grain class's grid until the total load is resolved to "
-                        "this contour (resolve_load) instead of solving once")
+                   help="refine each grain class's grid until this contour of the total load "
+                        "is resolved (resolve_load) instead of solving once")
+    s.add_argument("--contour-tol", type=float, metavar="M",
+                   help="allowed shift of the contour with --min-load (default 0.5%% of the "
+                        "contour's size, the square root of its area)")
     s.add_argument("--load-error", type=float, metavar="KG_M2",
-                   help="acceptable load error with --min-load (default min-load/10)")
+                   help="bound on the load error anywhere with --min-load (default min-load/2)")
     s.add_argument("--threads", type=int, metavar="N", help="number of threads (default: all CPUs)")
     s.add_argument("--threading-layer", choices=("tbb", "omp", "workqueue"),
                    help="numba threading layer (default tbb, or NUMBA_THREADING_LAYER)")
@@ -72,9 +75,10 @@ def _check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
             string_to_datetime(args.met_datetime)
         except ValueError as e:
             parser.error(str(e))
-    if args.load_error is not None and args.min_load is None:
-        parser.error("--load-error needs --min-load")
-    for name in ("min_load", "load_error", "vmin", "threshold"):
+    for name in ("load_error", "contour_tol"):
+        if getattr(args, name) is not None and args.min_load is None:
+            parser.error(f"--{name.replace('_', '-')} needs --min-load")
+    for name in ("min_load", "load_error", "contour_tol", "vmin", "threshold"):
         v = getattr(args, name)
         if v is not None and v <= 0:
             parser.error(f"--{name.replace('_', '-')} must be > 0")
@@ -119,7 +123,8 @@ def main(argv: list[str] | None = None) -> int:
     out = lambda suffix: str(args.out / f"{stem}{suffix}")   # noqa: E731
 
     if args.min_load is not None:
-        result, _ = ad.resolve_load(params, met, args.min_load, error=args.load_error)
+        result, _ = ad.resolve_load(params, met, args.min_load, error=args.load_error,
+                                    contour_tol=args.contour_tol)
     else:
         result = ad.solve(params, met, timer=args.timer)
 
