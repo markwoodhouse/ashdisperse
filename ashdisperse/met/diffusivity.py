@@ -183,11 +183,9 @@ def surface_layer_from_netcdf(file, lat, lon, time):
     with xr.open_dataset(file) as ds:
         tname = "valid_time" if "valid_time" in ds.coords else "time"
         dst = ds.sel({tname: np.datetime64(time, "ns")}, method="nearest")
-        if float(ds.longitude.max()) > 180.0:
-            lon_c = lon % 360.0
-        else:
-            lon_c = ((lon + 180.0) % 360.0) - 180.0
-        pt = dst.interp(latitude=lat, longitude=lon_c, method="linear")
+        from .met_netcdf import dataset_lon
+        lon_c = dataset_lon(ds.longitude.values, lon)
+        pt =dst.interp(latitude=lat, longitude=lon_c, method="linear")
         out = {"blh": float(pt["blh"]), "u_star": float(pt["zust"])}
         if "ishf" in pt:
             out["heat_flux"] = -float(pt["ishf"])

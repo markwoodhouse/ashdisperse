@@ -17,6 +17,8 @@ from ashdisperse.ashdisperse import (GrainResolutionWarning,
 from ashdisperse.core import AshDisperseResult
 from ashdisperse.load_resolution import (LoadResolution, ResolutionLimitWarning,
                                          WrapAroundWarning, resolve_load)
+from ashdisperse.raster import (exceedance, load_raster, raster, raster_axes,
+                                raster_box, raster_load, write_raster)
 from ashdisperse.core.results import legacy_normalisation_factors
 from ashdisperse.interface import (advected_settling_trajectories,
                                    estimate_dispersal_distance, load_inputs,

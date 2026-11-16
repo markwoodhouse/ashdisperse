@@ -1,6 +1,7 @@
 import datetime
 import numbers
 import re
+import sys
 from os.path import isfile
 from typing import Any, Callable, Type, TypeVar
 
@@ -50,7 +51,7 @@ def print_title(title_text: str) -> None:
         print(title_text)
     else:
         print_formatted_text(
-            HTML("<title>{}\n</title>".format(title_text)), style=style
+            HTML("<title>{}\n</title>".format(title_text)), style=style, file=sys.stdout
         )
 
 
@@ -58,14 +59,14 @@ def print_text(text: str) -> None:
     if __ISNOTEBOOK:
         print(text)
     else:
-        print_formatted_text(HTML("<text> {} </text>".format(text)), style=style)
+        print_formatted_text(HTML("<text> {} </text>".format(text)), style=style, file=sys.stdout)
 
 
 def print_warning(text: str) -> None:
     if __ISNOTEBOOK:
         print(text)
     else:
-        print_formatted_text(HTML("<warning> {} </warning>".format(text)), style=style)
+        print_formatted_text(HTML("<warning> {} </warning>".format(text)), style=style, file=sys.stdout)
 
 def query_yes_no(question: str, default: str = "yes") -> bool:
 
@@ -106,7 +107,7 @@ def query_yes_no(question: str, default: str = "yes") -> bool:
         if __ISNOTEBOOK:
             print(error_text)
         else:
-            print_formatted_text(error_text, style=style)
+            print_formatted_text(error_text, style=style, file=sys.stdout)
 
 
 def query_choices(question: str, choices: list[str] = ["y", "n"], default: str | None = None) -> str:
@@ -155,7 +156,7 @@ def query_choices(question: str, choices: list[str] = ["y", "n"], default: str |
         if __ISNOTEBOOK:
             print(error_text)
         else:
-            print_formatted_text(error_text, style=style)
+            print_formatted_text(error_text, style=style, file=sys.stdout)
 
 
 def query_change_value(question: str,

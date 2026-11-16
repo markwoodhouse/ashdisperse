@@ -14,6 +14,15 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- ERA5 files with longitudes in -180..180 (as the CDS now delivers them)
+  were refused ("outside dataset range"): the requested longitude was
+  always taken to 0..360.  It is now put in the file's convention
+  (`met_netcdf.dataset_lon`), as `surface_layer_from_netcdf` already did;
+  the Fortran reader likewise.  Both conventions give identical profiles.
+- Progress and warning messages (prompt_toolkit) wrote to the stdout of
+  their first use: once that was closed (the command line's tests under
+  pytest), later solves failed with "I/O operation on closed file".  They
+  now write to the current `sys.stdout`.
 - Settling speeds: the particle Reynolds number (White's drag law) was
   found by Brent's method in Re in [1e-6, 1e4], stopping at |dRe| < 1e-8.
   Settling speeds were up to 6e-6 out on the Hekla grain sizes (30 um to
@@ -147,6 +156,18 @@ All notable changes to this project will be documented in this file.
   Above the plume, a fit that is not positive is refused.
 
 ### Added
+- Ensemble rasters (`ashdisperse.raster`): the total ash load of one run,
+  or of each member of an ensemble, on one shared grid, evaluated exactly
+  from each member's series (so members on different grids share it, at
+  any resolution): `raster(results, resolution=1000, extent=None,
+  min_load=None)`, `write_raster`, `load_raster` (also reads the Fortran
+  `raster_output` files; adds UTM easting, northing) and
+  `exceedance(ds, levels, weights=None)`, the probability over the members
+  that the load is at least each level.  `raster_load`, `raster_axes` and
+  `raster_box` are those of the Fortran code (the same default extent: the
+  area of interest, else the box of the `min_load` contours padded by a
+  tenth); Python and Fortran rasters of a result agree to 2e-14 kg/m^2.
+  Command line: `--raster FILE`, `--raster-resolution M`.
 - `[solver] interest_radius` (m; default 0, none): the radius of the area
   of interest around the vent.  The model (horizontally uniform, steady
   winds on a flat earth) is for proximal to medial deposits, but each

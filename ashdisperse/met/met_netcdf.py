@@ -38,6 +38,15 @@ class MetProfile:
     wind_V: np.ndarray
 
 
+def dataset_lon(lons, lon: float) -> float:
+    """Longitude lon (degrees, any convention) in the convention of the
+    dataset's longitudes lons: 0..360 when any exceeds 180, else -180..180
+    (the CDS delivers ERA5 in -180..180).  As the Fortran dataset_lon."""
+    if float(np.max(lons)) > 180.0:
+        return lon % 360.0
+    return ((lon + 180.0) % 360.0) - 180.0
+
+
 # -------------------------------
 # Dataset and extraction utilities
 # -------------------------------
@@ -220,6 +229,7 @@ class MetDataset:
             ds = ds.reindex(latitude=list(reversed(ds.latitude)))
 
         # Clamp coordinates to valid ranges
+        lon = dataset_lon(ds.longitude.values, lon)
         lat = np.clip(lat, ds.latitude.min().item(), ds.latitude.max().item())
         lon = np.clip(lon, ds.longitude.min().item(), ds.longitude.max().item())
 
@@ -297,7 +307,7 @@ class MetProfileExtractor:
     
         data = self.dataset
 
-        lon = lon%360
+        lon = dataset_lon(data.longitude.values, lon)
 
         # --- Validate spatial domain ---
         lat_min, lat_max = data.latitude.min().item(), data.latitude.max().item()

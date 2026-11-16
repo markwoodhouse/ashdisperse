@@ -58,6 +58,12 @@ def _parser() -> argparse.ArgumentParser:
     o.add_argument("--geotiff", action="store_true", help="write the total ash load as a GeoTIFF")
     o.add_argument("--threshold", type=float, metavar="KG_M2",
                    help="GeoTIFF: leave out (nodata) loads below this")
+    o.add_argument("--raster", metavar="FILE",
+                   help="also write the total ash load on one grid, exactly from the series "
+                        "(ashdisperse.load_raster reads it); its extent: the area of interest, "
+                        "else the --min-load contour")
+    o.add_argument("--raster-resolution", type=float, default=1000.0, metavar="M",
+                   help="spacing of that grid (default 1000 m)")
     o.add_argument("--save-result", action="store_true",
                    help="write the result as NetCDF (reload with ashdisperse.load_result)")
     o.add_argument("--no-timer", dest="timer", action="store_false", help="do not print solve times")
@@ -82,7 +88,8 @@ def _check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     for name in ("load_error", "contour_tol"):
         if getattr(args, name) is not None and args.min_load is None:
             parser.error(f"--{name.replace('_', '-')} needs --min-load")
-    for name in ("min_load", "load_error", "contour_tol", "interest_radius", "vmin", "threshold"):
+    for name in ("min_load", "load_error", "contour_tol", "interest_radius", "vmin", "threshold",
+                 "raster_resolution"):
         v = getattr(args, name)
         if v is not None and v <= 0:
             parser.error(f"--{name.replace('_', '-')} must be > 0")
@@ -138,6 +145,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.save_result:
         written.append(out(".nc"))
         result.to_netcdf(written[-1])
+    if args.raster is not None:
+        ras = ad.raster([result], resolution=args.raster_resolution, min_load=args.min_load)
+        written.append(ad.write_raster(str(args.out / pathlib.Path(args.raster).name), ras))
     if args.geotiff:
         written.append(result.to_geotiff(out("_load.tif"), threshold=args.threshold))
     kw = dict(vmin=args.vmin, basemap=args.basemap, show=False)
