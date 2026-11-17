@@ -156,6 +156,16 @@ All notable changes to this project will be documented in this file.
   Above the plume, a fit that is not positive is refused.
 
 ### Added
+- `[solver] element_split` (default 5000, 0: off): lower elements longer
+  than `element_split` settling-diffusion lengths are split into equal parts
+  (the cap loosened by 1.25 until at most 128 elements).  Coarse grains at
+  small Kappa_v (1 mm at Kappa_v = 1 m^2/s: a/Ws(H) ~ 1.6e-6 H) have
+  boundary layers in every element, and in the long elements between sparse
+  ERA5 levels (up to 0.13 H) were not resolved at N = 256 (they needed
+  1024); their unconverged axis modes also started every interior mode at
+  N = 256.  Krakatau VEI5 at VEI6's mass, Kappa_v 1: 1563 s -> 1254 s
+  (8 threads), the load within 8e-7 of its peak.  Only classes with
+  a/Ws(H) < 2e-4 are affected.  Fortran likewise (same layout).
 - Ensemble rasters (`ashdisperse.raster`): the total ash load of one run,
   or of each member of an ensemble, on one shared grid, evaluated exactly
   from each member's series (so members on different grids share it, at
@@ -289,6 +299,15 @@ All notable changes to this project will be documented in this file.
   result deposits the emitted mass.  The tests run with NUMBA_BOUNDSCHECK=1.
 
 ### Changed
+- `refine` (and so `resolve_load`) copies every interior mode the coarser
+  solution solved and kept (C0 != 0), not only those with |C0| >= fft_tol
+  |C0(0, 0)|: a mode's vertical solve depends only on (kx, ky), so the
+  copies equal fresh solves.  The smaller modes were re-solved on every
+  refinement (46% of the solve time of a slow Krakatau member).  Fortran
+  likewise (also its ensemble refine), and its interface system of the
+  lower elements, which is tridiagonal, is solved as such (zgtsv).  With
+  `element_split`, the slow Krakatau member (Fortran, 8 threads) takes 694 s
+  against 1563 s.
 - The lower elements start their Chebyshev ladder at N = 32 when
   `epsilon` <= 1e-10, and at N = 64 otherwise (as before).  At 1e-10 the two
   agree to within epsilon (2e-13 on the Hekla ERA5 case) and N = 32 is

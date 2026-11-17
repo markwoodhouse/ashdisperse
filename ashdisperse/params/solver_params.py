@@ -20,6 +20,7 @@ solver_spec["met_cheb_N"] = int64  # points for Chebyshev smoothing of met profi
 solver_spec["z_top"] = float64  # altitude (m) above which met profiles are held constant
 solver_spec["upper_map_factor"] = float64  # upper-domain map scale / settling-diffusion length
 solver_spec["element_factor"] = float64  # lower-domain element size / settling-diffusion length
+solver_spec["element_split"] = float64  # longest lower element / settling-diffusion length; 0 = no split
 solver_spec["emission_breakpoints"] = boolean  # element boundaries at emission ends (always True; False only for tests)
 solver_spec["met_fit_tol"] = float64  # largest error of the met profiles fitted on an element
 solver_spec["element_min_N_log2"] = int64  # lower elements' ladder start (log2 N); 0 = by epsilon
@@ -47,6 +48,7 @@ class SolverParameters:
         met_fit_tol=1e-4,
         element_min_N_log2=0,
         interest_radius=0.0,
+        element_split=5000.0,
     ):
         self.meps = np.finfo(np.float64).eps
 
@@ -88,6 +90,13 @@ class SolverParameters:
         # so that the boundary layers of coarse grains get their own
         # elements, and fine grains are split into thirds.
         self.element_factor = np.float64(element_factor)
+        # Lower elements longer than element_split delta are split into
+        # equal parts (0: never; the cap is loosened by 1.25 until there are
+        # at most MAX_ELEMENTS).  Coarse grains at small Kappa_v have
+        # boundary layers of a few delta in every element; in the long
+        # elements between sparse met levels (up to 0.13 H on ERA5) they
+        # otherwise need N > 2^maxN_log2.
+        self.element_split = np.float64(element_split)
         # Element boundaries at the bottom and top of the emission profile
         # when they lie inside the plume (0 < lower, upper < H), with layers
         # either side.  The source has a jump or a kink there, which
@@ -194,6 +203,8 @@ class SolverParameters:
             raise ValueError("In SolverParameters, must have upper_map_factor>0")
         if self.element_factor <= 0:
             raise ValueError("In SolverParameters, must have element_factor>0")
+        if self.element_split < 0:
+            raise ValueError("In SolverParameters, must have element_split >= 0 (0: no split)")
         if self.met_fit_tol <= 0:
             raise ValueError("In SolverParameters, must have met_fit_tol>0")
         if self.z_top <= 0:
@@ -254,6 +265,7 @@ class SolverParameters:
         print("  Met profiles held constant above z_top (m) = ", self.z_top)
         print("  Upper-domain map factor, upper_map_factor = ", self.upper_map_factor)
         print("  Lower-domain element factor, element_factor = ", self.element_factor)
+        print("  Longest lower element (settling-diffusion lengths), element_split = ", self.element_split)
         print("  Met profile fit tolerance on the lower domain, met_fit_tol = ", self.met_fit_tol)
         print("  Lower elements start at N = ", 2**self.element_floor_log2(),
               " (element_min_N_log2 = ", self.element_min_N_log2, ", 0 = by epsilon)")
@@ -284,6 +296,7 @@ def _solver_dict(p):
         'z_top': float(p.z_top),
         'upper_map_factor': float(p.upper_map_factor),
         'element_factor': float(p.element_factor),
+        'element_split': float(p.element_split),
         'met_fit_tol': float(p.met_fit_tol),
         'grain_N_log2': [int(n) for n in p.grain_N_log2],
         'element_min_N_log2': int(p.element_min_N_log2),
@@ -305,6 +318,7 @@ def _solver_params_equal(p1: SolverParameters, p2: SolverParameters) -> bool:
         (p1.z_top == p2.z_top) and
         (p1.upper_map_factor == p2.upper_map_factor) and
         (p1.element_factor == p2.element_factor) and
+        (p1.element_split == p2.element_split) and
         (p1.emission_breakpoints == p2.emission_breakpoints) and
         (p1.met_fit_tol == p2.met_fit_tol) and
         (p1.element_min_N_log2 == p2.element_min_N_log2) and

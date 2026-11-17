@@ -312,6 +312,33 @@ def merge_breakpoints(b, part):
 
 
 @njit(cache=True)
+def split_long(b, hmax):
+    """The breakpoints b with every element longer than hmax split into
+    equal parts, hmax loosened by 1.25 until at most MAX_ELEMENTS."""
+    n = b.size - 1
+    hm = hmax
+    while True:
+        no = 0
+        for e in range(n):
+            no += max(1, int(np.ceil((b[e + 1] - b[e]) / hm - 1e-9)))
+        if no <= MAX_ELEMENTS:
+            break
+        hm = hm * 1.25
+    out = np.empty(no + 1, dtype=np.float64)
+    out[0] = b[0]
+    k = 0
+    for e in range(n):
+        h = b[e + 1] - b[e]
+        m = max(1, int(np.ceil(h / hm - 1e-9)))
+        for i in range(1, m):
+            k += 1
+            out[k] = b[e] + h * float(i) / float(m)
+        k += 1
+        out[k] = b[e + 1]
+    return out
+
+
+@njit(cache=True)
 def piece_of(part, za, zb):
     """Index of the piece of the partition that holds the element [za, zb]."""
     mid = 0.5 * (za + zb)
@@ -333,13 +360,15 @@ def element_breakpoints(parameters, delta, part):
     eta is small and the thin layers lie in their own elements; for fine
     grains the equal split still pays, because the dense solve cost grows as
     N^3.  The points of the profile partition part (profile_partition)
-    are added, so that every element lies in one piece of it.  bps has one row per
+    are added, so that every element lies in one piece of it, and elements
+    longer than element_split * delta are split (split_long).  bps has one row per
     grain and max(n_el) + 1 columns; row ig holds n_el[ig] + 1 points."""
     bins = parameters.grains.bins
     H = parameters.source.PlumeHeight
     n_el = np.ones(bins, dtype=np.int64)
     tmp = np.zeros((bins, MAX_ELEMENTS + 1), dtype=np.float64)
     c = parameters.solver.element_factor
+    split = parameters.solver.element_split
     zl = np.zeros(1, dtype=np.float64)
     zu = np.ones(1, dtype=np.float64)
     for ig in range(bins):
@@ -360,6 +389,8 @@ def element_breakpoints(parameters, delta, part):
         if b.size - 1 > MAX_ELEMENTS:
             raise ValueError("too many lower-domain elements for the emission breakpoints "
                              "and the profile partition")
+        if split > 0 and split * delta[ig] < 1.0:
+            b = split_long(b, split * delta[ig])
         n_el[ig] = b.size - 1
         tmp[ig, : b.size] = b
     nmax = np.max(n_el)

@@ -89,17 +89,21 @@ def test_refine(met):
     full = ad.refine(_params(Nx_log2=6, Ny_log2=6), met, coarse, full=True)
     assert np.array_equal(full.C0_FT, fresh.C0_FT)
 
-    # default: interior modes present on the coarse grid with |C0| >= fft_tol
-    # are copied, everything else is solved afresh
+    # default: interior modes the coarse solve solved and kept (C0 != 0) are
+    # copied, everything else is solved afresh.  A mode's solve depends only
+    # on (kx, ky), so the copies are the fresh solves' values
     r = ad.refine(_params(Nx_log2=6, Ny_log2=6), met, coarse)
-    tol = coarse.params.solver.fft_tol
     old = coarse.C0_FT
+    n = 0
     for k in range(old.shape[2]):
         for i in range(1, old.shape[1] - 1):
             for j in range(1, old.shape[0] // 2):
-                if abs(old[j, i, k]) >= tol:
+                if old[j, i, k] != 0:
+                    n += 1
                     assert r.C0_FT[j, i, k] == old[j, i, k]
                     assert r.C0_FT[64 - j - 1, i, k] == old[32 - j - 1, i, k]
+                    assert r.C0_FT[j, i, k] == fresh.C0_FT[j, i, k]
+    assert n > 0
     # axis modes are always recomputed
     assert np.array_equal(r.C0_FT[:, 0, :], fresh.C0_FT[:, 0, :])
     assert np.array_equal(r.C0_FT[0, :, :], fresh.C0_FT[0, :, :])
@@ -123,6 +127,40 @@ def test_lower_elements_converge(met):
         assert np.max(np.abs(el.Cz_FT - ref.Cz_FT)) < 1e-7 * np.abs(ref.Cz_FT).max()
     with pytest.raises(ValueError, match="element_factor>0"):
         ad.solve(_params(element_factor=0.0), met)
+
+
+def test_long_elements_split(met):
+    # elements longer than element_split settling-diffusion lengths are split
+    # into equal parts, keeping every breakpoint; the solution is unchanged
+    from ashdisperse.containers import ChebContainer, VelocityContainer
+    from ashdisperse.containers.velocities import MAX_ELEMENTS
+    from ashdisperse.params.params import copy_parameters
+    set_num_threads(2)
+    base = ad.solve(_params(element_split=0.0), met)
+    vb = VelocityContainer(base.params, met, ChebContainer(base.params).x)
+    for split in (200.0, 50.0):
+        r = ad.solve(_params(element_split=split), met)
+        v = VelocityContainer(r.params, met, ChebContainer(r.params).x)
+        for k in range(2):
+            b0 = vb.bps[k, : vb.n_el[k] + 1]
+            b = v.bps[k, : v.n_el[k] + 1]
+            assert all(np.min(np.abs(b - z)) == 0 for z in b0)
+        # 1 mm grains: delta = ell / upper_map_factor (ell within its limits)
+        assert 1e-4 < v.ell[0] < 1
+        delta = v.ell[0] / r.params.solver.upper_map_factor
+        if split == 200.0:      # (at 50 the cap is loosened: too many elements)
+            assert np.max(np.diff(v.bps[0, : v.n_el[0] + 1])) <= split * delta * (1 + 1e-9)
+        assert v.n_el[0] > vb.n_el[0]
+        for k in range(2):
+            scale = np.abs(base.C0_FT[..., k]).max()
+            assert np.max(np.abs(r.C0_FT[..., k] - base.C0_FT[..., k])) < 1e-8 * scale
+    # the cap is loosened until there are at most MAX_ELEMENTS
+    q = copy_parameters(base.params)      # (prepared: the model scales set)
+    q.solver.element_split = 1.0
+    v = VelocityContainer(q, met, ChebContainer(q).x)
+    assert MAX_ELEMENTS // 2 < v.n_el[0] <= MAX_ELEMENTS
+    with pytest.raises(ValueError, match="element_split >= 0"):
+        ad.solve(_params(element_split=-1.0), met)
 
 
 def test_fine_grain_elements_split_into_thirds(met):

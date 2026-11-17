@@ -133,6 +133,7 @@ def copy_parameters(A):
         z_top=A.solver.z_top,
         upper_map_factor=A.solver.upper_map_factor,
         element_factor=A.solver.element_factor,
+        element_split=A.solver.element_split,
         fft_window=A.solver.fft_window,
         met_fit_tol=A.solver.met_fit_tol,
         element_min_N_log2=A.solver.element_min_N_log2,
@@ -494,7 +495,7 @@ _SOLVER_KEYS = {
     "Nx_log2": int, "Ny_log2": int, "epsilon": float, "fft_tol": float,
     "met_cheb_N": int, "z_top": float, "upper_map_factor": float,
     "element_factor": float, "fft_window": int, "met_fit_tol": float,
-    "element_min_N_log2": int, "interest_radius": float,
+    "element_min_N_log2": int, "interest_radius": float, "element_split": float,
 }
 
 

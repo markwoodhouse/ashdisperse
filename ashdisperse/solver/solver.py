@@ -241,9 +241,10 @@ def ade_ft_refine(conc_0_fft_old, conc_z_fft_old, unconv_old, kx, ky, fxy_f, che
          coefficient).
 
     Axis modes are always solved.  An interior mode (and its unconverged
-    flag, from unconv_old) is copied from the old solution when it exists
-    there and |C0| >= fft_tol |C0(0, 0)|, unless full=True; otherwise it is
-    solved.
+    flag, from unconv_old) is copied from the old solution when the old
+    solution solved and kept it (C0 != 0), unless full=True; otherwise it is
+    solved.  A mode's vertical solve depends only on (kx, ky), which the
+    finer grid keeps, so the copy is exact.
 
     Returns the ground and level coefficients and a mask (Ny, Nx/2+1, Ng)
     of modes whose vertical solve did not converge at the largest
@@ -318,7 +319,7 @@ def ade_ft_refine(conc_0_fft_old, conc_z_fft_old, unconv_old, kx, ky, fxy_f, che
 
             use_old = False
             if (not full) and (i < half_Nx_old) and (j < half_Ny_old):
-                if np.abs(conc_0_fft_old[j, i, k]) >= tol[k]:
+                if conc_0_fft_old[j, i, k] != 0:
                     use_old = True
 
             if use_old:
