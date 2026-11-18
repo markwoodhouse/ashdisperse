@@ -7,7 +7,6 @@ from tkinter.filedialog import askopenfilename
 import numpy as np
 from numba import njit
 
-from ..config import config
 from ..met import ERA5, GFSArchive, GFSForecast, NetcdfMet, load_met, met, save_met
 from ..params import (EmissionParameters, GrainParameters, MetParameters,
                       ModelParameters, OutputParameters, Parameters,
@@ -76,11 +75,11 @@ def print_emission_parameters(emission_params):
         print_text(f"    Lower altitude = {lower} m")
         print_text(f"    Upper altitude = {upper} m")
         if profile==0:
-            print_text(f"    Profile type = 0 (Suzuki)")
+            print_text("    Profile type = 0 (Suzuki)")
             print_text(f"    Suzuki k = {Suzuki_k}")
             print_text(f"    Suzuki peak = {Suzuki_peak_from_k(Suzuki_k, lower, upper)}")
         else:
-            print_text(f"    Profile type = 1 (Uniform)")
+            print_text("    Profile type = 1 (Uniform)")
     print_text("********************")
 
 
@@ -246,7 +245,7 @@ def set_grain_parameters(params_set, printout=True):
     try:
         params_set.grains.validate()
     except ValueError as error:
-        raise ValueError("Grain classes not valid")
+        raise ValueError(f"Grain classes not valid: {error}") from error
     if printout:
         print_grain_parameters(params_set.grains)
     return params_set
@@ -530,10 +529,10 @@ def set_source_parameters(params_set):
         name = ""
     
     if lat is None:
-        raise ValueError(f"lat is not set")
+        raise ValueError("lat is not set")
     
     if lon is None:
-        raise ValueError(f"lon is not set")
+        raise ValueError("lon is not set")
     
     params_set.source = SourceParameters(
         lat, lon, latlon_point_to_utm_code(lat, lon), name=name
@@ -938,7 +937,7 @@ def _set_met_interface(params_set, gui=False):
                 if use_midpoint:
                     latitude = np.mean(met_nc.latitudes)
                 else:
-                    print_warning(f"Incompatible latitude for met data.  Either change source latitude or change met data file.")
+                    print_warning("Incompatible latitude for met data.  Either change source latitude or change met data file.")
                     return None
             else:
                 latitude = params_set.source.latitude
@@ -952,7 +951,7 @@ def _set_met_interface(params_set, gui=False):
                 if use_midpoint:
                     longitude = np.mean(met_nc.longitudes)
                 else:
-                    print_warning(f"Incompatible longitude for met data.  Either change source longitude or change met data file.")
+                    print_warning("Incompatible longitude for met data.  Either change source longitude or change met data file.")
                     return None
             else:
                 longitude = params_set.source.longitude

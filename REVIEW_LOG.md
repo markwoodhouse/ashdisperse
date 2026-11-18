@@ -64,3 +64,39 @@ Tests:
 - The GFS archive and THREDDS profiles for 2026-11-17 06:00 agree to
   2e-6 m/s and 2e-6 K (the same model run).
 - `tests/test_met.py`, `tests/test_cli.py`: 28 passed, 4 skipped.
+
+## Python and Fortran met readers agree (commits "Met: double precision ..." and Fortran 27f58f3)
+
+- The Fortran `met_from_netcdf` read only ERA5.  It now reads the GFS
+  forecast (THREDDS) and GFS archive files the Python package writes, and
+  older ERA5 files (no humidity: dry air), leaving out levels with missing
+  values as Python does.  New Fortran test `test_met_layouts`: the four
+  layouts, with the values of the Python tests.  Fortran: 35 passed,
+  4 skipped (GPU).
+- Python interpolated GFS files with float32 weights (the coordinates are
+  float32): profiles were 1e-8 from Fortran's.  `MetDataset` now promotes
+  float32 to float64.  New test `test_float32_files_interpolate_in_double`.
+- Measured with real files (scratch script; ERA5 2024-05-01 12:00, GFS
+  forecast 2026-11-18 12:00, GFS archive 2026-11-17 06:00, the packaged
+  older ERA5 file): Python and Fortran profiles agree to 4e-16 in z, u, v,
+  T, P, rho in every layout.
+- Whole Hekla run (Fortran `example/hekla.toml` at 128², eps 1e-8, each code
+  with its own met reading and scales): C0 agrees to 6e-15 (1 mm) to 3e-13
+  (30 um) of each class's peak.  The Fortran README said 1e-7 to 4e-7
+  (from before the RK4 trajectories and double-precision heights in Python):
+  corrected.  Times: Fortran 11.0 s solve, Python 14.3 s.
+
+## Lint (ruff F, E9, B) and dead code
+
+- `mapping.py`: `add_basemap` used an undefined `style`; `add_stamen_basemap`
+  used Stamen's closed tile server; `add_esri_basemap` used undefined axis
+  limits.  The first two removed (unused), the third fixed.
+- Unused imports (59) and variables removed outside `__init__.py` files
+  (none was re-exported: checked by searching every import of each name).
+- `wind_plot` failed with a list of heights (numba typing): converts now.
+- Radiosonde readers: FileNotFoundError; new tests of both Wyoming formats.
+- Remaining ruff findings: unused imports in `__init__.py` files (the
+  package's re-exports), `zip()` without `strict=`, loop variables in
+  immediately-applied lambdas, mutable defaults in `mapping` and
+  `queryreport` that are never mutated.  Left as they are.
+- Full suite: 124 passed, 4 skipped.

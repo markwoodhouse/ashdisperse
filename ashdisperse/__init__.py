@@ -100,7 +100,7 @@ def initialize(verbose: bool=False) -> None:
         print("Failed to set meteorology in initialize.  Something is wrong in AshDisperse")
 
     try:
-        r = solve(params, met)
+        solve(params, met)
         if verbose:
             print("    solve successfull")
     except:

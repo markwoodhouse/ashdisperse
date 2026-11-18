@@ -1,12 +1,10 @@
 from collections import OrderedDict
-from typing import Optional
 
 import numpy as np
-from numba import float64, int64, optional
+from numba import float64, int64
 from numba.experimental import jitclass
 from numba.types import unicode_type
 
-from ashdisperse.utilities import latlon_point_to_utm_code
 
 source_spec = OrderedDict()
 source_spec["latitude"] = float64  # latitude of source

@@ -5,7 +5,6 @@ import warnings
 from typing import Optional
 
 import metpy.calc as metcalc
-import numpy as np
 import xarray as xr
 
 

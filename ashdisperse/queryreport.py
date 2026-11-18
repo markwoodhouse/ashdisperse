@@ -1,12 +1,7 @@
-import datetime
-import numbers
-import re
 import sys
 from os.path import isfile
-from typing import Any, Callable, Type, TypeVar
+from typing import TypeVar
 
-import pandas as pd
-from numpy import isfinite
 from prompt_toolkit import HTML, print_formatted_text, prompt
 from prompt_toolkit.completion import PathCompleter, WordCompleter
 from prompt_toolkit.styles import Style
@@ -177,7 +172,7 @@ def query_change_value(question: str,
     if default is not None:
         try:
             default = answer_type(default)
-        except (ValueError, TypeError) as exc:
+        except (ValueError, TypeError):
             raise ValueError(
                 f"In query_change_value, default value {default}"
                 + f"must be of type {answer_type}"
@@ -186,7 +181,7 @@ def query_change_value(question: str,
     if lower is not None:
         try:
             lower = answer_type(lower)
-        except (ValueError, TypeError) as exc:
+        except (ValueError, TypeError):
             raise ValueError(
                 f"In query_change_value, lower value {lower} must be of type {answer_type}"
             )
@@ -194,7 +189,7 @@ def query_change_value(question: str,
     if upper is not None:
         try:
             upper = answer_type(upper)
-        except (ValueError, TypeError) as exc:
+        except (ValueError, TypeError):
             raise ValueError(
                 f"In query_change_value, upper value {upper} must be of type {answer_type}"
             )

@@ -1,11 +1,10 @@
 import numpy as np
-from numba import boolean, complex128, float64, int64, jit, njit
+from numba import boolean, complex128, float64, int64, jit
 # from numba.pycc import CC
 from numba.types import Tuple
 
 from ..containers.cheb import ChebContainer_type
 from ..containers.velocities import VelocityContainer_type
-from ..met.met import MetData_type
 from ..params.params import Parameters_type
 from ..spectral.cheb import cheb_dif_m1, cheb_dif_p1, standard_chop
 from ..spectral.lapack import solve_inplace

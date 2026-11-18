@@ -2,21 +2,16 @@ from functools import partial
 
 import contextily as ctx
 import geopandas as gpd
-import matplotlib.colors as colors
 import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
 import numpy as np
 import osmnx as osm
 import pyproj as Proj
-import rasterio as rio
 from matplotlib.collections import PatchCollection
 from requests.exceptions import HTTPError
-from shapely import wkt
 from shapely.affinity import translate
-from shapely.geometry import (LinearRing, LineString, MultiLineString,
-                              MultiPoint, MultiPolygon, Point, Polygon,
-                              mapping)
-from shapely.ops import linemerge, polygonize, transform, unary_union
+from shapely.geometry import (Point, Polygon)
+from shapely.ops import transform
 
 from ..utilities import nice_round_down
 from .epsg_defs import webmerc, wgs84
@@ -81,20 +76,9 @@ def set_figure_size(fig, ax):
     ax_height = ymax - ymin
 
     fig_height = fig.get_figheight()
-    fig_width = fig.get_figwidth()
     fig.set_figwidth(fig_height*ax_width/ax_height)
 
     return fig
-
-def add_basemap(ax,zoom,provider='OpenTopoMap',zorder=0):
-    valid_providers = ctx.providers.keys()
-    if provider not in valid_providers:
-        raise ValueError("in add_basemap: provider must be one of %r." % valid_providers)
-    valid_styles = ctx.providers[provider].keys()
-    if style not in valid_styles:
-        raise ValueError("in add_basemap: style must be one of %r." % valid_styles)
-    ctx.add_basemap(ax,zoom=zoom,source=ctx.providers[provider][style],zorder=zorder)
-    return ax
 
 def add_opentopo_basemap(ax, max_zoom=13, max_tiles=256, zorder=0): 
     xmin, xmax, ymin, ymax = ax.axis()
@@ -116,43 +100,13 @@ def add_opentopo_basemap(ax, max_zoom=13, max_tiles=256, zorder=0):
         ax.axis((xmin, xmax, ymin, ymax))
     return ax
 
-def add_stamen_basemap(ax, max_zoom=13, max_tiles=256, stamen='terrain', zorder=0): 
-    validStamen = {'terrain','background','labels','lines'}
-    if stamen not in validStamen:
-        raise ValueError("in add_stamen_basemap: stamen must be one of %r." % validStamen)
-    if stamen=='background':
-        url='http://tile.stamen.com/terrain-background/{z}/{x}/{y}.png'
-    elif stamen=='labels':
-        url='http://tile.stamen.com/terrain-labels/{z}/{x}/{y}.png'
-    elif stamen=='lines':
-        url='http://tile.stamen.com/terrain-lines/{z}/{x}/{y}.png'
-    else:
-        url='http://tile.stamen.com/terrain/{z}/{x}/{y}.png'
-    xmin, xmax, ymin, ymax = ax.axis()
-    zoom = max_zoom
-    while zoom>0:
-        ntiles = ctx.howmany(xmin, ymin, xmax, ymax, zoom, verbose=False)
-        if ntiles<=max_tiles:
-            try:
-                basemap, extent = ctx.bounds2img(xmin, ymin, xmax, ymax, zoom=zoom, source=url)
-                break
-            except HTTPError:
-                zoom -= 1
-                continue
-        else:
-            zoom -= 1
-    if zoom>0:
-        ax.imshow(basemap, extent=extent, interpolation='bilinear',zorder=zorder)
-        # restore original x/y limits 
-        ax.axis((xmin, xmax, ymin, ymax))
-    return ax
-
 def add_esri_basemap(ax, variant='WorldPhysical', zorder=0):
     esri = ctx.providers.Esri
     variants = list(esri.keys())
     if variant not in variants:
         raise ValueError("in add_esri_basemap: variant must be one of {}.".format(variants))
     url = esri[variant].url.replace('{variant}',esri[variant].variant)
+    xmin, xmax, ymin, ymax = ax.axis()
     try:
         zoom = esri[variant].max_zoom
     except:
@@ -180,7 +134,6 @@ def stamen_zoom_level(fig, ax, max_level=13, dpi=300):
 
     rightmid = t.transform(x1, 0.5*(y0+y1))
     centermid = t.transform(0.5*(x0+x1), 0.5*(y0+y1))
-    leftmid = t.transform(x0,0.5*(y0+y1))
 
     anglewidth1 = rightmid[0] - centermid[0]
     if anglewidth1<0:

@@ -1,12 +1,11 @@
 import numpy as np
 from numba import (complex128, float64, int64, njit,
-                   parallel_chunksize, prange, set_parallel_chunksize)
+                   prange)
 from numba.types import Tuple
 
 import ashdisperse.core.core as core
 import ashdisperse.spectral.cheb as cheb
 from ashdisperse.containers import ChebContainer_type, VelocityContainer_type
-from ashdisperse.met.met import MetData_type
 from ashdisperse.params import Parameters_type
 
 @njit(complex128(complex128[::1], float64), cache=True)

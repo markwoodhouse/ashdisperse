@@ -1,4 +1,3 @@
-import datetime
 import os
 import warnings
 from collections import OrderedDict
@@ -350,12 +349,12 @@ def update_parameters(
 
                 A.emission.from_lists(lower_list, upper_list, profile_list, Suzuki_k_list)
             else:
-                raise ValueError(f"in update_parameters, emissions must be a list of dicts or the string 'single'; "
+                raise ValueError("in update_parameters, emissions must be a list of dicts or the string 'single'; "
                     + f"received {emissions}")
 
         else:
             raise ValueError(
-                f"in update_parameters, emissions must be a list of dicts or the string 'single'; "
+                "in update_parameters, emissions must be a list of dicts or the string 'single'; "
                 + f"received {emissions}"
             )
     

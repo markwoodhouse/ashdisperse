@@ -1,5 +1,5 @@
 import numpy as np
-from numba import boolean, complex128, float64, int64, jit
+from numba import complex128, float64, int64, jit
 # from numba.pycc import CC
 from numba.types import Tuple
 

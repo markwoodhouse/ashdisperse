@@ -187,11 +187,6 @@ def SA_Density_array(z, Ta0, Pa0, mu, omega, Ht, Hs, g, Ra):
 )
 def SA_Density_value(z, Ta0, Pa0, mu, omega, Ht, Hs, g, Ra):
 
-    P0 = Pa0 / np.power(Ta0, g / Ra / mu)
-
-    a = g / Ra / mu
-    b = g / Ra / omega
-
     Pa = SA_Pressure_value(z, Ta0, Pa0, mu, omega, Ht, Hs, g, Ra)
 
     Ta = SA_Temperature_value(z, Ta0, mu, omega, Ht, Hs)

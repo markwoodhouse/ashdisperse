@@ -1,7 +1,7 @@
 from collections import OrderedDict
 
 import numpy as np
-from numba import complex128, float64, int64, boolean
+from numba import float64, int64
 from numba.experimental import jitclass
 
 

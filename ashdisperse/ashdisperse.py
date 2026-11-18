@@ -23,7 +23,6 @@ import warnings
 
 import numpy as np
 from numba import parallel_chunksize
-from scipy.fft import ifft2, irfft2
 
 from .config import get_chunk_size
 from .config.config import ensure_threads

@@ -172,9 +172,9 @@ class EmissionParameters:
             print("    Lower altitude =", self.lower[j], " m")
             print("    Upper altitude =", self.upper[j], " m")
             if self.profile[j]==0:
-                print(f"    Profile type = 0 (Suzuki)")
+                print("    Profile type = 0 (Suzuki)")
             else:
-                print(f"    Profile type = 1 (Uniform)")
+                print("    Profile type = 1 (Uniform)")
             print("    Suzuki k = ", self.Suzuki_k[j])
             # print("    Suzuki peak = ", Suzuki_peak_from_k(self.Suzuki_k[j], self.lower[j], self.upper[j]), " m")
         print("********************")

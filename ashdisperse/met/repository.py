@@ -11,9 +11,7 @@ import matplotlib.pyplot as plt
 import matplotlib.typing as mplType
 import numpy as np
 import pandas as pd
-import seaborn as sns
 import windrose as wr
-from metpy.calc import wind_direction, wind_speed
 
 from ..queryreport import print_text
 from ..utilities import nice_round_down, nice_round_up
