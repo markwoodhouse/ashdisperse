@@ -44,6 +44,16 @@ All notable changes to this project will be documented in this file.
   humidity the density is that of dry air (with a warning).
 - `metpy.calc.units` (which does not exist) in two fallbacks of
   `met_netcdf`.
+- Met files are interpolated in double precision: GFS files hold float32
+  latitudes and longitudes, which made the interpolation weights single
+  precision (profiles 1e-8 out).  The profiles now agree with the Fortran
+  reader's to 1e-16 for ERA5 and both GFS layouts.
+- `wind_plot` accepts a list of heights (a numba typing error).
+- The Wyoming radiosonde readers raised FileExistsError for a missing file
+  (now FileNotFoundError); both readers are now tested.
+- `mapping`: removed `add_basemap` (used an undefined `style`) and
+  `add_stamen_basemap` (Stamen's tile server has closed);
+  `add_esri_basemap` read undefined axis limits.
 - ERA5 files with longitudes in -180..180 (as the CDS now delivers them)
   were refused ("outside dataset range"): the requested longitude was
   always taken to 0..360.  It is now put in the file's convention

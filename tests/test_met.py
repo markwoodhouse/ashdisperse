@@ -297,3 +297,55 @@ def test_older_era5_files_load(tmp_path):
     m = M.MetProfile_to_Met(M.MetData(), p)
     assert np.allclose(m.wind_U_data, 4.0) and np.allclose(m.temperature_data, _GFS_T)
     assert np.allclose(m.density_data, m.pressure_data / (M.R_DRY_AIR * m.temperature_data), rtol=1e-3)
+
+
+_WYOMING_LEGACY = """-----------------------------------------------------------------------------
+   PRES   HGHT   TEMP   DWPT   RELH   MIXR   DRCT   SKNT   THTA   THTE   THTV
+    hPa     m      C      C      %    g/kg    deg   knot     K      K      K 
+-----------------------------------------------------------------------------
+ 1000.0     38   10.2    5.2     71   5.57    270     10  283.2  298.9  284.2
+  850.0   1457    1.0   -4.0     69   3.35    280     20  288.0  297.9  288.6
+  500.0   5520  -25.1  -35.1     38   0.39    290     40  314.2  315.6  314.3
+  250.0  10300  -52.3  -62.3     29   0.03    300     60  336.9  337.0  336.9
+"""
+
+_WYOMING_CSV = """time,latitude,longitude,pressure_hPa,geopotential height_m,temperature_C,mixing ratio_g/kg,wind direction_degree,wind speed_m/s
+2024-05-01 12:00:00,64.0,-22.6,1000.0,38,10.2,5.57,270,5.0
+2024-05-01 12:00:00,64.0,-22.6,850.0,1457,1.0,3.35,280,10.0
+2024-05-01 12:00:00,64.0,-22.6,500.0,5520,-25.1,0.39,290,20.0
+2024-05-01 12:00:00,64.0,-22.6,250.0,10300,-52.3,0.03,300,30.0
+"""
+
+
+@pytest.mark.parametrize("reader, text", [("read_wyoming_legacy_radiosonde", _WYOMING_LEGACY),
+                                          ("read_wyoming_radiosonde", _WYOMING_CSV)])
+def test_wyoming_radiosondes(reader, text, tmp_path):
+    f = tmp_path / "sounding.txt"
+    f.write_text(text)
+    m = getattr(M, reader)(str(f))
+    assert m.source == "radiosonde" and m.z_data.size == 4 and np.all(np.diff(m.z_data) > 0)
+    assert np.allclose(m.temperature_data, [283.35, 274.15, 248.05, 220.85])
+    assert np.allclose(m.pressure_data, [1e5, 8.5e4, 5e4, 2.5e4])
+    # westerly winds (from 270-300 degrees) blow towards the east
+    assert np.all(m.wind_U_data > 0)
+    assert 1.1 < m.density_data[0] < 1.3
+    with pytest.raises(FileNotFoundError):
+        getattr(M, reader)(str(tmp_path / "missing.txt"))
+
+
+def test_float32_files_interpolate_in_double(tmp_path):
+    # GFS files hold float32 values and coordinates: the interpolation is in
+    # double precision, as the Fortran reader (was 1e-8 out)
+    from ashdisperse.met import NetcdfMet
+    ds = _gfs_box("archive")
+    ds = ds.assign_coords(latitude=ds.latitude.astype("float32"), longitude=ds.longitude.astype("float32"))
+    ds = ds.assign({v: ds[v].astype("float32") for v in ds.data_vars})
+    f = tmp_path / "gfs32.nc"
+    ds.to_netcdf(f)
+    lat, lon = 63.83, -19.61
+    p = NetcdfMet.load(str(f)).extract(lat=lat, lon=lon, time=datetime.datetime(2026, 1, 1, 12))
+    la, lo = np.float64(np.float32(64.0)), np.float64(np.float32(63.75))
+    wb = (lat - la) / (lo - la)                       # weight of latitude 63.75
+    wa = ((lon % 360.0) - 340.25) / 0.25              # weight of longitude 340.5
+    corner = (1.0 - wa) * (1.0 - wb)                  # (64.0, 340.25) holds T + 4
+    assert np.allclose(p.temperature, _GFS_T + 4.0 * corner, rtol=0.0, atol=1e-11)

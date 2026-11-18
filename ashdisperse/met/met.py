@@ -1,29 +1,20 @@
 import linecache
 import os
 from collections import OrderedDict
-from datetime import datetime
-from math import ceil, floor
-from typing import Literal, Optional
 
 import matplotlib.pyplot as plt
 import metpy.calc as metcalc
 import metpy.units as units
 import numpy as np
-import numpy.typing as npt
 import pandas as pd
-import xarray as xr
 from matplotlib import ticker
 from matplotlib.colors import Normalize
-from netCDF4 import Dataset
-from numba import float64, int64, jit, njit
+from numba import float64
 from numba.experimental import jitclass
-from numba.types import Tuple, unicode_type
-from scipy.integrate import solve_ivp
+from numba.types import unicode_type
 
 from ashdisperse.met.met_netcdf import NetcdfMet
 
-from ..params.params import Parameters_type
-from ..queryreport import print_text
 from ..utilities.utilities import (SA_Density_array, SA_Density_value,
                                    SA_Pressure_array, SA_Pressure_value,
                                    SA_Temperature_array, SA_Temperature_value,
@@ -477,7 +468,7 @@ def load_met(met_file: str) -> MetData:
 def load_met_from_repodf(met_dataset: pd.DataFrame, indx: int) -> MetData:
 
     if indx not in met_dataset.index:
-        raise ValueError(f"index must be in met_dataset")
+        raise ValueError("index must be in met_dataset")
 
     d = met_dataset.iloc[indx]
     return _set_profiles(MetData(), "repository", d["altitude"], d["wind_u"], d["wind_v"],
@@ -485,7 +476,7 @@ def load_met_from_repodf(met_dataset: pd.DataFrame, indx: int) -> MetData:
 
 def read_wyoming_legacy_radiosonde(fname: str) -> MetData:
     if not os.path.exists(fname):
-        raise FileExistsError(f"{fname} not found")
+        raise FileNotFoundError(f"{fname} not found")
     columns = dict(zip(linecache.getline(fname,2).split(),linecache.getline(fname, 3).split()))
     rs = pd.read_csv(fname, sep="\\s+", skiprows=[0,2,3], usecols=list(columns.keys()))
     for col, unit in columns.items():
@@ -510,7 +501,7 @@ def read_wyoming_legacy_radiosonde(fname: str) -> MetData:
 
 def read_wyoming_radiosonde(fname: str) -> MetData:
     if not os.path.exists(fname):
-        raise FileExistsError(f"{fname} not found")
+        raise FileNotFoundError(f"{fname} not found")
     columns = [s for s in linecache.getline(fname,1).rstrip().split(',') if s not in ['time','latitude','longitude']]
     rs = pd.read_csv(fname, usecols=columns, skipinitialspace=True)
     rs.dropna(axis=0, inplace=True)
@@ -567,6 +558,10 @@ def wind_scale(max_speed):
 
 
 def wind_plot(met, z, show=True, savename=None):
+    """Hodograph of the wind at heights z (m; a list or array), coloured by
+    height.  savename: write the figure there; show: call plt.show (else
+    the figure is closed)."""
+    z = np.ascontiguousarray(z, dtype=np.float64)
 
     fig, ax = plt.subplots()
 

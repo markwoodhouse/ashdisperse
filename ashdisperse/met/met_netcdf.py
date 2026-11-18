@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import io
 import os
 import re
-import shutil
 import tempfile
 import warnings
 from concurrent.futures import ThreadPoolExecutor
@@ -22,7 +20,6 @@ import requests
 import xarray as xr
 from netCDF4 import Dataset
 from siphon.catalog import TDSCatalog
-from siphon.ncss import NCSS
 
 from .met_adapters import get_adapter
 
@@ -125,6 +122,13 @@ class MetDataset:
         """
         if self._ds is None:
             dat = xr.load_dataset(self.path, engine="netcdf4")
+            # in double precision, values and coordinates (GFS files have
+            # float32 latitudes and longitudes, which made the interpolation
+            # weights single precision): as the Fortran reader
+            dat = dat.assign_coords({c: dat[c].astype("float64") for c in dat.coords
+                                     if dat[c].dtype == np.float32})
+            dat = dat.assign({v: dat[v].astype("float64") for v in dat.data_vars
+                              if dat[v].dtype == np.float32})
             dat = dat.metpy.parse_cf()
 
             # --- Apply adapter based on explicit type ---
