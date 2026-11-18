@@ -53,7 +53,7 @@ for m, i in enumerate(sorted(picks)):
     Kh = float(np.exp(rng.uniform(np.log(50.0), np.log(500.0))))
     Kv = float(np.exp(rng.uniform(np.log(1.0), np.log(50.0))))
     ad.update_parameters(params, Kappa_h=Kh, Kappa_v=Kv)
-    met = ad.set_met(params, source="local", met_filename=str(MET_FILE), datetime=when)
+    met = ad.set_met(params, source="local", met_filename=str(MET_FILE), datetime=when, quiet=True)
     print(f"member {m + 1}: {when:%Y-%m-%d %H:%M}, Kappa_h {Kh:.0f}, Kappa_v {Kv:.1f} m^2/s")
     result, _ = ad.resolve_load(params, met, min_load=0.1)
     results.append(result)

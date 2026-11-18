@@ -25,6 +25,18 @@ density allows for humidity when the data have it.
 
 `met_filename` sets where a download is written.
 
+Loading prints one line saying what was read, and downloads print their
+progress. `quiet=True` silences both, for one call:
+
+```python
+met = ad.set_met(params, source="local", met_filename="era5.nc", datetime=when, quiet=True)
+```
+
+For every later call, use `ashdisperse.met.set_quiet()`; `set_quiet(False)`
+restores the messages. The classes (`NetcdfMet.load(file, quiet=...)`,
+`ERA5(file, quiet=...)`, `download(..., quiet=...)`) take the same option.
+Problems, such as a file without humidity, are still reported as warnings.
+
 A downloaded file can be used again with `source="local"`, or given to the
 Fortran code (`-m local -f FILE`). The two codes read the same profile from
 it, to 1e-16.

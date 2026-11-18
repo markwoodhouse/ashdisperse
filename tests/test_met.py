@@ -349,3 +349,32 @@ def test_float32_files_interpolate_in_double(tmp_path):
     wa = ((lon % 360.0) - 340.25) / 0.25              # weight of longitude 340.5
     corner = (1.0 - wa) * (1.0 - wb)                  # (64.0, 340.25) holds T + 4
     assert np.allclose(p.temperature, _GFS_T + 4.0 * corner, rtol=0.0, atol=1e-11)
+
+
+def test_quiet_met_loading(tmp_path, capsys):
+    # one line says what was read; quiet (per call, or set_quiet for all)
+    # prints nothing, and set_met passes quiet on
+    from ashdisperse.met import NetcdfMet, is_quiet, set_quiet
+    f = tmp_path / "gfs.nc"
+    _gfs_box("archive").to_netcdf(f)
+    t = datetime.datetime(2026, 1, 1, 12)
+    capsys.readouterr()
+    NetcdfMet.load(str(f)).extract(lat=63.875, lon=-19.625, time=t)
+    out = capsys.readouterr().out
+    assert out.strip().splitlines() == [f"Met data: {f} (GFSArchive)"]
+    NetcdfMet.load(str(f), quiet=True).extract(lat=63.875, lon=-19.625, time=t)
+    assert capsys.readouterr().out == ""
+    p = _hekla(lat=63.875, lon=-19.625)
+    set_met(p, source="local", met_filename=str(f), datetime=t, quiet=True)
+    assert capsys.readouterr().out == ""
+    assert not is_quiet()
+    set_quiet()
+    try:
+        assert is_quiet()
+        set_met(p, source="local", met_filename=str(f), datetime=t)
+        assert capsys.readouterr().out == ""
+        # a call's own quiet=False wins
+        NetcdfMet.load(str(f), quiet=False).extract(lat=63.875, lon=-19.625, time=t)
+        assert "Met data:" in capsys.readouterr().out
+    finally:
+        set_quiet(False)

@@ -23,6 +23,14 @@ All notable changes to this project will be documented in this file.
   removed).
 - Live tests of every download (`ASHDISPERSE_NETWORK_TESTS=1 pytest
   tests/test_met.py -k download`).
+- `quiet` option for met data: `set_met(..., quiet=True)`,
+  `NetcdfMet.load(file, quiet=True)`, `ERA5(file, quiet=True)` and so on,
+  or `ashdisperse.met.set_quiet()` for every call.  Loading now prints one
+  line ("Met data: file (layout)") instead of four emoji lines; problems
+  (no layout matched, no heights) are warnings, so they show when quiet.
+  Quiet downloads also silence the CDS client's log and progress bar.
+  MetPy's "Saturation mixing ratio is undefined" warning (expected high
+  up, where the mixing ratio is taken as 0) is no longer shown.
 - `combine_rasters`: the members of rasters made separately (files or
   Datasets; e.g. one Fortran run per cluster job) as one raster for
   `exceedance`.

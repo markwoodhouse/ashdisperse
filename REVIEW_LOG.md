@@ -195,9 +195,7 @@ from a shell where your SSH key is loaded.)
 
 ## Not changed, suggested
 
-- The met code prints emoji progress lines (`🧩 Applied adapter ...`) on
-  every load; an ensemble prints four per member.  The rest of the package
-  uses `queryreport.print_text`.  A `quiet` setting would suit batch use.
+- (Done after the review, on request: the `quiet` option below.)
 - Remaining ruff findings (re-exports in `__init__.py`, `zip` without
   `strict`, never-mutated mutable defaults): harmless.
 - `ashdisperse_dev.ipynb` (modified, not committed) was left alone.
@@ -208,3 +206,21 @@ from a shell where your SSH key is loaded.)
 - Fortran: 35 passed, 4 skipped.
 - Docs: no warnings.
 - Examples: all five run (above).
+
+## Quiet met loading (2026-11-18, on request)
+
+- `set_met(..., quiet=True)`, `NetcdfMet(file, quiet=...)`,
+  `NetcdfMet.load(file, quiet=...)`, `MetDataset(..., quiet=...)`,
+  `download(..., quiet=...)`; `ashdisperse.met.set_quiet()` / `is_quiet()`
+  set the default for calls that do not say (a call's own value wins).
+- Loading prints one line, `Met data: <file> (<layout>)`, instead of the
+  adapters' four emoji lines.  "No layout matched" and height-derivation
+  failures are now `UserWarning`s (shown even when quiet).
+- Quiet ERA5 downloads pass `quiet=True, progress=False` to the CDS client.
+- MetPy's "Saturation mixing ratio is undefined" (expected above about
+  50 km; the code sets the mixing ratio to 0 there) is filtered.
+- `examples/ensemble.py` loads quietly.
+- Tests: new `test_quiet_met_loading` (per call, global, a call's
+  `quiet=False` overriding the global, through `set_met`); met and CLI
+  tests 32 passed, 4 skipped; full suite 126 passed, 4 skipped.  Live: quiet ecmwf, gfs and gfs-archive
+  downloads printed nothing.

@@ -40,6 +40,28 @@ class MetProfile:
     wind_V: np.ndarray
 
 
+#: met messages (loading, downloading) are not printed when True: set_quiet
+_QUIET = False
+
+
+def set_quiet(quiet: bool = True) -> None:
+    """Silence (quiet=True) or restore the messages printed when met data are
+    loaded or downloaded, for every call that does not give its own
+    ``quiet``.  Problems are still reported, as warnings."""
+    global _QUIET
+    _QUIET = bool(quiet)
+
+
+def is_quiet() -> bool:
+    """Whether met messages are silenced by default (set_quiet)."""
+    return _QUIET
+
+
+def _quiet(quiet: Optional[bool]) -> bool:
+    """quiet, or the default of set_quiet when it is None."""
+    return _QUIET if quiet is None else bool(quiet)
+
+
 #: global attribute naming the source of a met file this package downloads
 #: (MetDataset.from_file reads it)
 MET_TYPE_ATTR = "ashdisperse_met_type"
@@ -72,36 +94,39 @@ class MetDataset:
         _ds (Optional[xr.Dataset]): Cached xarray Dataset after processing.
     """
 
-    def __init__(self, file: str, type: Optional[str] = None):
+    def __init__(self, file: str, type: Optional[str] = None, quiet: Optional[bool] = None):
         """
         Initialize the MetDataset wrapper.
 
         Args:
             file (str): Path to the NetCDF file.
             type (Optional[str]): Optional type hint for adapter selection.
+            quiet (Optional[bool]): do not print the line saying what was
+                read (default: ``set_quiet``'s setting).
         """
         self.path = Path(file)
         self.type = type
+        self.quiet = quiet
         self._ds: Optional[xr.Dataset] = None
 
 
     @classmethod
-    def from_file(cls, file: str) -> MetDataset:
+    def from_file(cls, file: str, quiet: Optional[bool] = None) -> MetDataset:
         """A MetDataset for file, its type (ERA5, GFSForecast, GFSArchive)
         from the file's global attributes; untyped (the adapter is then
         detected from the variables) when they do not say."""
         with Dataset(file, mode="r") as nc:
             attrs = {a: str(nc.getncattr(a)) for a in nc.ncattrs()}
         if attrs.get(MET_TYPE_ATTR) in ("ERA5", "GFSForecast", "GFSArchive"):
-            return MetDataset(file, type=attrs[MET_TYPE_ATTR])
+            return MetDataset(file, type=attrs[MET_TYPE_ATTR], quiet=quiet)
         centre = attrs.get("Originating_or_generating_Center", attrs.get("GRIB_centre", ""))
         if "ecmf" in centre:
-            return MetDataset(file, type="ERA5")
+            return MetDataset(file, type="ERA5", quiet=quiet)
         if "NCEP" in centre:       # a THREDDS (netCDF-Java) subset of the GFS
-            return MetDataset(file, type="GFSForecast")
+            return MetDataset(file, type="GFSForecast", quiet=quiet)
         if "kwbc" in centre:       # NCEP's GRIB centre code, as cfgrib writes it
-            return MetDataset(file, type="GFSArchive")
-        return MetDataset(file)
+            return MetDataset(file, type="GFSArchive", quiet=quiet)
+        return MetDataset(file, quiet=quiet)
 
 
 
@@ -136,9 +161,11 @@ class MetDataset:
                 adapter = get_adapter(dat, kind=self.type)
                 dat = adapter.relabel(dat)
                 dat = adapter.enrich(dat)
-                print(f"🧩 Applied adapter: {adapter.__name__} (type={self.type})")
+                layout = adapter._kind + ("" if self.type else ", detected from its variables")
             except ValueError:
-                print(f"⚠️ No adapter matched this dataset (type={self.type}) — using raw variable names.")
+                warnings.warn(f"{self.path}: no met layout matched its variables; "
+                              "using the raw variable names", UserWarning, stacklevel=2)
+                layout = "unknown layout"
 
 
             # --- Ensure consistent vertical coordinate naming ---
@@ -175,11 +202,14 @@ class MetDataset:
                         "units": "m",
                         "source_variable": geo_var,
                     })
-                    print(f"📏 Derived geometric height from {geo_var}")
                 except Exception as e:
-                    print(f"⚠️ Failed to derive geometric height from {geo_var}: {e}")
+                    warnings.warn(f"{self.path}: could not derive geometric height from "
+                                  f"{geo_var}: {e}", UserWarning, stacklevel=2)
             else:
-                print("⚠️ No geopotential variable found to derive geometric height")
+                warnings.warn(f"{self.path}: no geopotential variable to derive heights from",
+                              UserWarning, stacklevel=2)
+            if not _quiet(self.quiet):
+                print(f"Met data: {self.path} ({layout})")
 
             self._ds = dat
         return self._ds
@@ -410,7 +440,11 @@ class MetProfileExtractor:
         # --- Compute derived quantities ---
         spd = metcalc.wind_speed(U, V)
         dirn = metcalc.wind_direction(U, V, convention=convention)
-        mixr = metcalc.mixing_ratio_from_relative_humidity(P, T, RH, phase='auto')
+        # undefined (NaN, then 0) where the saturation vapour pressure
+        # exceeds the pressure, high up: expected, so MetPy's warning is not shown
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="Saturation mixing ratio is undefined")
+            mixr = metcalc.mixing_ratio_from_relative_humidity(P, T, RH, phase='auto')
         mixr[np.isnan(mixr)] = 0.0  # handle NaNs in mixing ratio
         rho = metcalc.density(P, T, mixr)
 
@@ -450,14 +484,17 @@ class NetcdfMet:
 
     _kind: Optional[str] = None  # to be set by subclasses
 
-    def __init__(self, file: str):
+    def __init__(self, file: str, quiet: Optional[bool] = None):
         """
         Initialize the NetcdfMet object.
 
         Args:
             file (str): Path to the NetCDF file.
+            quiet (Optional[bool]): do not print progress when downloading or
+                loading (default: ``set_quiet``'s setting).
         """
         self.file = Path(file)
+        self.quiet = quiet
         self._dataset: Optional[MetDataset] = None
         self.profile: Optional[MetProfile] = None
 
@@ -493,7 +530,7 @@ class NetcdfMet:
         datetime_start: Optional[datetime] = None,
         datetime_end: Optional[datetime] = None,
         timestep_hours: int = 1,
-        quiet: bool = False,
+        quiet: Optional[bool] = None,
         **kwargs,
     ) -> None:
         """
@@ -508,13 +545,15 @@ class NetcdfMet:
             datetime_start (Optional[datetime]): Start datetime for range download.
             datetime_end (Optional[datetime]): End datetime for range download.
             timestep_hours (int): Time step in hours for multiple timesteps.
-            quiet (bool): Suppress verbose output.
+            quiet (Optional[bool]): Suppress progress messages (default: the
+                object's ``quiet``, else ``set_quiet``'s setting).
             **kwargs: Additional arguments passed to subclass-specific download logic.
 
         Raises:
             ValueError: If neither `datetime` nor (`datetime_start` and `datetime_end`) are provided.
         """
-        self._check_file_overwrite()
+        quiet = _quiet(self.quiet if quiet is None else quiet)
+        self._check_file_overwrite(quiet)
 
         # --- Build time list ---
         if datetime is not None:
@@ -540,17 +579,18 @@ class NetcdfMet:
         self._download_custom(lat=lat, lon=lon, extent=extent, datetimes=times, quiet=quiet, **kwargs)
 
         # Set dataset with type from subclass
-        self._dataset = MetDataset(str(self.file), type=self._kind)
+        self._dataset = MetDataset(str(self.file), type=self._kind, quiet=quiet)
 
     
     # -------- Load --------
     @classmethod
-    def load(cls, file: str) -> NetcdfMet:
+    def load(cls, file: str, quiet: Optional[bool] = None) -> NetcdfMet:
         """
-        Load the dataset from file into a NetcdfMet.
+        Load the dataset from file into a NetcdfMet (quiet: do not print
+        what was read; default ``set_quiet``'s setting).
         """
-        nc = NetcdfMet(file)
-        nc._dataset = MetDataset.from_file(file)
+        nc = NetcdfMet(file, quiet=quiet)
+        nc._dataset = MetDataset.from_file(file, quiet=quiet)
         return nc
 
 
@@ -563,11 +603,11 @@ class NetcdfMet:
         """
         raise NotImplementedError
 
-    def _check_file_overwrite(self):
+    def _check_file_overwrite(self, quiet: bool = False):
         """
-        Warn if the target file already exists and will be overwritten.
+        Say if the target file already exists and will be overwritten.
         """
-        if self.file.exists():
+        if self.file.exists() and not quiet:
             print(f"⚠️ File {self.file} exists and will be overwritten.")
 
     # -------- Extract --------
@@ -598,7 +638,7 @@ class NetcdfMet:
             KeyError: If required variables are missing in the dataset.
         """
         if self._dataset is None:
-            self._dataset = MetDataset(str(self.file), type=self._kind)
+            self._dataset = MetDataset(str(self.file), type=self._kind, quiet=self.quiet)
 
         ds = self._dataset.ds
 
@@ -683,7 +723,7 @@ class ERA5(NetcdfMet):
             print(f"⬇️  Starting ERA5 download for {len(datetimes)} timesteps")
 
         # --- Prepare CDS API request ---
-        c = cdsapi.Client()
+        c = cdsapi.Client(quiet=quiet, progress=not quiet)
         request = {
             "product_type": "reanalysis",
             "format": "netcdf",
@@ -836,9 +876,7 @@ class GFSForecast(NetcdfMet):
         if not quiet:
             print(f"💾 Writing netCDF4 Dataset to file {self.file}")
         if os.path.exists(self.file):
-            if not quiet:
-                print(f"⚠️ Warning: File '{self.file}' already exists and will be overwritten.")
-            os.remove(self.file)
+            os.remove(self.file)       # (download() has said so)
 
         data.to_netcdf(self.file)
 

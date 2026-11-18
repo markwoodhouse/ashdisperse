@@ -654,7 +654,8 @@ def _as_datetime(value):
     raise TypeError(f"datetime must be a datetime or a 'yyyy-mm-dd hh:mm' string, not {type(value).__name__}")
 
 
-def set_met(params_set, source="interface", datetime=None, met_filename=None, gui=False):
+def set_met(params_set, source="interface", datetime=None, met_filename=None, gui=False,
+            quiet=None):
     """Meteorological data (a MetData) at the source of params_set.
 
     Args:
@@ -671,6 +672,9 @@ def set_met(params_set, source="interface", datetime=None, met_filename=None, gu
         met_filename: the NetCDF file: "local", required; for a download,
             default ``DEFAULT_MET_FILES[source]`` (in ./MetData).
         gui: use a tkinter file dialog ("interface").
+        quiet: do not print what is read or downloaded (default:
+            ``ashdisperse.met.set_quiet``'s setting, which is not quiet).
+            Problems are still reported, as warnings.
 
     Raises:
         ValueError: an unknown source, a missing datetime or met_filename,
@@ -687,11 +691,12 @@ def set_met(params_set, source="interface", datetime=None, met_filename=None, gu
     if source == "local":
         if met_filename is None:
             raise ValueError("set_met: met_filename must be given when source='local'")
-        nc_data = _get_local_netcdf_met(met_filename)
+        nc_data = _get_local_netcdf_met(met_filename, quiet=quiet)
         # raises ValueError if the location or time is outside the file
         return _extract_local_netcdf_met(nc_data, lat, lon, met_datetime)
     get = {"gfs": _get_gfs_met, "gfs-archive": _get_gfs_archive, "ecmwf": _get_ecmwf_met}[source]
-    return get(lat, lon, met_datetime, met_filename=met_filename or DEFAULT_MET_FILES[source])
+    return get(lat, lon, met_datetime, met_filename=met_filename or DEFAULT_MET_FILES[source],
+               quiet=quiet)
 
 
 def set_met_parameters(params_set, met_set):
@@ -981,10 +986,10 @@ def _set_met_interface(params_set, gui=False):
     return met_set
 
 
-def _get_local_netcdf_met(met_file):
+def _get_local_netcdf_met(met_file, quiet=None):
     if not os.path.isfile(met_file):
         raise OSError("Met file {} does not exist".format(met_file))
-    nc_data = NetcdfMet.load(met_file)
+    nc_data = NetcdfMet.load(met_file, quiet=quiet)
     return nc_data
 
 def _get_local_netcdf_met_validtimes(nc_data: NetcdfMet) -> np.ndarray[np.datetime64]:
@@ -998,31 +1003,35 @@ def _extract_local_netcdf_met(nc_data, latitude, longitude, met_datetime):
     return met_set
 
 
-def _download_met(cls, label, latitude, longitude, met_datetime, met_filename, **kwargs):
+def _download_met(cls, label, latitude, longitude, met_datetime, met_filename, quiet=None,
+                  **kwargs):
     """Download met data with cls (ERA5, GFSForecast or GFSArchive) around
     (latitude, longitude) at met_datetime to met_filename, and the profile
     there as a MetData labelled label."""
     met_datetime = _as_datetime(met_datetime)
     os.makedirs(os.path.dirname(os.path.abspath(met_filename)), exist_ok=True)
-    data = cls(met_filename)
+    data = cls(met_filename, quiet=quiet)
     data.download(lat=latitude, lon=longitude, datetime=met_datetime, **kwargs)
     profile = data.extract(lat=latitude, lon=longitude, time=met_datetime)
     return met.MetProfile_to_Met(met.MetData(), profile, source=label)
 
 
-def _get_ecmwf_met(latitude, longitude, met_datetime, met_filename=DEFAULT_MET_FILES["ecmwf"]):
-    return _download_met(ERA5, "ERA5", latitude, longitude, met_datetime, met_filename)
+def _get_ecmwf_met(latitude, longitude, met_datetime, met_filename=DEFAULT_MET_FILES["ecmwf"],
+                   quiet=None):
+    return _download_met(ERA5, "ERA5", latitude, longitude, met_datetime, met_filename,
+                         quiet=quiet)
 
 
-def _get_gfs_met(latitude, longitude, met_datetime, met_filename=DEFAULT_MET_FILES["gfs"]):
+def _get_gfs_met(latitude, longitude, met_datetime, met_filename=DEFAULT_MET_FILES["gfs"],
+                 quiet=None):
     return _download_met(GFSForecast, "GFS forecast", latitude, longitude, met_datetime,
-                         met_filename)
+                         met_filename, quiet=quiet)
 
 
 def _get_gfs_archive(latitude, longitude, met_datetime, met_filename=DEFAULT_MET_FILES["gfs-archive"],
-                     cycle=None):
+                     cycle=None, quiet=None):
     return _download_met(GFSArchive, "GFS archive", latitude, longitude, met_datetime,
-                         met_filename, cycle=cycle)
+                         met_filename, quiet=quiet, cycle=cycle)
 
 
 def save_inputs(params, met, filename="AshDisperse"):

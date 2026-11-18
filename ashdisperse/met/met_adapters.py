@@ -61,7 +61,6 @@ class ERA5_Adapter(BaseAdapter):
         if "geopotential" in ds and "geopotential_height" not in ds:
             units = ds["geopotential"].attrs.get("units", "").lower()
             if "m2" in units or "m**2" in units:
-                print("🧮 Converting ERA5 geopotential to geometric height...")
                 # in double precision: ERA5 stores geopotential as float32,
                 # and MetPy keeps the input's precision (heights 6e-8, a few
                 # mm, out; the Fortran code converts in double)
@@ -125,7 +124,6 @@ class GFS_Forecast_Adapter(BaseAdapter):
     def enrich(ds: xr.Dataset) -> xr.Dataset:
         if "geopotential_height" in ds and "geopotential" not in ds:
             g0 = 9.80665
-            print("🧮 Deriving geopotential from height (GFS)...")
             ds["geopotential"] = ds["geopotential_height"] * g0
             ds["geopotential"].attrs.update({
                 "units": "m^2 s^-2",
@@ -189,7 +187,6 @@ def get_adapter(dataset: xr.Dataset, kind: Optional[str] = None) -> type:
     for adapter_cls in ADAPTERS.values():
         try:
             if adapter_cls.detect(dataset):
-                print(f"🔍 Automatically detected adapter: {adapter_cls.__name__}")
                 return adapter_cls
         except Exception as e:
             warnings.warn(f"Adapter {adapter_cls.__name__} failed detection: {e}")
