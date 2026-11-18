@@ -1,0 +1,105 @@
+# Fortran and GPU solver
+
+`ashdisperse_fortran` is a port of the solver to Fortran 2008 with OpenMP.
+It has an optional GPU (CUDA) solver for the vertical solves. It has no
+plotting or interactive input: it reads the same parameter files and met
+data as the Python package, and writes NetCDF files that the Python package
+reads. Use it for large ensembles.
+
+## Build
+
+It needs gfortran (with OpenMP), OpenBLAS, NetCDF-Fortran and FFTW3. On
+Debian or Ubuntu these are `libopenblas-dev`, `libnetcdff-dev` and
+`libfftw3-dev`.
+
+With [fpm](https://fpm.fortran-lang.org):
+
+```console
+$ make build      # the executable is ./ashdisperse
+$ make test
+```
+
+With CMake 3.21 or later (for example on a cluster):
+
+```console
+$ cmake -B build-cmake -DCMAKE_BUILD_TYPE=Release
+$ cmake --build build-cmake -j
+$ ctest --test-dir build-cmake
+```
+
+For the GPU solver, add `-DASHDISPERSE_GPU=ON` (and `-DCUDA_ROOT=...` if
+CUDA is not found). No CUDA compiler is needed: the kernels are compiled at
+start-up by NVRTC. The GPU node needs only the NVIDIA driver. Use
+double-precision data-centre cards (V100, A100, H100).
+
+## Run
+
+```console
+$ ashdisperse hekla.toml
+$ ashdisperse -p hekla.toml -m local -f era5.nc -d "2024-05-03 12:00" --min-load 0.1 -o out --name run
+$ ashdisperse hekla.toml --gpu
+```
+
+The command-line options override the file's `[met]` and `[run]` sections:
+
+```toml
+[met]
+source = "netcdf"               # a pressure-level NetCDF file, or "profile" (a text profile)
+file = "era5.nc"
+datetime = "2024-05-03 12:00"   # the nearest time step (UTC)
+
+[run]
+threads = 8                     # default: every OpenMP thread
+output = "result.nc"            # the spectral result: ashdisperse.load_result
+physical_output = "ashload.nc"  # optional: each class's fields on its own grid
+levels = false                  #   with the concentration at the output heights
+min_load = 0.1                  # optional: resolve_load to this contour (kg/m²)
+raster_output = "load.nc"       # optional: total load on one grid (ashdisperse.load_raster)
+raster_resolution = 1000.0      #   its spacing (m)
+gpu = false                     # the vertical solves on the GPU
+```
+
+The `netcdf` source reads every layout the Python package downloads (ERA5,
+the GFS forecast and the GFS archive; see {doc}`meteorology`).
+
+## Outputs in Python
+
+```python
+import ashdisperse as ad
+
+result = ad.load_result("result.nc")     # an AshDisperseResult: plot, to_geotiff, values_at ...
+ras = ad.load_raster("load.nc")          # ash_load(member, y, x)
+```
+
+## Agreement with Python
+
+Both codes:
+
+- read the same met profile (to 1e-16);
+- integrate the same settling trajectories for the domain sizes;
+- truncate the Fourier series the same way;
+- choose the same grids in `resolve_load`.
+
+On the Hekla example (128², ε = 1e-8, each code with its own met reading),
+the Fourier coefficients agree to 6e-15 (1 mm) to 3e-13 (30 µm) of each
+class's peak. With `resolve_load`, the rasters of the total load agree to
+1e-14 of the peak.
+
+## Performance
+
+The Hekla example at 128² takes 11 s to solve in Fortran and 14 s in
+Python. These times are on a 4-core/8-thread Xeon W-2125, with Python timed
+after the first, compiling call.
+
+For ensembles:
+
+- **Source scenarios** (`[[ensemble]]`) share the vertical factorisations,
+  and run 4 to 14 times faster than separate runs.
+- **On the GPU**, a V100 solves the slowest member of the Sunda study
+  (Krakatau VEI 5, Kappa_v = 1 m²/s) in 123 s. The same member takes 408 s
+  on 16 threads of a Xeon Gold 6126 node, and 694 s on 8 threads of the
+  Xeon W-2125.
+
+The Fortran repository's `README.md` has the details: build options, the
+library interface, the GPU's environment variables, and the benchmark
+records.

@@ -18,17 +18,14 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 dependencies = [
-    "importlib",
     "numpy",
     "numba",
-    "ttb",
-    # "intel-openmp;platform_system=='Darwin'",
+    "tbb; platform_machine == 'x86_64' or platform_machine == 'AMD64'",  # numba's default threading layer here
     "scipy",
     "toml",
     "matplotlib",
     "netCDF4",
     "h5netcdf",
-    "datetime",
     "utm",
     "rasterio",
     "scikit-image",
@@ -51,6 +48,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+docs = ["sphinx>=7", "sphinx-rtd-theme>=2", "sphinx-copybutton", "sphinx-argparse", "myst-parser"]
+test = ["pytest"]
 
 [project.urls]
 Repository = "https://github.com/markwoodhouse/ashdisperse/"

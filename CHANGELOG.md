@@ -23,6 +23,17 @@ All notable changes to this project will be documented in this file.
   removed).
 - Live tests of every download (`ASHDISPERSE_NETWORK_TESTS=1 pytest
   tests/test_met.py -k download`).
+- `combine_rasters`: the members of rasters made separately (files or
+  Datasets; e.g. one Fortran run per cluster job) as one raster for
+  `exceedance`.
+- Documentation for Read the Docs (`.readthedocs.yaml`, `docs/source`, in
+  Markdown): installation, a single run, ensembles and hazard maps,
+  parameters (every key), meteorology, the command line, the Fortran and
+  GPU solver, the numerical method, the API.
+- `examples/`: a single run and an ensemble in Python, the same parameter
+  file run by the Fortran code, a Fortran source ensemble and a Fortran
+  met-time ensemble combined in Python, with an ERA5 file for Hekla
+  (1-7 May 2024).
 
 ### Changed
 - `set_met(source="gfs")` downloads with `met.GFSForecast` to a file
@@ -33,6 +44,9 @@ All notable changes to this project will be documented in this file.
   "GFS archive").
 - Removed `met.GFSforecast`, `met.GFSarchive` (module `met_gfs`),
   `met.gfs_to_Met` and `met.gfs_archive_to_Met`.
+- Dependencies: `tbb` (numba's threading layer) instead of `ttb`, an
+  unrelated package; removed `importlib` (a Python 2 backport) and
+  `datetime` (Zope's DateTime).  Optional extras `docs` and `test`.
 
 ### Fixed
 - A GFS forecast file saved by `GFSForecast` could not be loaded

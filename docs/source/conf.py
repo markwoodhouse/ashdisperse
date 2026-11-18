@@ -1,94 +1,58 @@
-# Configuration file for the Sphinx documentation builder.
-#
-# This file only contains a selection of the most common options. For a full
-# list see the documentation:
-# https://www.sphinx-doc.org/en/master/usage/configuration.html
-
-# -- Path setup --------------------------------------------------------------
-
-# If extensions (or modules to document with autodoc) are in another directory,
-# add these directories to sys.path here. If the directory is relative to the
-# documentation root, use os.path.abspath to make it absolute, like shown here.
-#
+"""Sphinx configuration for the AshDisperse documentation (Read the Docs:
+.readthedocs.yaml at the repository root; locally: make -C docs html)."""
 import os
 import sys
-from pathlib import Path
+from importlib.metadata import PackageNotFoundError, version
 
-# sys.path.insert(0, os.path.abspath('../ashdisperse'))
-sys.path.insert(0, str(Path('..','ashdisperse').resolve()))
-from distutils.util import convert_path
+# the package from this checkout (Read the Docs installs it as well)
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 
-abspath = os.path.abspath(__file__)
-filedir = os.path.dirname(abspath)
-parentdir = os.path.dirname(filedir)
-vpath = os.path.abspath(os.path.join(parentdir,'../ashdisperse/version.py'))
+project = "AshDisperse"
+author = "Mark J. Woodhouse"
+copyright = "2022-2026, Mark J. Woodhouse"
+try:
+    release = version("ashdisperse")
+except PackageNotFoundError:
+    release = "unknown"
+version = release
 
-# -- Project information -----------------------------------------------------
-
-project = 'AshDisperse'
-copyright = '2022, Mark J. Woodhouse'
-author = 'Mark J. Woodhouse'
-
-main_ns = {}
-ver_path = convert_path(vpath)
-with open(ver_path) as ver_file:
-    exec(ver_file.read(), main_ns)
-
-# The full version, including alpha/beta/rc tags
-release = main_ns['__version__']
-
-
-# -- General configuration ---------------------------------------------------
-
-# Add any Sphinx extension module names here, as strings. They can be
-# extensions coming with Sphinx (named 'sphinx.ext.*') or your custom
-# ones.
 extensions = [
-    'sphinx.ext.autodoc',
-    'sphinx_click',
-    'sphinx_rtd_theme',
-    'sphinx_copybutton',
-    # 'sphinx_gallery.gen_gallery',
-    'sphinx.ext.autosectionlabel',
-    # 'sphinxcontrib.bibtex',
-    'notfound.extension',
+    "myst_parser",                 # the pages are Markdown
+    "sphinx.ext.autodoc",
+    "sphinx.ext.napoleon",         # Google-style docstrings
+    "sphinx.ext.mathjax",
+    "sphinx.ext.viewcode",
+    "sphinxarg.ext",               # the command line, from its argparse parser
+    "sphinx_copybutton",
+    "sphinx_rtd_theme",
 ]
+myst_enable_extensions = ["dollarmath", "colon_fence", "deflist"]
+myst_heading_anchors = 3
+source_suffix = {".rst": "restructuredtext", ".md": "markdown"}
 
-# Add any paths that contain templates here, relative to this directory.
-templates_path = ['_templates']
+autodoc_member_order = "bysource"
+autodoc_typehints = "description"
+autodoc_default_options = {"members": True, "undoc-members": False}
+# numba compiles the package's jit classes and functions on import, which
+# autodoc tolerates; plotting needs no display
+os.environ.setdefault("MPLBACKEND", "Agg")
 
-# List of patterns, relative to source directory, that match files and
-# directories to ignore when looking for source files.
-# This pattern also affects html_static_path and html_extra_path.
-exclude_patterns = []
+templates_path = ["_templates"]
+exclude_patterns = ["_build"]
+html_theme = "sphinx_rtd_theme"
+html_static_path = ["_static"]
+html_title = f"AshDisperse {release}"
+
+napoleon_use_ivar = True       # "Attributes:" as fields, not duplicate entries
 
 
-# -- Options for HTML output -------------------------------------------------
+def _escape_bars(app, what, name, obj, options, lines):
+    """The docstrings are written as plain text, where |x| is an absolute
+    value, not an RST substitution: escape the bars (outside tables)."""
+    for i, line in enumerate(lines):
+        if "|" in line and not line.lstrip().startswith(("| ", "+")):
+            lines[i] = line.replace("|", r"\|")
 
-# The theme to use for HTML and HTML Help pages.  See the documentation for
-# a list of builtin themes.
-#
-# html_theme = 'alabaster'
-html_theme = 'sphinx_rtd_theme'
 
-# Add any paths that contain custom static files (such as style sheets) here,
-# relative to this directory. They are copied after the builtin static files,
-# so a file named "default.css" will overwrite the builtin "default.css".
-html_static_path = ['_static']
-
-# --- Options for sphinx-gallery
-
-# sphinx_gallery_conf = {
-#     'examples_dirs': '../../examples',
-#     'gallery_dirs': 'gallery',
-#     'filename_pattern':'example',
-#     'example_extensions': {'.py'},
-#     'capture_repr': ('_repr_html_','__repr__'),
-#     'thumbnail_size': (500,500),
-# }
-
-# --- Options for sphinxcontrib-bibtex
-
-# bibtex_bibfiles = ['ashdisperse.bib']
-# bibtex_reference_style = 'author_year'
-# bibtex_tooltips = True
+def setup(app):
+    app.connect("autodoc-process-docstring", _escape_bars)

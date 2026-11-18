@@ -446,18 +446,18 @@ class AshDisperseResult:
         Notes
         -----
         - Grain parameters:
-        Switches between ``GrainParameters.from_values`` and
-        ``GrainParameters.from_lists`` depending on whether ``da.diameter`` is
-        loaded as a scalar (``np.float64``) or an array-like.
+          Switches between ``GrainParameters.from_values`` and
+          ``GrainParameters.from_lists`` depending on whether ``da.diameter`` is
+          loaded as a scalar (``np.float64``) or an array-like.
         - Emission parameters:
-        Similarly selects ``EmissionParameters.from_values`` vs ``from_lists``
-        based on the type of ``da.emission_lower``.
+          Similarly selects ``EmissionParameters.from_values`` vs ``from_lists``
+          based on the type of ``da.emission_lower``.
         - Model parameters:
-        Chooses ``ModelParameters.from_values`` vs ``from_lists`` using the type
-        of ``da.SettlingScale``.
+          Chooses ``ModelParameters.from_values`` vs ``from_lists`` using the type
+          of ``da.SettlingScale``.
         - Spectral fields:
-        The complex arrays are reconstructed from their real and imaginary parts as
-        ``C0_FT = C0_FT_r + 1j * C0_FT_i`` and ``Cz_FT = Cz_FT_r + 1j * Cz_FT_i``.
+          The complex arrays are reconstructed from their real and imaginary parts as
+          ``C0_FT = C0_FT_r + 1j * C0_FT_i`` and ``Cz_FT = Cz_FT_r + 1j * Cz_FT_i``.
 
         Examples
         --------
@@ -648,6 +648,7 @@ class AshDisperseResult:
         Notes
         -----
         **Data variables** (stored as float arrays):
+
         - ``C0_FT_r``: Real part of ``C0_FT`` with dims ``("ky", "kx", "grains")``  
         - ``C0_FT_i``: Imag part of ``C0_FT`` with dims ``("ky", "kx", "grains")``  
         - ``Cz_FT_r``: Real part of ``Cz_FT`` with dims ``("ky", "kx", "z", "grains")``  
@@ -656,6 +657,7 @@ class AshDisperseResult:
           with dims ``("ky", "kx", "grains")`` (omitted if not known)
 
         **Coordinates**:
+
         - ``grains``: ``range(self.params.grains.bins)``
         - ``kx``: the first Nx // 2 + 1 wavenumbers of ``grid_freq(Nx)`` (the rfft half plane)
         - ``ky``: the wavenumbers of ``grid_freq(Ny)``

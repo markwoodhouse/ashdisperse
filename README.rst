@@ -1,32 +1,53 @@
 AshDisperse
 ===========
 
-**AshDisperse** is a numerical tool that solves the *steady-state* Advection-Diffusion-Sedimentation (ADS) Equation for a model volcanic eruption emission profile in a real wind field.
+**AshDisperse** solves the *steady-state* advection-diffusion-sedimentation
+equation for volcanic ash, for a model eruption emission profile in a real
+wind field.  It gives the ash load on the ground and the concentration in
+the atmosphere for several grain classes.  The solver is designed to be fast
+while solving the equation accurately (Fourier modes in the horizontal,
+Chebyshev spectral elements in the vertical), so that it can run hazard
+ensembles of thousands of members.
 
-The solver is designed to be computationally efficient while solving the ADS equation accurately.
+A Fortran port of the solver, with an optional GPU solver, reads the same
+parameter files and met data and writes results this package reads.
 
-Quickstart
-==========
+The documentation is in ``docs/`` (build it with ``make -C docs html``;
+``.readthedocs.yaml`` configures Read the Docs), and examples are in
+``examples/``.
 
 Installation
 ------------
 
-It is recommended to install AshDisperse in a virtual environment.
+Install AshDisperse in a virtual environment.  With conda, install the
+compiled dependencies from conda-forge first::
 
-If using conda, it is recommended to first install the numpy, numba and tbb packages from conda-forge::
-
-    conda install -c conda-forge numpy numba tbb
-
-AshDisperse and its dependencies can be installed from PyPI with pip::
-
+    conda install -c conda-forge numpy numba tbb netcdf4 rasterio geopandas cfgrib
     pip install ashdisperse
+
+A single run
+------------
+
+.. code-block:: python
+
+    import ashdisperse as ad
+
+    params = ad.load_parameters("examples/hekla.toml")
+    met = ad.set_met(params, source="local", met_filename="examples/data/hekla_era5_202405.nc",
+                     datetime="2024-05-03 12:00")
+    result, resolution = ad.resolve_load(params, met, min_load=0.1)
+    result.plot()
+    result.to_geotiff("hekla_load.tif", threshold=1e-3)
+
+Met data can also be downloaded: ``source="ecmwf"`` (ERA5, needs a CDS
+account), ``"gfs"`` (GFS forecast) or ``"gfs-archive"`` (GFS, 2021 onwards).
 
 Command line
 ------------
 
-``ashdisperse`` (or ``python -m ashdisperse``) runs the model from a parameters
-file and met data and writes ash-load maps, and optionally a GeoTIFF and the
-result (NetCDF)::
+``ashdisperse`` (or ``python -m ashdisperse``) runs the model from a
+parameters file and met data and writes ash-load maps, and optionally a
+GeoTIFF, a raster and the result (NetCDF)::
 
     ashdisperse -p hekla.toml -m local -f era5.nc -d "2024-05-01 12:00" \
                 -o out --geotiff --threshold 1e-3 --save-result
@@ -34,8 +55,16 @@ result (NetCDF)::
 Without ``-p`` the parameters, and without ``-m`` the met data, are asked
 for.  ``ashdisperse --help`` lists the options.
 
+Ensembles
+---------
+
+``ad.raster`` puts the total load of many runs on one grid, and
+``ad.exceedance`` gives the probability of reaching each load level.
+``ad.combine_rasters`` combines runs made separately, such as Fortran runs on
+a cluster.  See ``examples/ensemble.py`` and ``examples/fortran_ensemble.sh``.
+
 Jupyter notebook example
 ------------------------
 
-Installing AshDisperse will also download an example of use in a Jupyter notebook and create a command-line function `ashdisperse_nb` to launch  the notebook.
-
+Installing AshDisperse also installs an example Jupyter notebook and a
+command, ``ashdisperse_nb``, that opens it.

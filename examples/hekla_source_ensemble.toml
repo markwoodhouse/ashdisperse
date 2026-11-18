@@ -1,0 +1,83 @@
+# AshDisperse (Fortran) source ensemble: Hekla on 3 May 2024 at 12:00 UTC with
+# six source scenarios, two emission profiles (Suzuki k = 10, peaked near the
+# top; k = 4, spread lower) times three eruption rates.  The scenarios share
+# the met data and grain classes, so the Fortran code solves them together
+# (each vertical factorisation once), and each resolves its own 0.1 kg/m^2
+# contour:
+#
+#   ashdisperse hekla_source_ensemble.toml   # writes out/source_ensemble_m00[1-6].nc
+#                                            # and out/source_ensemble_load.nc
+
+[source]
+name = "Hekla"
+latitude = 63.983
+longitude = -19.666
+radius = 10000.0          # Gaussian source radius (m)
+PlumeHeight = 10000.0     # m above the vent
+MER = 1.0e6               # mass eruption rate (kg/s)
+duration = 18000.0        # s
+
+[grains]
+diameter = [1.0e-3, 4.16e-4, 1.73e-4, 7.21e-5, 3.0e-5]   # m
+density = [1400.0, 1675.0, 1950.0, 2225.0, 2500.0]      # kg/m^3
+proportion = [0.2, 0.2, 0.2, 0.2, 0.2]
+
+[emission]                # one profile per grain class: 0 = Suzuki, 1 = uniform
+lower = [0.0, 0.0, 0.0, 0.0, 0.0]
+upper = [10000.0, 10000.0, 10000.0, 10000.0, 10000.0]
+profile = [0, 0, 0, 0, 0]
+Suzuki_k = [10.0, 10.0, 10.0, 10.0, 10.0]
+
+[solver]
+domX = 1.5                # domain half-widths, in units of each class's dispersal scale
+domY = 1.5
+minN_log2 = 4             # Chebyshev ladder 16 ... 256 in the vertical
+maxN_log2 = 8
+Nx_log2 = 7               # 128 x 128 Fourier modes
+Ny_log2 = 7
+epsilon = 1e-8
+fft_tol = 1e-10
+interest_radius = 300000.0   # m: ash landing beyond 1.5 x this is not modelled
+
+[physical]
+Kappa_h = 100.0           # horizontal diffusivity (m^2/s)
+Kappa_v = 10.0            # vertical diffusivity (m^2/s)
+g = 9.81
+mu = 1.85e-5              # air viscosity (Pa s)
+
+[output]                  # output heights (m)
+start = 0.0
+stop = 10000.0
+step = 2000.0
+
+[met]
+source = "netcdf"
+file = "data/hekla_era5_202405.nc"
+datetime = "2024-05-03 12:00"
+
+[run]
+output = "out/source_ensemble.nc"
+min_load = 0.1                               # resolve_load for each member
+raster_output = "out/source_ensemble_load.nc"   # ash_load(member, y, x): ad.exceedance
+raster_resolution = 1000.0
+
+# each [[ensemble]] table is the parameters above with these keys replaced
+# (any of MER, duration, proportion, lower, upper, profile, Suzuki_k)
+[[ensemble]]
+Suzuki_k = [10.0, 10.0, 10.0, 10.0, 10.0]
+MER = 3.0e5
+[[ensemble]]
+Suzuki_k = [10.0, 10.0, 10.0, 10.0, 10.0]
+MER = 1.0e6
+[[ensemble]]
+Suzuki_k = [10.0, 10.0, 10.0, 10.0, 10.0]
+MER = 3.0e6
+[[ensemble]]
+Suzuki_k = [4.0, 4.0, 4.0, 4.0, 4.0]
+MER = 3.0e5
+[[ensemble]]
+Suzuki_k = [4.0, 4.0, 4.0, 4.0, 4.0]
+MER = 1.0e6
+[[ensemble]]
+Suzuki_k = [4.0, 4.0, 4.0, 4.0, 4.0]
+MER = 3.0e6

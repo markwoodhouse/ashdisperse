@@ -16,7 +16,7 @@ turbulent part K(z) built from the met data:
   w_m^3 = u*^3 + 15 k B min(z, 0.1 h), which tends to u*^3 + 0.6 w*^3 in the
   mixed layer; stable (H < 0) phi_m = 1 + 5 z/L (z/L <= 1), 5 + z/L above.
   B = g H/(rho c_p T) is the surface buoyancy flux and L = -u*^3/(k B).
-* ``"local"``: a first-order local closure from the met profile,
+* ``"local"``: a first-order local closure from the met profile::
 
       K(z) = l^2 |dU/dz| f(Ri),   l = k z/(1 + k z/lambda),
 

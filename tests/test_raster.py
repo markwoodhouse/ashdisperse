@@ -117,6 +117,24 @@ def test_exceedance(result, doubled):
         ad.exceedance(ds, lev, weights=[1.0])
 
 
+def test_combine_rasters(result, doubled, tmp_path):
+    # runs rastered separately (files, or Datasets) combine to the raster of
+    # the two together
+    ext = dict(resolution=2500.0, extent=[-5e4, 5e4, -3e4, 6e4])
+    both = ad.raster([result, doubled], **ext)
+    f1 = ad.write_raster(tmp_path / "r1.nc", ad.raster(result, **ext))
+    comb = ad.combine_rasters([f1, ad.raster(doubled, **ext)])
+    assert comb.member.values.tolist() == [1, 2]
+    for v in ("ash_load", "MER", "duration", "emission_cut", "diameter"):
+        assert np.array_equal(comb[v].values, both[v].values), v
+    assert comb.attrs["source_name"] == both.attrs["source_name"]
+    assert np.array_equal(ad.exceedance(comb, [1e-3]).values, ad.exceedance(both, [1e-3]).values)
+    again = ad.load_raster(ad.write_raster(tmp_path / "comb.nc", comb))
+    assert np.array_equal(again.ash_load.values, both.ash_load.values)
+    with pytest.raises(ValueError, match="other axes"):
+        ad.combine_rasters([both, ad.raster(result, resolution=5000.0, extent=ext["extent"])])
+
+
 def test_raster_needs_an_extent(result):
     with pytest.raises(ValueError, match="extent"):
         ad.raster(result)

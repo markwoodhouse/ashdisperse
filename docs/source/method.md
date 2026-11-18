@@ -1,0 +1,158 @@
+# Numerical method
+
+## The model
+
+For each grain class, the concentration $C(x, y, z)$ satisfies the steady
+advection–diffusion–sedimentation equation
+
+$$
+U(z)\,\frac{\partial C}{\partial x} + V(z)\,\frac{\partial C}{\partial y}
+- \frac{\partial}{\partial z}\left(W_s(z)\, C\right)
+= \kappa_h \nabla_h^2 C + \frac{\partial}{\partial z}\left(\kappa_v(z)\,\frac{\partial C}{\partial z}\right) + S(x, y, z).
+$$
+
+The terms are:
+
+- $U$, $V$: the wind profile;
+- $W_s$: the settling speed of the class (White's drag law in the local
+  air);
+- $\kappa_h$, $\kappa_v$: the diffusivities;
+- $S$: a Gaussian source in the horizontal, with the class's emission
+  profile (Suzuki or uniform) in the vertical.
+
+There is no flux through the ground except the settling flux. The ash load
+is that flux times the duration.
+
+The model assumes horizontally uniform, steady winds over flat ground. It
+is suited to proximal and medial deposits, not to long-range transport.
+
+## Horizontal: Fourier modes
+
+Each class is solved on its own periodic domain. The domain is sized from
+its dispersal distance, which comes from the advected settling trajectory
+from the plume top (RK4 in 10 m steps). The domain's half-width is
+`domX`, `domY` times that distance.
+
+A Fourier transform in x and y turns the equation into one ordinary
+differential equation in z for each mode $(k_x, k_y)$.
+
+The modes are solved shell by shell, $\max(|i|, |j|) = s$, from the axes
+outwards. A class stops after `fft_window` consecutive shells whose largest
+coefficient is below `fft_tol` times its largest. That largest coefficient
+is the mean mode, as the concentration is not negative.
+
+Every solve reports classes whose spectrum is still above `fft_tol` on the
+edge of their grid: `grain_cutoff(result)` and `GrainResolutionWarning`.
+Their results are accurate only to about that fraction.
+
+## Vertical: Chebyshev spectral elements
+
+The vertical ODE of each mode is solved by Chebyshev collocation on
+elements.
+
+The domain below the plume top, $[0, H]$, is split into elements:
+
+- layers of `element_factor` settling-diffusion lengths
+  ($\kappa_v / W_s$) at the ground and below the plume top, where the
+  solution has boundary layers;
+- breakpoints at the ends of the emission profile when they lie inside the
+  plume (the source is not smooth there);
+- breakpoints on the partition of the met data, which keeps each element's
+  coefficients smooth.
+
+Elements longer than `element_split` settling-diffusion lengths are split
+further. The elements are joined by continuity of the concentration and its
+flux. This gives a tridiagonal system for the interface values.
+
+The domain above the plume, $[H, \infty)$, is one element, mapped by
+$z/H = 1 - \ell \log((1 - x)/2)$, with $\ell$ = `upper_map_factor`
+settling-diffusion lengths. The map turns the exponential decay above the
+plume into a near polynomial.
+
+Each element climbs a ladder of sizes $N = 2^n$, from `minN_log2` (or the
+element floor) to `maxN_log2`. It stops when the Chebyshev series has
+converged to `epsilon` (Trefethen's *standardChop*). Modes that do not
+converge at the largest size are reported (`SolverConvergenceWarning`), and
+use that size's solution.
+
+### Met profiles
+
+The met data are linear between their levels. The lower domain is
+partitioned at met levels until the profiles interpolated on each piece
+are within `met_fit_tol` of the data:
+
+- the winds relative to their scale;
+- the settling speeds relative to themselves;
+- a `Kappa_v` profile within 1e-3.
+
+Each piece uses the smallest interpolant (2, 3, 5, 9, ... `met_cheb_N`
+points) that meets this. The error from the fit is below `met_fit_tol`; the
+default, 1e-4, gives ground loads within 2e-5 of using the data
+themselves.
+
+## Resolving a load contour: `resolve_load`
+
+A hazard map needs the contour of a load (say 0.1 kg/m²) in the right
+place, not every class at the same resolution. Fine classes spread widely
+and need fine grids; coarse classes fall near the vent.
+
+`resolve_load(params, met, min_load, error=None, contour_tol=None, ...)`
+chooses each class's resolution:
+
+- **What must hold.** The `min_load` contour of the total load must move by
+  at most `contour_tol` from that of the exact solution. The default
+  `contour_tol` is 0.5% of the contour's size, the square root of its area.
+  The load must nowhere be in error by more than `error` (default
+  `min_load`/2), so that no spurious contour appears.
+- **How the error is estimated.** Each Fourier coefficient is exact for its
+  mode, so a grid's error is the sum of the modes it leaves out. That sum is
+  estimated from the decay of the outer shells, with a safety factor of 3. A
+  load error $dL$ at the contour moves it by $dL/|\nabla L|$, with the load
+  and its gradient evaluated exactly from the series.
+- **How the grids are refined.** The class with the largest predicted shift
+  is doubled, reusing its solved modes (`refine`), until both conditions
+  hold.
+- **Self-checks.** Each refinement measures how far the new modes move the
+  contour, and scales the class's estimate up if it was too low. A class
+  that matters at the contour is refined at least once, unless its decay is
+  established.
+- **When the domain is too small.** A warning says when the deposit wraps
+  around the periodic domain; raise `domX`, `domY` in that case.
+
+On a Hekla case (ERA5, 2026-01-01; 0.1 kg/m² from 64²), `resolve_load`
+chose grids of 2^6 to 2^9 and took 42 s in Fortran. A uniform 512² grid,
+which is what one would otherwise run, took 88 s. Python and Fortran choose
+the same grids.
+
+## Area of interest
+
+`[solver] interest_radius` limits the model to the area of interest. Each
+class's emission is cut at the height above which its ash lands beyond 1.5
+times the radius, found from its advected settling trajectory. The deposit
+then holds exactly the mass emitted below the cut, and the printout gives
+the fraction dropped.
+
+Fine classes, whose domains would otherwise span thousands of km, then
+need far coarser grids. On Hekla (contour 0.1 kg/m², `contour_tol`
+250 m, Python, 8 threads), `resolve_load` took 42 s with a 300 km radius,
+against 630 s without one. The contour inside the radius stayed within
+49 m of the full solution's.
+
+## Rasters
+
+`ad.raster` evaluates each class's Fourier series exactly at the nodes of
+a shared grid (`ashdisperse.core.fields`). It sums the classes for each
+member. The nodes are multiples of the resolution, so the vent is a node.
+Members solved on different grids therefore share one raster at any
+resolution.
+
+## References
+
+- Trefethen, L. N. (2013), *Approximation Theory and Approximation
+  Practice*, SIAM; Aurentz, J. L. and Trefethen, L. N. (2017), Chopping a
+  Chebyshev series, *ACM TOMS* 43(4).
+- Suzuki, T. (1983), A theoretical model for dispersion of tephra, in *Arc
+  Volcanism: Physics and Tectonics*, Terra Scientific.
+- Troen, I. and Mahrt, L. (1986), *Boundary-Layer Meteorology* 37, 129–148;
+  Holtslag, A. A. M. and Boville, B. A. (1993), *J. Climate* 6, 1825–1842;
+  Louis, J.-F. (1979), *Boundary-Layer Meteorology* 17, 187–202.

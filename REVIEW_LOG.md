@@ -100,3 +100,61 @@ Tests:
   immediately-applied lambdas, mutable defaults in `mapping` and
   `queryreport` that are never mutated.  Left as they are.
 - Full suite: 124 passed, 4 skipped.
+
+## Packaging
+
+- `pyproject.toml` depended on **`ttb`**, an unrelated PyPI package (a
+  Russian-language utility library), surely meant as `tbb`, numba's
+  threading layer, which `config` selects by default.  Also `importlib`
+  (a Python 2 backport) and `datetime` (Zope's DateTime), neither used.
+  Replaced by `tbb` (x86-64 only, where wheels exist); the other two
+  removed.  Extras `docs` and `test` added.  **Worth checking** whether
+  `ttb` was installed in other environments (`pip show ttb`); it is in
+  `ash_dev`.
+- `MANIFEST.in` listed a docs PDF that does not exist: removed.
+- No `Documentation` URL added to `pyproject.toml`: add it once the project
+  is registered on Read the Docs.
+
+## Documentation (Read the Docs)
+
+- `.readthedocs.yaml` (already there: Ubuntu 24.04, Python 3.12) installed
+  `docs/requirements.txt` and the package with a `docs` extra that
+  `pyproject.toml` did not define.  It now installs the package with the
+  new `docs` extra only; `docs/requirements.txt` and `.in` (pins for the
+  old extensions, sphinx-click and so on) are removed.  Whether the project
+  is registered on readthedocs.org is not known here: if it is, the next
+  push of the default branch builds these docs.
+- `docs/source` rewritten in Markdown (myst-parser):
+  - `index`, `installation`, `quickstart` (the single-case example),
+    `ensembles`, `parameters` (every TOML key with its default, checked
+    against the code), `meteorology` (sources, layouts, GFS archive,
+    soundings, MetRepo, Kappa_v models), `command_line` (generated from
+    the argparse parser by sphinx-argparse, plus the Fortran differences),
+    `fortran` (build, run, outputs, agreement, performance), `method`
+    (the equation, Fourier truncation, elements, met partition,
+    resolve_load, area of interest, rasters), `api` (curated autodoc),
+    `changelog` (includes CHANGELOG.md).
+  - Removed the old sphinx-apidoc pages (every internal module) and the
+    pages that were "under construction" or described removed functions
+    (`setup` prompts, `parameters.source.peak_from_k`).
+- `conf.py`: version from package metadata (was `distutils`, gone in Python
+  3.12); a hook escapes `|x|` in the plain-text docstrings; napoleon for
+  Google and NumPy styles.  Four docstrings fixed for RST.
+- Builds with **no warnings** (Sphinx 9.1, scratch venv).
+
+## Examples (`examples/`)
+
+| file | checked |
+|---|---|
+| `hekla.toml` | read by both codes |
+| `single_case.py` | runs: 1 min 50 s, `resolve_load` 2 refinements, load at Akureyri 0.47 kg/m² |
+| `ensemble.py` | runs: 8 members, 9 min 41 s (sharing the CPU with a Fortran run) |
+| `hekla_source_ensemble.toml` | runs: 6 members, 7 min 13 s (sharing the CPU) |
+| `fortran_ensemble.sh` | see below |
+| `data/hekla_era5_202405.nc` | ERA5, 1.1 MB, 28 times, downloaded with `met.ERA5` |
+
+- The single case in Python and Fortran (`ashdisperse hekla.toml
+  --min-load 0.1`): the same grids and estimates, rasters 1.3e-14 of the
+  peak apart.
+- `.gitignore`: the examples' NetCDF data are kept (an exception to
+  `*.nc`); `examples/out/` is ignored.

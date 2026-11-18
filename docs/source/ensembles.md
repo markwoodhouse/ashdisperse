@@ -1,0 +1,84 @@
+# Ensembles and hazard maps
+
+A probabilistic hazard map combines many runs (members), for example:
+
+- over met times sampled from a climatology;
+- over uncertain source parameters (eruption rate, column height, emission
+  profile, duration);
+- over the diffusivities.
+
+The probability that the load at a place reaches a level is the weighted
+fraction of members whose load there reaches it.
+
+AshDisperse builds such maps in three steps:
+
+1. **Solve each member.** Use `resolve_load`, so that each member is resolved
+   at the contour of interest. Members may end on different grids.
+2. **Put every member's total load on one shared grid.** `ad.raster`
+   evaluates each grain class's Fourier series exactly at the grid nodes. Any
+   resolution can be chosen, whatever the members' own grids.
+3. **Combine.** `ad.exceedance(raster, levels, weights=None)` gives the
+   probability that the load is at least each level, on that grid.
+
+## Python
+
+`examples/ensemble.py` draws the met time (from the example file) and the
+diffusivities (log-uniform) for each member:
+
+```{literalinclude} ../../examples/ensemble.py
+:language: python
+:start-after: rng = np.random.default_rng(args.seed)
+:end-before: fig, axes
+```
+
+```{image} _static/ensemble_exceedance.png
+:alt: Exceedance probabilities of 0.1, 1 and 10 kg/m² for the Hekla ensemble
+```
+
+### Scaling by mass
+
+The load is linear in the erupted mass (eruption rate × duration).
+`result.change_MER(...)` and `result.change_duration(...)` rescale a result
+without solving again. A raster's `ash_load` can likewise be scaled per
+member: the raster stores each member's `MER` and `duration`. A study can
+therefore draw several source masses per met sample at no solving cost.
+
+## Fortran
+
+For thousands of members, run the Fortran code. There are two patterns.
+
+**One job per member.** Run each member as its own job, for example a
+cluster array job, writing only its raster (`--raster FILE --no-spectral`).
+Then combine the files in Python:
+
+```python
+ras = ad.combine_rasters(sorted(glob.glob("members/*.nc")))   # ash_load(member, y, x)
+P = ad.exceedance(ras, [0.1, 1.0, 10.0])
+```
+
+`examples/fortran_ensemble.sh` does this for 14 met times.
+
+**Source scenarios in one run.** Members that differ only in the source
+can be listed as `[[ensemble]]` tables in one run file. The source here is
+any of `MER`, `duration`, `proportion`, `lower`, `upper`, `profile` and
+`Suzuki_k`. The Fortran code then solves them together, sharing every
+vertical factorisation. With `min_load` set, each member still resolves its
+own contour. The raster file holds every member.
+
+```{literalinclude} ../../examples/hekla_source_ensemble.toml
+:language: toml
+:start-after: "[run]"
+```
+
+## Writing the maps
+
+`ad.load_raster` adds UTM `easting` and `northing` coordinates, and a `crs`
+attribute, to a raster. With [rioxarray](https://corteva.github.io/rioxarray/)
+the probabilities can be written as a GeoTIFF:
+
+```python
+import rioxarray  # noqa: F401
+P = ad.exceedance(ras, [1.0])
+grid = P.sel(level=1.0).assign_coords(x=ras.easting, y=ras.northing)
+grid.rio.write_crs(ras.attrs["crs"]).rio.to_raster("P_1kg.tif")
+```

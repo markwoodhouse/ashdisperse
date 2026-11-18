@@ -8,7 +8,7 @@ grids, so members resolved on different grids (resolve_load) share one
 raster at any resolution.  The axes are the multiples of the resolution
 that cover the extent, so the vent is a node.
 
-The file (NetCDF4) holds
+The file (NetCDF4) holds::
 
     x(x), y(y)                 m east / north of the vent
     member(member)             1 .. M
@@ -20,13 +20,14 @@ The file (NetCDF4) holds
     ash_load(member, y, x)     kg/m^2
 
 and the global attributes description, version, source_name, latitude,
-longitude, utmcode, PlumeHeight, interest_radius and resolution.
+longitude, utmcode, PlumeHeight, interest_radius and resolution.  For example::
 
     import ashdisperse as ad
     ras = ad.raster([result], resolution=500.0)       # or a list of members
     ad.write_raster("loads.nc", ras)
     ras = ad.load_raster("loads.nc")                  # Python or Fortran file
     p = ad.exceedance(ras, [0.1, 1.0, 10.0])          # P(load >= level)
+    ras = ad.combine_rasters(["run1.nc", "run2.nc"])  # runs made separately
 """
 from __future__ import annotations
 
@@ -202,6 +203,35 @@ def load_raster(filename) -> xa.Dataset:
     ds.northing.attrs.update(units="m", long_name="northing")
     ds.attrs["crs"] = f"EPSG:{code}"
     return ds
+
+
+def combine_rasters(rasters) -> xa.Dataset:
+    """The members of several rasters (Datasets, or file names for
+    load_raster) as one raster, renumbered 1 .. M in order: for runs made
+    separately (one file per run, as the Fortran code writes on a cluster)
+    that exceedance is to combine.  The rasters must share their axes, the
+    source and the grain classes."""
+    sets = [load_raster(r) if isinstance(r, (str, bytes)) or hasattr(r, "__fspath__") else r
+            for r in rasters]
+    if not sets:
+        raise ValueError("combine_rasters: no rasters")
+    ref = sets[0]
+    for k, ds in enumerate(sets[1:], start=2):
+        if not (np.array_equal(ds.x, ref.x) and np.array_equal(ds.y, ref.y)):
+            raise ValueError(f"combine_rasters: raster {k} has other axes than the first")
+        if not np.array_equal(ds.diameter, ref.diameter):
+            raise ValueError(f"combine_rasters: raster {k} has other grain classes than the first")
+        for a in ("source_name", "latitude", "longitude"):
+            if ds.attrs.get(a) != ref.attrs.get(a):
+                raise ValueError(f"combine_rasters: raster {k} has another {a} than the first")
+    per_member = [v for v in ref.data_vars if "member" in ref[v].dims]
+    out = xa.concat([ds[per_member] for ds in sets], dim="member", coords="minimal",
+                    compat="override", combine_attrs="override")
+    out = out.assign_coords(member=np.arange(1, out.sizes["member"] + 1, dtype=np.int32))
+    for v in ref.data_vars:
+        if v not in per_member:
+            out[v] = ref[v]
+    return out
 
 
 def exceedance(ds: xa.Dataset, levels, weights=None) -> xa.DataArray:

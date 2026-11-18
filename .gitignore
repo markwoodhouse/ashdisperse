@@ -8,3 +8,7 @@ ashdisperse/notebooks/.ipynb_checkpoints/ashdisperse-checkpoint.ipynb
 ashdisperse.egg-info/*
 dist/*
 docs/build/*
+
+# examples: the met data are kept, the outputs are not
+!examples/data/*.nc
+examples/out/

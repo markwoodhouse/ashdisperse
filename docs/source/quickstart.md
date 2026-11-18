@@ -1,0 +1,93 @@
+# A single run
+
+This page follows `examples/single_case.py`: Hekla (Iceland) on 3 May 2024
+at 12:00 UTC, with a 10 km plume and five grain classes from 1 mm to 30 µm.
+The repository's `examples/` folder holds the script, its parameter file
+`hekla.toml` and the ERA5 met data.
+
+## Parameters
+
+A run is described by a TOML file. Its sections are `[source]` (where the
+eruption is, and how big), `[grains]` (the grain classes), `[emission]`
+(how each class is released with height), `[solver]`, `[physical]`
+(diffusivities) and `[output]` (heights for concentrations). See
+{doc}`parameters` for every key.
+
+```{literalinclude} ../../examples/hekla.toml
+:language: toml
+:start-at: "[source]"
+:end-before: "[met]"
+```
+
+```python
+import ashdisperse as ad
+
+params = ad.load_parameters("hekla.toml")
+```
+
+`ad.set_parameters()` asks for the parameters interactively instead, and
+`ad.update_parameters(params, MER=2e6, Kappa_h=200.0, ...)` changes them.
+
+## Met data
+
+`set_met` gives the wind, temperature, pressure and density profiles above
+the vent:
+
+```python
+met = ad.set_met(params, source="local", met_filename="data/hekla_era5_202405.nc",
+                 datetime="2024-05-03 12:00")
+```
+
+Other sources download the data first: `"ecmwf"` (ERA5), `"gfs"` (GFS
+forecast) and `"gfs-archive"` (GFS since 2021). See {doc}`meteorology`.
+
+## Solve
+
+```python
+result, resolution = ad.resolve_load(params, met, min_load=0.1)
+```
+
+`resolve_load` refines each grain class's horizontal grid until the
+0.1 kg/m² contour of the total load is resolved. By default the contour
+must be within 0.5% of its size of the exact contour. It prints the grid it
+chose for each class.
+
+`ad.solve(params, met)` solves once, on the grid set by `[solver] Nx_log2`
+and `Ny_log2`, and warns about any grain class that grid does not resolve.
+See {doc}`method`.
+
+## Results
+
+```python
+result.plot(vmin=1e-3)                        # the total load (kg/m²)
+result.plot(grain=4)                          # one grain class
+result.plot_heights(grain=4)                  # concentrations at the output heights
+result.to_geotiff("hekla_load.tif", threshold=1e-3)
+result.to_netcdf("hekla_result.nc")           # ad.load_result reads it again
+result.values_at((65.68, -18.09))             # the load at Akureyri: 0.47 kg/m²
+ras = ad.raster(result, resolution=1000.0)    # the total load on a 1 km grid
+ad.write_raster("hekla_load_raster.nc", ras)
+```
+
+```{image} _static/hekla_load.png
+:width: 360px
+:alt: The total ash load of the Hekla example
+```
+
+The whole script:
+
+```{literalinclude} ../../examples/single_case.py
+:language: python
+```
+
+## The same run in Fortran
+
+The Fortran code reads the same file. Its `[met]` and `[run]` sections give
+the met data and the outputs:
+
+```console
+$ ashdisperse hekla.toml --min-load 0.1
+```
+
+It chooses the same grids. Its raster of the total load matches Python's
+to 1e-14 of the peak.
