@@ -158,3 +158,53 @@ Tests:
   peak apart.
 - `.gitignore`: the examples' NetCDF data are kept (an exception to
   `*.nc`); `examples/out/` is ignored.
+
+## Fortran repository (`ashdisperse_fortran`, branch `review-tidy`)
+
+| commit | change |
+|---|---|
+| `27f58f3` | `met_from_netcdf` reads GFS forecast, GFS archive and older ERA5 files; test `test_met_layouts`; README's agreement section corrected |
+| `3445099` | help text (ERA5 or GFS), `-m gfs-archive` refused with a pointer to the Python download, stale README notes (GPU "work in progress", `solver-efficiency`) |
+
+- ERA5 reading is unchanged bit for bit (the scale factors are exactly
+  1 and 100 as before), so the BluePebble runs are unaffected; they need
+  no rebuild for this branch.
+- Tests: 35 passed, 4 skipped (the GPU tests; no GPU here).  Build: no
+  warnings.
+- `example/hekla.toml` was left alone (as asked); `examples/hekla.toml` in
+  the Python repository is the portable equivalent (relative met path).
+- No remote: merge with `git checkout proximal-domain && git merge
+  --ff-only review-tidy`.
+
+## Pull request: not opened
+
+`proximal-domain` (this branch's base) is 52 commits ahead of `origin/main`
+and has never been pushed; `origin` is public.  A pull request needs these
+commits on GitHub, which would publish all of that unreleased work, and
+that cannot be undone.  Rather than do that unasked, the branch is left
+local.  To open the PR (diff: just this review):
+
+```
+git push -u origin proximal-domain review-tidy
+gh pr create --base proximal-domain --head review-tidy --draft \
+  --title "Review and tidy-up: met downloads, docs, examples" --body-file REVIEW_LOG.md
+```
+
+(`git push` over SSH did not answer here — `git ls-remote` hung — so run it
+from a shell where your SSH key is loaded.)
+
+## Not changed, suggested
+
+- The met code prints emoji progress lines (`🧩 Applied adapter ...`) on
+  every load; an ensemble prints four per member.  The rest of the package
+  uses `queryreport.print_text`.  A `quiet` setting would suit batch use.
+- Remaining ruff findings (re-exports in `__init__.py`, `zip` without
+  `strict`, never-mutated mutable defaults): harmless.
+- `ashdisperse_dev.ipynb` (modified, not committed) was left alone.
+
+## Final test runs
+
+- Python: 125 passed, 4 skipped, 87 warnings in 235.64s (0:03:55)
+- Fortran: 35 passed, 4 skipped.
+- Docs: no warnings.
+- Examples: all five run (above).
