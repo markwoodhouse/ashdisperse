@@ -150,7 +150,7 @@ Tests:
 | `single_case.py` | runs: 1 min 50 s, `resolve_load` 2 refinements, load at Akureyri 0.47 kg/m² |
 | `ensemble.py` | runs: 8 members, 9 min 41 s (sharing the CPU with a Fortran run) |
 | `hekla_source_ensemble.toml` | runs: 6 members, 7 min 13 s (sharing the CPU) |
-| `fortran_ensemble.sh` | see below |
+| `fortran_ensemble.sh` | runs: 14 members, 7 min 27 s; P(load >= 1 kg/m²) >= 0.5 over 415 km² |
 | `data/hekla_era5_202405.nc` | ERA5, 1.1 MB, 28 times, downloaded with `met.ERA5` |
 
 - The single case in Python and Fortran (`ashdisperse hekla.toml

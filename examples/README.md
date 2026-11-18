@@ -31,8 +31,8 @@ Build the Fortran code (see its README), then:
 
 ```
 /path/to/ashdisperse hekla.toml --min-load 0.1      # the single case: about 1 minute
-/path/to/ashdisperse hekla_source_ensemble.toml     # six scenarios
-ASHDISPERSE=/path/to/ashdisperse ./fortran_ensemble.sh
+/path/to/ashdisperse hekla_source_ensemble.toml     # six scenarios: about 6 minutes
+ASHDISPERSE=/path/to/ashdisperse ./fortran_ensemble.sh   # 14 members: about 7 minutes
 ```
 
 The Fortran results open in Python:
