@@ -11,7 +11,7 @@ import pathlib
 import sys
 from datetime import datetime, timezone
 
-MET_SOURCES = ("interface", "local", "gfs", "ecmwf")
+MET_SOURCES = ("interface", "local", "gfs", "gfs-archive", "ecmwf")   # as interface.MET_SOURCES
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -26,11 +26,14 @@ def _parser() -> argparse.ArgumentParser:
     m.add_argument("-m", "--met-source", "--met_source", dest="met_source", choices=MET_SOURCES,
                    default="interface", metavar="SOURCE",
                    help="where the met data come from: interface (prompts; the default), "
-                        "local (a NetCDF file), gfs or ecmwf")
+                        "local (a NetCDF file), or a download: gfs (GFS forecast, about the "
+                        "last two weeks), gfs-archive (GFS on AWS, 2021 onwards) or ecmwf "
+                        "(ERA5, needs a ~/.cdsapirc)")
     m.add_argument("-d", "--met-datetime", "--met_datetime", dest="met_datetime",
                    metavar="'YYYY-MM-DD HH:MM'", help="time of the met data (all but interface)")
     m.add_argument("-f", "--met-file", dest="met_file", type=pathlib.Path, metavar="FILE",
-                   help="NetCDF met file (local: required; ecmwf: where ERA5 is downloaded)")
+                   help="NetCDF met file (local: required; a download: where it is written, "
+                        "default ./MetData/<source>_download.nc)")
     s = p.add_argument_group("solver")
     s.add_argument("--min-load", type=float, metavar="KG_M2",
                    help="refine each grain class's grid until this contour of the total load "

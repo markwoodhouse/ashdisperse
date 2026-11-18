@@ -2,17 +2,13 @@
 import datetime
 import os
 import tkinter as tk
-from math import ceil, floor
 from tkinter.filedialog import askopenfilename
 
 import numpy as np
-import xarray as xr
 from numba import njit
-from siphon.catalog import TDSCatalog
-from xarray.backends import NetCDF4DataStore
 
 from ..config import config
-from ..met import ERA5, MetDataset, NetcdfMet, load_met, met, save_met
+from ..met import ERA5, GFSArchive, GFSForecast, NetcdfMet, load_met, met, save_met
 from ..params import (EmissionParameters, GrainParameters, MetParameters,
                       ModelParameters, OutputParameters, Parameters,
                       PhysicalParameters, SolverParameters, SourceParameters,
@@ -642,7 +638,12 @@ def set_solver_parameters(params_set, printout=False):
     return params_set
 
 
-MET_SOURCES = ("interface", "local", "gfs", "ecmwf")
+MET_SOURCES = ("interface", "local", "gfs", "gfs-archive", "ecmwf")
+
+#: where each downloading source writes its met data by default
+DEFAULT_MET_FILES = {"ecmwf": "./MetData/era5_download.nc",
+                     "gfs": "./MetData/gfs_download.nc",
+                     "gfs-archive": "./MetData/gfs_archive_download.nc"}
 
 
 def _as_datetime(value):
@@ -660,12 +661,16 @@ def set_met(params_set, source="interface", datetime=None, met_filename=None, gu
     Args:
         params_set: Parameters (the source latitude and longitude are used).
         source: "interface" (interactive prompts; gui=True for a file
-            dialog), "local" (a NetCDF file, met_filename), "gfs" (the GFS
-            archive or forecast) or "ecmwf" (ERA5, downloaded to
-            met_filename, default ./MetData/era5_download.nc).
+            dialog), "local" (a NetCDF file, met_filename), or a download
+            to met_filename: "gfs" (the GFS forecast on the UCAR THREDDS
+            server, which keeps about the last two weeks), "gfs-archive"
+            (the GFS on AWS, from 2021) or "ecmwf" (ERA5 from the Copernicus
+            CDS, which needs a ~/.cdsapirc).  A downloaded file can be used
+            again with source="local".
         datetime: time of the met data, a datetime or "yyyy-mm-dd hh:mm";
             required for every source but "interface".
-        met_filename: the NetCDF file ("local", required; "ecmwf").
+        met_filename: the NetCDF file: "local", required; for a download,
+            default ``DEFAULT_MET_FILES[source]`` (in ./MetData).
         gui: use a tkinter file dialog ("interface").
 
     Raises:
@@ -686,10 +691,8 @@ def set_met(params_set, source="interface", datetime=None, met_filename=None, gu
         nc_data = _get_local_netcdf_met(met_filename)
         # raises ValueError if the location or time is outside the file
         return _extract_local_netcdf_met(nc_data, lat, lon, met_datetime)
-    if source == "gfs":
-        return _get_gfs_met(lat, lon, met_datetime)
-    return _get_ecmwf_met(lat, lon, met_datetime,
-                          met_filename=met_filename or "./MetData/era5_download.nc")
+    get = {"gfs": _get_gfs_met, "gfs-archive": _get_gfs_archive, "ecmwf": _get_ecmwf_met}[source]
+    return get(lat, lon, met_datetime, met_filename=met_filename or DEFAULT_MET_FILES[source])
 
 
 def set_met_parameters(params_set, met_set):
@@ -894,8 +897,8 @@ def _set_met_interface(params_set, gui=False):
             + "   0 -> local netcdf file \n"
             + "   1 -> download ERA5 data \n"
             + "   2 -> standard atmosphere \n"
-            + "   3 -> GFS forecast \n"
-            + "   4 -> GFS archive \n",
+            + "   3 -> download GFS forecast (about the last two weeks) \n"
+            + "   4 -> download GFS archive (2021 onwards) \n",
             choices=["0", "1", "2", "3", "4"],
             default="0",
         )
@@ -958,48 +961,23 @@ def _set_met_interface(params_set, gui=False):
 
         met_set = _extract_local_netcdf_met(met_nc, latitude, longitude, met_datetime)
 
-    elif met_source == 1:
+    elif met_source in (1, 3, 4):
+        source, get = {1: ("ecmwf", _get_ecmwf_met), 3: ("gfs", _get_gfs_met),
+                       4: ("gfs-archive", _get_gfs_archive)}[met_source]
         met_file = query_change_value(
             "File name for download",
-            default="./MetData/era5_download.nc",
+            default=DEFAULT_MET_FILES[source],
             answer_type=str,
         )
         met_datetime = query_datetime(
             "Date and time for meteorological data (as yyyy-mm-dd hh:mm)"
         )
-
-        met_set = _get_ecmwf_met(
-            params_set.source.latitude,
-            params_set.source.longitude,
-            met_datetime,
-            met_filename=met_file,
-        )
+        met_set = get(params_set.source.latitude, params_set.source.longitude,
+                      met_datetime, met_filename=met_file)
 
     elif met_source == 2:
         print("Using Standard Atmosphere")
         met_set = met.MetData()
-
-    elif met_source == 3:
-        met_datetime = query_datetime(
-            "Date and time for meteorological data (as yyyy-mm-dd hh:mm)"
-        )
-        met_set = _get_gfs_met(
-            params_set.source.latitude, params_set.source.longitude, met_datetime
-        )
-
-    elif met_source == 4:
-        met_datetime = query_datetime(
-            "Date and time for GFS forecast cycle (as yyyy-mm-dd hh:00)"
-        )
-        forecast_hr = query_set_value(
-            "Forecast hour (hours ahead of forecast cycle)", answer_type=int
-        )
-        met_set = _get_gfs_archive(
-            params_set.source.latitude,
-            params_set.source.longitude,
-            met_datetime,
-            forecast_hr,
-        )
 
     return met_set
 
@@ -1021,54 +999,31 @@ def _extract_local_netcdf_met(nc_data, latitude, longitude, met_datetime):
     return met_set
 
 
-def _get_ecmwf_met(
-    latitude, longitude, met_datetime, met_filename="./MetData/era5_download.nc"
-):
-    print(met_datetime)
-    cdf_data = ERA5(met_filename)
-    cdf_data.download(lat=latitude, lon=longitude, datetime=met_datetime)
-    profile = cdf_data.extract(lat=latitude, lon=longitude, time=met_datetime)
-    met_set = met.MetData()
-    met_set = met.MetProfile_to_Met(met_set, profile)
-    return met_set
+def _download_met(cls, label, latitude, longitude, met_datetime, met_filename, **kwargs):
+    """Download met data with cls (ERA5, GFSForecast or GFSArchive) around
+    (latitude, longitude) at met_datetime to met_filename, and the profile
+    there as a MetData labelled label."""
+    met_datetime = _as_datetime(met_datetime)
+    os.makedirs(os.path.dirname(os.path.abspath(met_filename)), exist_ok=True)
+    data = cls(met_filename)
+    data.download(lat=latitude, lon=longitude, datetime=met_datetime, **kwargs)
+    profile = data.extract(lat=latitude, lon=longitude, time=met_datetime)
+    return met.MetProfile_to_Met(met.MetData(), profile, source=label)
 
 
-def _get_gfs_met(latitude, longitude, met_datetime):
-    gfs = TDSCatalog(
-        "http://thredds.ucar.edu/thredds/catalog/grib/NCEP/GFS/Global_0p25deg/catalog.xml"
-        "?dataset=grib/NCEP/GFS/Global_0p25deg/Best"
-    )
-    gfs_ds = gfs.datasets[0]
-    ncss = gfs_ds.subset()
-    query = ncss.query()
-    # query.lonlat_point(longitude, latitude)
-    # Make box containing latitude, longitude
-    query.lonlat_box(north=0.25*ceil(latitude/0.25), south=0.25*floor(latitude/0.25), east=0.25*ceil(longitude/0.25), west=0.25*floor(longitude/0.25))
-    query.time(met_datetime)
-
-    variables = ["Temperature_isobaric",
-                 "Geopotential_height_isobaric",
-                 "Relative_humidity_isobaric",
-                 "u-component_of_wind_isobaric",
-                 "v-component_of_wind_isobaric"]
-    
-    query.variables(*variables)
-    query.accept('netcdf4')
-    gfs_data = ncss.get_data(query)
-    gfs_data = xr.open_dataset(NetCDF4DataStore(gfs_data))
-    met_set = met.MetData()
-    met_set = met.gfs_to_Met(met_set, gfs_data, latitude, longitude)
-    return met_set
+def _get_ecmwf_met(latitude, longitude, met_datetime, met_filename=DEFAULT_MET_FILES["ecmwf"]):
+    return _download_met(ERA5, "ERA5", latitude, longitude, met_datetime, met_filename)
 
 
-def _get_gfs_archive(latitude, longitude, cycle_datetime, forecast_hr):
-    gfs_data = met.GFSarchive(
-        cycle_datetime, forecast_hr, lat=latitude, lon=longitude
-    ).profiles()
+def _get_gfs_met(latitude, longitude, met_datetime, met_filename=DEFAULT_MET_FILES["gfs"]):
+    return _download_met(GFSForecast, "GFS forecast", latitude, longitude, met_datetime,
+                         met_filename)
 
-    met_set = met.MetData()
-    met_set = met.gfs_archive_to_Met(met_set, gfs_data)
-    return met_set
+
+def _get_gfs_archive(latitude, longitude, met_datetime, met_filename=DEFAULT_MET_FILES["gfs-archive"],
+                     cycle=None):
+    return _download_met(GFSArchive, "GFS archive", latitude, longitude, met_datetime,
+                         met_filename, cycle=cycle)
 
 
 def save_inputs(params, met, filename="AshDisperse"):

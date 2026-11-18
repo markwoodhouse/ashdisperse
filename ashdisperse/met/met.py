@@ -20,7 +20,6 @@ from numba.experimental import jitclass
 from numba.types import Tuple, unicode_type
 from scipy.integrate import solve_ivp
 
-from ashdisperse.met.met_gfs import GFSarchive, GFSforecast
 from ashdisperse.met.met_netcdf import NetcdfMet
 
 from ..params.params import Parameters_type
@@ -545,50 +544,11 @@ def netCDF_to_Met(met: MetData, netcdf_data: NetcdfMet) -> MetData:
                          netcdf_data.density)
 
 
-def MetProfile_to_Met(met: MetData, profile: MetProfile) -> MetData:
-    return _set_profiles(met, "netCDF", profile.altitude, profile.wind_U, profile.wind_V,
+def MetProfile_to_Met(met: MetData, profile: MetProfile, source: str = "netCDF") -> MetData:
+    """Set met's profiles from a MetProfile (a NetcdfMet extraction),
+    labelled source.  Returns met."""
+    return _set_profiles(met, source, profile.altitude, profile.wind_U, profile.wind_V,
                          profile.temperature, profile.pressure, profile.density)
-
-
-def _isobaric_dim(da: xr.DataArray) -> str:
-    dims = [d for d in da.dims if d.startswith("isobaric")]
-    if len(dims) != 1:
-        raise ValueError(f"GFS variable {da.name} has no single isobaric dimension: {da.dims}")
-    return dims[0]
-
-
-def gfs_to_Met(met: MetData, gfs_data: xr.Dataset, latitude: float, longitude: float) -> MetData:
-    """Met profile at (latitude, longitude) from a GFS isobaric subset (the
-    NCSS query of interface._get_gfs_met): bilinear in latitude and
-    longitude, geometric heights from the geopotential heights."""
-    names = {"T": "Temperature_isobaric", "Z": "Geopotential_height_isobaric",
-             "u": "u-component_of_wind_isobaric", "v": "v-component_of_wind_isobaric"}
-    lon = longitude % 360.0 if float(gfs_data["longitude"].min()) >= 0.0 else longitude
-    point = {}
-    for key, name in names.items():
-        da = gfs_data[name]
-        for d in [d for d in da.dims if d not in ("latitude", "longitude") and not d.startswith("isobaric")]:
-            da = da.isel({d: 0})                          # the one time asked for
-        for c, x in (("latitude", latitude), ("longitude", lon)):
-            da = da.isel({c: 0}) if da.sizes[c] == 1 else da.interp({c: x})
-        point[key] = da
-    lev = _isobaric_dim(point["T"])
-    for key in ("Z", "u", "v"):
-        if _isobaric_dim(point[key]) != lev:
-            point[key] = point[key].rename({_isobaric_dim(point[key]): lev}).interp({lev: point["T"][lev]})
-    p_units = str(point["T"][lev].attrs.get("units", "Pa"))
-    pressure = (point["T"][lev].values * units.units(p_units)).to("Pa").magnitude
-    z_units = str(gfs_data[names["Z"]].attrs.get("units", "m"))
-    geopotential = (point["Z"].values * units.units(z_units)) * 9.80665 * units.units("m/s/s")
-    altitude = metcalc.geopotential_to_height(geopotential).to("m").magnitude
-    return _set_profiles(met, "GFS", altitude, point["u"].values, point["v"].values,
-                         point["T"].values, pressure)
-
-
-def gfs_archive_to_Met(met: MetData, gfs_data: pd.DataFrame):
-    return _set_profiles(met, "GFS Archive", gfs_data.altitude.values, gfs_data.wind_U.values,
-                         gfs_data.wind_V.values, gfs_data.temperature.values,
-                         gfs_data.pressure.values)
 
 
 def wind_scale(max_speed):

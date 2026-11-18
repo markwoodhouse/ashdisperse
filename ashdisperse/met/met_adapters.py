@@ -37,7 +37,9 @@ class ERA5_Adapter(BaseAdapter):
 
     @staticmethod
     def detect(ds: xr.Dataset) -> bool:
-        return "geopotential" in ds.data_vars and "pressure_level" in ds.coords
+        # the CDS's netCDF (z, pressure_level; "level" in its older files)
+        return (("z" in ds.data_vars or "geopotential" in ds.data_vars)
+                and ("pressure_level" in ds.coords or "level" in ds.coords))
 
     @staticmethod
     def relabel(ds: xr.Dataset) -> xr.Dataset:
@@ -81,7 +83,8 @@ class GFS_Forecast_Adapter(BaseAdapter):
 
     @staticmethod
     def detect(ds: xr.Dataset) -> bool:
-        return any("isobaric" in str(k).lower() for k in list(ds.coords) + list(ds.data_vars))
+        # the THREDDS (netCDF-Java) names; not cfgrib's isobaricInhPa
+        return "Temperature_isobaric" in ds.data_vars
 
     @staticmethod
     def relabel(ds: xr.Dataset) -> xr.Dataset:
@@ -133,9 +136,37 @@ class GFS_Forecast_Adapter(BaseAdapter):
 
 
 # ----------------------------------------
+# GFS Archive Adapter (cfgrib names: GFSArchive downloads)
+# ----------------------------------------
+class GFS_Archive_Adapter(BaseAdapter):
+    _kind = "GFSArchive"
+
+    @staticmethod
+    def detect(ds: xr.Dataset) -> bool:
+        return "gh" in ds.data_vars and "isobaricInhPa" in ds.coords
+
+    @staticmethod
+    def relabel(ds: xr.Dataset) -> xr.Dataset:
+        rename_map = {
+            "t": "temperature",
+            "u": "wind_u",
+            "v": "wind_v",
+            "r": "rel_humidity",
+            "gh": "geopotential_height",
+            "isobaricInhPa": "pressure_level",
+        }
+        return ds.rename({k: v for k, v in rename_map.items() if k in ds.variables})
+
+    @staticmethod
+    def enrich(ds: xr.Dataset) -> xr.Dataset:
+        # geopotential height (gpm) to geopotential, from which MetDataset
+        # derives the geometric height (as for the THREDDS GFS)
+        return GFS_Forecast_Adapter.enrich(ds)
+
+
+# ----------------------------------------
 # Adapter registry
 # ----------------------------------------
-import warnings
 
 
 def get_adapter(dataset: xr.Dataset, kind: Optional[str] = None) -> type:

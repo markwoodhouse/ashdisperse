@@ -1,3 +1,4 @@
+import datetime
 import os
 
 import pytest
@@ -97,41 +98,116 @@ def test_set_profiles_sorts_and_drops_missing_levels():
         M._set_profiles(M.MetData(), "x", [0.0], [1.0], [0.0], [280.0], [1e5])
 
 
-def test_gfs_archive_to_met():
-    df = pd.DataFrame(dict(altitude=_Z[::-1], temperature=np.linspace(220, 288, _Z.size),
-                           wind_U=5 + 0 * _Z, wind_V=0 * _Z, pressure=1e5 * np.exp(-_Z[::-1] / 8e3)))
-    m = M.gfs_archive_to_Met(M.MetData(), df)        # was a NameError (Ra)
-    assert m.source == "GFS Archive" and np.all(np.diff(m.z_data) > 0)
-    assert np.isclose(m.density_value(0.0), 1e5 / (M.R_DRY_AIR * 288.0))
+# a 2 x 2 box of a GFS isobaric subset, pressure decreasing upward
+_GFS_LEV = np.array([1000.0, 850.0, 500.0, 250.0, 100.0])                  # hPa
+_GFS_LAT = np.array([64.0, 63.75])
+_GFS_LON = np.array([340.25, 340.5])                                      # 0-360
+_GFS_GH = np.array([100.0, 1500.0, 5600.0, 10400.0, 16200.0])             # gpm
+_GFS_T = np.array([280.0, 270.0, 250.0, 225.0, 215.0])
 
 
-def test_gfs_to_met_interpolates_the_box():
-    # a 2 x 2 box of an NCSS isobaric subset, pressure decreasing upward
-    lev = np.array([100000.0, 85000.0, 50000.0, 25000.0, 10000.0])     # Pa
-    lat = np.array([64.0, 63.75])
-    lon = np.array([340.25, 340.5])                                     # 0-360
-    shape = (1, lev.size, lat.size, lon.size)
-    Zg = np.broadcast_to(np.array([100.0, 1500.0, 5600.0, 10400.0, 16200.0])[None, :, None, None], shape)
-    T = np.broadcast_to(np.array([280.0, 270.0, 250.0, 225.0, 215.0])[None, :, None, None], shape).copy()
-    T[..., 0, 0] += 4.0                                                 # bilinear: +1 at the centre
-    u = np.full(shape, 10.0)
-    v = np.full(shape, -3.0)
-    coords = dict(time=[0], isobaric=("isobaric", lev, {"units": "Pa"}), latitude=lat, longitude=lon)
-    dims = ("time", "isobaric", "latitude", "longitude")
-    ds = xr.Dataset({"Temperature_isobaric": (dims, T),
-                     "Geopotential_height_isobaric": (dims, Zg, {"units": "m"}),
-                     "u-component_of_wind_isobaric": (dims, u),
-                     "v-component_of_wind_isobaric": (dims, v)}, coords=coords)
-    m = M.gfs_to_Met(M.MetData(), ds, 63.875, -19.625)                 # was a NameError
+def _gfs_box(layout):
+    """The box as a THREDDS subset ("thredds", as GFSForecast saves it) or
+    as GFSArchive writes it ("archive", cfgrib names)."""
+    shape = (1, _GFS_LEV.size, _GFS_LAT.size, _GFS_LON.size)
+    T = np.broadcast_to(_GFS_T[None, :, None, None], shape).copy()
+    T[..., 0, 0] += 4.0                                     # bilinear: +1 at the centre
+    gh = np.broadcast_to(_GFS_GH[None, :, None, None], shape)
+    fields = {"T": T, "gh": gh, "u": np.full(shape, 10.0), "v": np.full(shape, -3.0),
+              "r": np.full(shape, 50.0)}
+    time = [np.datetime64("2026-01-01T12:00")]
+    if layout == "thredds":
+        names = {"T": "Temperature_isobaric", "gh": "Geopotential_height_isobaric",
+                 "u": "u-component_of_wind_isobaric", "v": "v-component_of_wind_isobaric",
+                 "r": "Relative_humidity_isobaric"}
+        units = {"T": "K", "gh": "m", "u": "m/s", "v": "m/s", "r": "percent"}
+        dims = ("time", "isobaric", "latitude", "longitude")
+        coords = dict(time=time, isobaric=("isobaric", _GFS_LEV * 100.0, {"units": "Pa"}),
+                      latitude=_GFS_LAT, longitude=_GFS_LON)
+        attrs = {"Originating_or_generating_Center":
+                 "US National Weather Service, National Centres for Environmental Prediction (NCEP)",
+                 "Type_of_generating_process": "Forecast"}
+    else:
+        names = {"T": "t", "gh": "gh", "u": "u", "v": "v", "r": "r"}
+        units = {"T": "K", "gh": "gpm", "u": "m s**-1", "v": "m s**-1", "r": "%"}
+        dims = ("valid_time", "isobaricInhPa", "latitude", "longitude")
+        coords = dict(valid_time=time, isobaricInhPa=("isobaricInhPa", _GFS_LEV, {"units": "hPa"}),
+                      latitude=_GFS_LAT, longitude=_GFS_LON)
+        attrs = {"GRIB_centre": "kwbc"}
+    return xr.Dataset({names[k]: (dims, v, {"units": units[k]}) for k, v in fields.items()},
+                      coords=coords, attrs=attrs)
+
+
+@pytest.mark.parametrize("layout, kind", [("thredds", "GFSForecast"), ("archive", "GFSArchive")])
+def test_gfs_files_load_and_interpolate_the_box(layout, kind, tmp_path):
+    # a saved GFS file is recognised (a THREDDS file was not: "Forcast")
+    from ashdisperse.met import NetcdfMet
+    f = tmp_path / "gfs.nc"
+    _gfs_box(layout).to_netcdf(f)
+    nc = NetcdfMet.load(str(f))
+    assert nc._dataset.type == kind
+    profile = nc.extract(lat=63.875, lon=-19.625, time=datetime.datetime(2026, 1, 1, 12))
+    m = M.MetProfile_to_Met(M.MetData(), profile, source="GFS")
     assert m.source == "GFS" and np.all(np.diff(m.z_data) > 0)
-    assert np.allclose(m.temperature_data, [281.0, 271.0, 251.0, 226.0, 216.0])
-    assert np.allclose(m.pressure_data, lev)
+    assert np.allclose(m.temperature_data, _GFS_T + 1.0)
+    assert np.allclose(m.pressure_data, _GFS_LEV * 100.0)
     # geometric heights a little above the geopotential ones
-    assert np.all(m.z_data >= Zg[0, :, 0, 0]) and np.allclose(m.z_data, Zg[0, :, 0, 0], rtol=3e-3)
+    assert np.all(m.z_data >= _GFS_GH) and np.allclose(m.z_data, _GFS_GH, rtol=3e-3)
     assert np.allclose(m.wind_U_data, 10.0) and np.allclose(m.wind_V_data, -3.0)
 
 
-@pytest.mark.parametrize("make", [lambda: _sa_met(), lambda: _profile_met("GFS Archive"),
+def test_gfs_archive_byte_ranges_and_cycles():
+    from ashdisperse.met import GFSArchive
+    idx = "\n".join([
+        "1:0:d=2026111700:PRMSL:mean sea level:6 hour fcst:",
+        "2:100:d=2026111700:HGT:0.4 mb:6 hour fcst:",          # under 1 hPa: left out
+        "3:200:d=2026111700:HGT:10 mb:6 hour fcst:",
+        "4:300:d=2026111700:TMP:10 mb:6 hour fcst:",
+        "5:400:d=2026111700:RH:10 mb:6 hour fcst:",
+        "6:500:d=2026111700:ABSV:10 mb:6 hour fcst:",
+        "7:600:d=2026111700:UGRD:10 mb:6 hour fcst:",
+        "8:700:d=2026111700:HGT:20 mb:6 hour fcst:",           # not every field: left out
+        "9:800:d=2026111700:TMP:20 mb:6 hour fcst:",
+        "10:900:d=2026111700:VGRD:10 mb:6 hour fcst:"])        # the last: to the end
+    assert GFSArchive.byte_ranges(idx) == [(200, 499), (600, 699), (900, None)]
+    c, fh = GFSArchive.cycle_for(datetime.datetime(2026, 11, 17, 11, 30))
+    assert c == datetime.datetime(2026, 11, 17, 6) and fh == 5
+    assert GFSArchive.url(c, fh, "1p00").endswith("gfs.20261117/06/atmos/gfs.t06z.pgrb2.1p00.f005")
+    assert "/06/gfs.t06z" in GFSArchive.url(c, fh, atmos=False)
+
+
+# ---- live downloads (ASHDISPERSE_NETWORK_TESTS=1; ecmwf also needs a ~/.cdsapirc)
+
+_network = pytest.mark.skipif(os.environ.get("ASHDISPERSE_NETWORK_TESTS") != "1",
+                              reason="network tests: set ASHDISPERSE_NETWORK_TESTS=1")
+
+
+def _recent(days):
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    t = now - datetime.timedelta(days=days)
+    return t.replace(hour=(t.hour // 6) * 6, minute=0, second=0, microsecond=0)
+
+
+@_network
+@pytest.mark.parametrize("source, when", [
+    ("gfs", lambda: _recent(1)),
+    ("gfs-archive", lambda: _recent(2)),
+    ("gfs-archive", lambda: datetime.datetime(2021, 1, 15, 3)),     # before the atmos/ folders
+    pytest.param("ecmwf", lambda: datetime.datetime(2024, 5, 1, 12),
+                 marks=pytest.mark.skipif(not os.path.isfile(os.path.expanduser("~/.cdsapirc")),
+                                          reason="no ~/.cdsapirc")),
+])
+def test_download_sources(source, when, tmp_path):
+    f = tmp_path / f"{source}.nc"
+    t = when()
+    m = set_met(_hekla(), source=source, datetime=t, met_filename=str(f))
+    assert m.has_profiles() and m.z_data.size >= 25 and m.z_data.max() > 30e3
+    assert 180.0 < m.temperature_value(10e3) < 250.0
+    again = set_met(_hekla(), source="local", datetime=t, met_filename=str(f))
+    assert np.array_equal(again.z_data, m.z_data) and np.array_equal(again.wind_U_data, m.wind_U_data)
+
+
+@pytest.mark.parametrize("make", [lambda: _sa_met(), lambda: _profile_met("GFS archive"),
                                   lambda: _profile_met("radiosonde")])
 def test_save_met_load_met_round_trip(make, tmp_path):
     m = make()
@@ -197,3 +273,27 @@ def test_settling_reynolds_number_to_rounding():
                 Re2, _ = MetData._solve_settling_function(d, g, rho_p, rho_a * (1 + 1e-15), mu)
                 assert abs(Re2 - Re) < 1e-14 * Re
     assert MetData._solve_settling_function(1e-4, g, 1.0, 1.2, mu)[0] == 0.0   # lighter than air
+
+
+def test_older_era5_files_load(tmp_path):
+    # the CDS's older netCDF: "level" and "time", no humidity (was a KeyError)
+    from ashdisperse.met import NetcdfMet
+    lev = np.array([1000, 850, 500, 250, 100], dtype=np.int32)
+    shape = (1, lev.size, 2, 2)
+    z = np.broadcast_to((_GFS_GH * 9.80665)[None, :, None, None], shape)
+    T = np.broadcast_to(_GFS_T[None, :, None, None], shape)
+    dims = ("time", "level", "latitude", "longitude")
+    ds = xr.Dataset({"z": (dims, z, {"units": "m**2 s**-2"}), "t": (dims, T, {"units": "K"}),
+                     "u": (dims, np.full(shape, 4.0), {"units": "m s**-1"}),
+                     "v": (dims, np.full(shape, 1.0), {"units": "m s**-1"})},
+                    coords=dict(time=[np.datetime64("2021-04-10T12:00")],
+                                level=("level", lev, {"units": "millibars"}),
+                                latitude=[64.5, 63.5], longitude=[-20.0, -19.0]))
+    f = tmp_path / "era5_old.nc"
+    ds.to_netcdf(f)
+    nc = NetcdfMet.load(str(f))
+    with pytest.warns(UserWarning, match="dry air"):
+        p = nc.extract(lat=64.0, lon=-19.6, time=datetime.datetime(2021, 4, 10, 12))
+    m = M.MetProfile_to_Met(M.MetData(), p)
+    assert np.allclose(m.wind_U_data, 4.0) and np.allclose(m.temperature_data, _GFS_T)
+    assert np.allclose(m.density_data, m.pressure_data / (M.R_DRY_AIR * m.temperature_data), rtol=1e-3)

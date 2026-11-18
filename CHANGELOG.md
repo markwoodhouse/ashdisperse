@@ -13,7 +13,37 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `met.GFSArchive` and `set_met(source="gfs-archive")` (`-m gfs-archive` on
+  the command line, choice 4 of the prompts): GFS forecasts from NOAA's
+  archive on AWS (`noaa-gfs-bdp-pds`, 2021 onwards).  Only the isobaric
+  height, temperature, humidity and wind records are fetched (by byte
+  range), and written cut to the area as NetCDF.  It replaces
+  `met.GFSarchive`, which could not run (its download methods had been
+  removed).
+- Live tests of every download (`ASHDISPERSE_NETWORK_TESTS=1 pytest
+  tests/test_met.py -k download`).
+
+### Changed
+- `set_met(source="gfs")` downloads with `met.GFSForecast` to a file
+  (`met_filename`, default `./MetData/gfs_download.nc`), as ERA5 does, and
+  extracts the profile as for any NetCDF file (with the humidity in the
+  density).  The downloaded file can be used again with `source="local"`.
+  The profiles are labelled by source ("ERA5", "GFS forecast",
+  "GFS archive").
+- Removed `met.GFSforecast`, `met.GFSarchive` (module `met_gfs`),
+  `met.gfs_to_Met` and `met.gfs_archive_to_Met`.
+
 ### Fixed
+- A GFS forecast file saved by `GFSForecast` could not be loaded
+  (`NetcdfMet.load`, `set_met(source="local")`): its type was matched
+  against "Forcast", so `MetDataset.from_file` returned None.
+- ERA5 files in the CDS's older netCDF layout (`level`, `time`, no
+  humidity, as `ashdisperse/data/era5.nc`) could not be used: the ERA5
+  adapter was not detected, and the humidity was required.  Without
+  humidity the density is that of dry air (with a warning).
+- `metpy.calc.units` (which does not exist) in two fallbacks of
+  `met_netcdf`.
 - ERA5 files with longitudes in -180..180 (as the CDS now delivers them)
   were refused ("outside dataset range"): the requested longitude was
   always taken to 0..360.  It is now put in the file's convention

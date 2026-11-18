@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import shutil
 import tempfile
+import warnings
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from math import ceil, floor
@@ -12,8 +15,10 @@ from typing import Literal, Optional
 
 import cdsapi
 import metpy.calc as metcalc
+from metpy.units import units
 import numpy as np
 import pandas as pd
+import requests
 import xarray as xr
 from netCDF4 import Dataset
 from siphon.catalog import TDSCatalog
@@ -36,6 +41,11 @@ class MetProfile:
     relhum: np.ndarray
     wind_U: np.ndarray
     wind_V: np.ndarray
+
+
+#: global attribute naming the source of a met file this package downloads
+#: (MetDataset.from_file reads it)
+MET_TYPE_ATTR = "ashdisperse_met_type"
 
 
 def dataset_lon(lons, lon: float) -> float:
@@ -80,22 +90,21 @@ class MetDataset:
 
     @classmethod
     def from_file(cls, file: str) -> MetDataset:
-        nc = Dataset(file, mode='r')
-        nc_attrs = nc.ncattrs()
-        if "Originating_or_generating_Center" in nc_attrs:
-            data_source = nc.getncattr('Originating_or_generating_Center')
-        elif "GRIB_centre" in nc_attrs:
-            data_source = nc.getncattr('GRIB_centre')
-        else:
-            data_source = 'unknown'
-
-        if "ecmf" in data_source:
-            return MetDataset(file, type='ERA5')
-        elif "NCEP" in data_source:
-            if nc.getncattr('Type_of_generating_process') == 'Forcast':
-                return MetDataset(file, type="GFSForecast")
-        else:
-            return MetDataset(file)
+        """A MetDataset for file, its type (ERA5, GFSForecast, GFSArchive)
+        from the file's global attributes; untyped (the adapter is then
+        detected from the variables) when they do not say."""
+        with Dataset(file, mode="r") as nc:
+            attrs = {a: str(nc.getncattr(a)) for a in nc.ncattrs()}
+        if attrs.get(MET_TYPE_ATTR) in ("ERA5", "GFSForecast", "GFSArchive"):
+            return MetDataset(file, type=attrs[MET_TYPE_ATTR])
+        centre = attrs.get("Originating_or_generating_Center", attrs.get("GRIB_centre", ""))
+        if "ecmf" in centre:
+            return MetDataset(file, type="ERA5")
+        if "NCEP" in centre:       # a THREDDS (netCDF-Java) subset of the GFS
+            return MetDataset(file, type="GFSForecast")
+        if "kwbc" in centre:       # NCEP's GRIB centre code, as cfgrib writes it
+            return MetDataset(file, type="GFSArchive")
+        return MetDataset(file)
 
 
 
@@ -153,7 +162,7 @@ class MetDataset:
                     if hasattr(geopot, "metpy"):
                         geopot_q = geopot.metpy.quantify()
                     else:
-                        geopot_q = geopot * metcalc.units("m^2/s^2")
+                        geopot_q = geopot * units("m^2/s^2")
 
                     height = metcalc.geopotential_to_height(geopot_q)
                     dat["height"] = height.metpy.convert_units("m")
@@ -375,9 +384,14 @@ class MetProfileExtractor:
         T = T.to("K")
 
         # --- Extract relative humidity ---
-        RH = data_interp["rel_humidity"]
-        RH = RH.values * RH.metpy.units
-        RH = RH.to("%")
+        if "rel_humidity" in data_interp:
+            RH = data_interp["rel_humidity"]
+            RH = RH.values * RH.metpy.units
+            RH = RH.to("%")
+        else:       # (older ERA5 downloads): dry air
+            warnings.warn("met data without relative humidity: the air density is "
+                          "that of dry air", UserWarning, stacklevel=2)
+            RH = np.zeros(np.shape(T.magnitude)) * units("percent")
 
         # --- Extract pressure ---
         if "pressure_level" in data_interp:
@@ -812,6 +826,7 @@ class GFSForecast(NetcdfMet):
             raise RuntimeError(f"❌ Failed to retrieve GFS data: {e}")
 
         data = xr.open_dataset(xr.backends.NetCDF4DataStore(ncss_data))
+        data.attrs[MET_TYPE_ATTR] = self._kind
 
         # --- Save to file ---
         if not quiet:
@@ -832,6 +847,195 @@ class GFSForecast(NetcdfMet):
 
         data.close()
 
+
+
+# -------------------------------
+# GFS archive downloader subclass
+# -------------------------------
+class GFSArchive(NetcdfMet):
+    """GFS forecasts from NOAA's archive on AWS (the NOAA Open Data
+    Dissemination bucket ``noaa-gfs-bdp-pds``, from 2021-01-01 to now).
+
+    The THREDDS server that GFSForecast uses keeps only the last few weeks;
+    this archive keeps every cycle.  Its files are global GRIB2, so only the
+    records needed are fetched (by byte range, from the file's index):
+    geopotential height, temperature, relative humidity and the wind
+    components on the isobaric levels.  These are cut to the extent and
+    written as NetCDF, which ``NetcdfMet.load`` (and ``set_met(source="local")``)
+    reads again.
+
+    Each time is taken from the cycle at or before it (cycles run every 6
+    hours), at forecast hour 0 to 5, unless ``cycle`` is given.  The records
+    of one time are about 12 MB at 1 degree, 35 MB at 0.5 and 140 MB at 0.25
+    (the default, as the THREDDS forecast).
+
+    Example::
+
+        gfs = GFSArchive("gfs_20240501.nc")
+        gfs.download(lat=64.0, lon=-19.6, datetime=datetime(2024, 5, 1, 12))
+        profile = gfs.extract(64.0, -19.6, datetime(2024, 5, 1, 12))
+    """
+
+    _kind = "GFSArchive"
+
+    BUCKET = "https://noaa-gfs-bdp-pds.s3.amazonaws.com"
+    #: (GRIB short name in the index, cfgrib variable)
+    FIELDS = ("HGT", "TMP", "RH", "UGRD", "VGRD")
+    RESOLUTIONS = {"0p25": 0.25, "0p50": 0.5, "1p00": 1.0}
+
+    @classmethod
+    def url(cls, cycle: datetime, forecast_hour: int, resolution: str = "0p25",
+            atmos: bool = True) -> str:
+        """The GRIB2 file of a cycle and forecast hour.  Cycles before
+        2021-03-22 are not in an ``atmos/`` folder (``atmos=False``)."""
+        folder = f"gfs.{cycle:%Y%m%d}/{cycle:%H}/" + ("atmos/" if atmos else "")
+        return (f"{cls.BUCKET}/{folder}gfs.t{cycle:%H}z.pgrb2.{resolution}."
+                f"f{forecast_hour:03d}")
+
+    @classmethod
+    def byte_ranges(cls, index: str) -> list[tuple[int, Optional[int]]]:
+        """The byte ranges (first, last; last None to the end) of the
+        records needed, from a GRIB index (``.idx``) file's text, with
+        neighbouring records joined into one range.
+
+        The levels taken are those of 1 hPa and more (cfgrib puts those
+        under 1 hPa, which are above 45 km, in another dataset) on which
+        every field is given: older files have the winds and humidity on
+        fewer levels than the heights and temperatures."""
+        lines = [line.split(":") for line in index.splitlines() if line.strip()]
+        starts = [int(rec[1]) for rec in lines]
+        isobaric = [rec[3] in cls.FIELDS and re.fullmatch(r"[0-9]+ mb", rec[4]) is not None
+                    for rec in lines]
+        levels = None
+        for field in cls.FIELDS:
+            have = {rec[4] for rec, ok in zip(lines, isobaric) if ok and rec[3] == field}
+            levels = have if levels is None else levels & have
+        ranges: list[list] = []
+        for i, rec in enumerate(lines):
+            if not isobaric[i] or rec[4] not in levels:
+                continue
+            first, last = starts[i], (starts[i + 1] - 1 if i + 1 < len(lines) else None)
+            if ranges and ranges[-1][1] is not None and ranges[-1][1] + 1 == first:
+                ranges[-1][1] = last
+            else:
+                ranges.append([first, last])
+        return [tuple(r) for r in ranges]
+
+    @staticmethod
+    def cycle_for(time: datetime) -> tuple[datetime, int]:
+        """The 6-hourly cycle at or before time, and the forecast hour of
+        time from it."""
+        time = pd.Timestamp(time).to_pydatetime().replace(minute=0, second=0, microsecond=0)
+        cycle = time.replace(hour=(time.hour // 6) * 6)
+        return cycle, int((time - cycle).total_seconds() // 3600)
+
+    def _fetch(self, cycle, forecast_hour, resolution, grib_file, threads, quiet):
+        """Download the records of one cycle and forecast hour to grib_file."""
+        index = None
+        for atmos in (True, False):
+            url = self.url(cycle, forecast_hour, resolution, atmos)
+            r = requests.get(url + ".idx", timeout=60)
+            if r.status_code == 200:
+                index = r.text
+                break
+        if index is None:
+            raise RuntimeError(f"GFS archive: no {resolution} file for the {cycle:%Y-%m-%d %H}Z "
+                               f"cycle at forecast hour {forecast_hour} ({url})")
+        ranges = self.byte_ranges(index)
+        if not ranges:
+            raise RuntimeError(f"GFS archive: {url}.idx lists none of the isobaric fields")
+
+        def get(rng):
+            first, last = rng
+            hdr = {"Range": f"bytes={first}-{'' if last is None else last}"}
+            for attempt in range(3):
+                try:
+                    resp = requests.get(url, headers=hdr, timeout=120)
+                    resp.raise_for_status()
+                    return resp.content
+                except requests.RequestException:
+                    if attempt == 2:
+                        raise
+
+        if not quiet:
+            print(f"⬇️  GFS archive {cycle:%Y-%m-%d %H}Z +{forecast_hour} h: "
+                  f"{len(ranges)} byte ranges of {url}")
+        with ThreadPoolExecutor(max_workers=threads) as pool, open(grib_file, "wb") as f:
+            for chunk in pool.map(get, ranges):
+                f.write(chunk)
+
+    def _download_custom(
+        self,
+        *,
+        lat: Optional[float] = None,
+        lon: Optional[float] = None,
+        extent: Optional[list[float]] = None,
+        datetimes: Optional[list[datetime]] = None,
+        quiet: bool = False,
+        resolution: str = "0p25",
+        cycle: Optional[datetime] = None,
+        threads: int = 8,
+        **kwargs,
+    ) -> None:
+        """Download the GFS archive for datetimes over extent [west, east,
+        south, north] (degrees) to self.file.
+
+        Args:
+            resolution: "0p25" (the default), "0p50" or "1p00".
+            cycle: take every time from this cycle (a datetime at 00, 06, 12
+                or 18 UTC) instead of the latest cycle at or before it.
+            threads: parallel byte-range requests.
+        """
+        if not datetimes:
+            raise ValueError("`datetimes` must be a non-empty list of datetime objects.")
+        if extent is None:
+            raise ValueError("GFSArchive requires `extent` (west, east, south, north), "
+                             "or lat and lon.")
+        if resolution not in self.RESOLUTIONS:
+            raise ValueError(f"GFSArchive: resolution must be one of {list(self.RESOLUTIONS)}")
+        if cycle is not None:
+            cycle = pd.Timestamp(cycle).to_pydatetime()
+            if cycle.hour % 6 or cycle.minute:
+                raise ValueError("GFSArchive: cycle must be at 00, 06, 12 or 18 UTC")
+        dx = self.RESOLUTIONS[resolution]
+        west, east, south, north = extent
+
+        pieces = []
+        with tempfile.TemporaryDirectory() as tmp:
+            for k, time in enumerate(datetimes):
+                if cycle is None:
+                    c, fh = self.cycle_for(time)
+                else:
+                    c = cycle
+                    fh = (pd.Timestamp(time) - pd.Timestamp(c)).total_seconds() / 3600
+                    if fh < 0 or fh != int(fh):
+                        raise ValueError(f"GFSArchive: {time} is not a whole number of hours "
+                                         f"after the cycle {c}")
+                    fh = int(fh)
+                grib = os.path.join(tmp, f"gfs_{k}.grib2")
+                self._fetch(c, fh, resolution, grib, threads, quiet)
+                ds = xr.open_dataset(grib, engine="cfgrib", backend_kwargs={
+                    "filter_by_keys": {"typeOfLevel": "isobaricInhPa"}, "indexpath": ""})
+                if west < 0.0 or east >= 360.0:     # a box across the 0 meridian
+                    ds = ds.assign_coords(longitude=((ds.longitude + 180.0) % 360.0) - 180.0)
+                    ds = ds.sortby("longitude")
+                    west, east = ((west + 180.0) % 360.0) - 180.0, ((east + 180.0) % 360.0) - 180.0
+                ds = ds.sortby("latitude")
+                ds = ds.sel(latitude=slice(south - dx, north + dx),
+                            longitude=slice(west - dx, east + dx)).load()
+                ds = ds.drop_vars(["time", "step"], errors="ignore").expand_dims("valid_time")
+                pieces.append(ds)
+                ds.close()
+        data = xr.concat(pieces, dim="valid_time")
+        data.attrs.update({MET_TYPE_ATTR: self._kind, "GRIB_centre": "kwbc",
+                           "source": f"NOAA GFS archive ({self.BUCKET}), pgrb2.{resolution}"})
+        if self.file.exists():
+            self.file.unlink()
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        data.to_netcdf(self.file)
+        if not quiet:
+            print(f"✅ GFS archive data saved to {self.file} "
+                  f"({os.path.getsize(self.file) / 1024:.1f} KB)")
 
 
 def round_datetime(dt: datetime, resolution_hours: int, rounding: str = "nearest") -> datetime:
