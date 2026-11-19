@@ -809,23 +809,39 @@ def interest_half_widths(solver):
     return None
 
 
-def emission_cuts(params, met) -> np.typing.NDArray:
+def emission_cuts(params, met, returning=False):
     """Per grain class, the height (m) above which its emission is cut for
     the area of interest (solver.interest_extent or interest_radius): the
     highest release height at and below which all of its ash lands inside
     interest_region (its advected settling trajectory; ash released at z
     lands displaced by the trajectory's travel from z to the ground).  The
-    plume top where all of it does."""
+    plume top where all of it does.
+
+    With returning=True, returns (cuts, back): back[j] is the fraction of
+    class j's emitted mass released above its cut that lands back inside
+    interest_region (the landing point, as a function of the release
+    height, can leave the region and come back when the wind turns with
+    height).  The single cut drops that mass, which the model then misses
+    inside the region.  The release heights are those of the trajectory's
+    steps (10 m at most): the layer between two of them counts as landing
+    inside when the upper one does (as the Fortran emission_cuts)."""
     H = params.source.PlumeHeight
     outside, _ = interest_region(params.solver)
     cuts = np.full(params.grains.bins, H)
+    back = np.zeros(params.grains.bins)
     for j in range(params.grains.bins):
         x, y, z, _ = _settling_trajectory(params, met, j, H)
         far = outside(x[-1] - x, y[-1] - y)[::-1]       # releases from the ground up
         if far.any():
             k = int(np.argmax(far))
-            cuts[j] = z[::-1][k - 1] if k > 0 else 0.0
-    return cuts
+            zr = z[::-1]
+            cuts[j] = zr[k - 1] if k > 0 else 0.0
+            if returning:
+                for r in range(k + 1, zr.size):
+                    if not far[r]:
+                        back[j] += (distal_fraction(params, j, zr[r - 1])
+                                    - distal_fraction(params, j, zr[r]))
+    return (cuts, back) if returning else cuts
 
 
 def distal_fraction(params, grain_i, top) -> float:
@@ -869,7 +885,7 @@ def set_model_parameters(params, met, square=False):
     tops = None
     if params.solver.has_interest_area():
         # the domains are sized from the top of each class's (cut) emission
-        cuts = emission_cuts(params, met)
+        cuts, back = emission_cuts(params, met, returning=True)
         tops = [max(min(params.emission.upper[j], cuts[j]), params.emission.lower[j])
                 for j in range(params.grains.bins)]
     dispersal_distance = estimate_dispersal_distance(params, met, tops)
@@ -899,6 +915,10 @@ def set_model_parameters(params, met, square=False):
             if f > 0.0:
                 print_text(f"Grain class {j}: emission above {cuts[j]/1e3:.2f} km ({100*f:.3g}% of its mass) "
                            f"lands {where} and is not modelled")
+            if back[j] > 0.0:
+                print_warning(f"Grain class {j}: {100*back[j]:.3g}% of its mass, released above the cut "
+                              f"at {cuts[j]/1e3:.2f} km, lands back inside (the wind turns with height), "
+                              f"but is cut with the rest and not modelled")
 
     return params
 

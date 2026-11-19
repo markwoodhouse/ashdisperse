@@ -526,6 +526,35 @@ def test_interest_radius_cuts_distal_emission(met, tmp_path, profile):
     assert full.params.model.emission_cut.size == 0
 
 
+def test_emission_cut_reports_ash_landing_back_inside():
+    # U = A cos(pi z / Z) with a fixed settling speed ws: ash released at z
+    # lands at A Z / (pi ws) sin(pi z / Z), which leaves the padded box above
+    # z1 and comes back above Z - z1.  The cut is at z1 and the mass
+    # released above Z - z1 (uniform emission over [0, Z]: z1 / Z of it)
+    # lands back inside: emission_cuts(returning=True) reports it, to the
+    # trajectory's 10 m steps.  A wind that does not turn reports none.
+    from ashdisperse.interface import INTEREST_MARGIN, emission_cuts
+    from ashdisperse.interface.interface import set_met_parameters
+    A, Z, ws, L = 20.0, 10e3, 1.0, 10e3
+    z = np.linspace(0.0, 40e3, 4001)
+    for U, turns in [(A * np.cos(np.pi * z / Z), True), (A * np.ones_like(z), False)]:
+        m = MetData()
+        m.set_zuv_data(z, U, 0.0 * z)
+        p = _params(grains=dict(settling_speed=[ws, ws]))
+        p.emission.profile[0] = p.emission.profile[1] = 1
+        p.solver.set_interest_extent(np.array([-L, L, -L, L]))
+        p = set_met_parameters(p, m)
+        cuts, back = emission_cuts(p, m, returning=True)
+        assert list(cuts) == list(emission_cuts(p, m))
+        if turns:
+            reach = L + (INTEREST_MARGIN - 1.0) * np.hypot(L, L)
+            z1 = Z * np.arcsin(reach * np.pi * ws / (A * Z)) / np.pi
+            assert np.allclose(cuts, z1, rtol=0, atol=10.0)
+            assert np.allclose(back, z1 / Z, rtol=0, atol=1.5e-3)
+        else:
+            assert 0.0 < cuts[0] < Z and np.all(back == 0.0)
+
+
 def test_interest_extent_cuts_distal_emission(met, tmp_path):
     # the area of interest as a box: a class's emission is cut at the height
     # above which its ash lands outside the box padded by (INTEREST_MARGIN -
