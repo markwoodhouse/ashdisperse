@@ -35,6 +35,18 @@ Only the contour inside the area of interest counts: the box `extent`
 (xmin, xmax, ymin, ymax, m from the vent), by default solver.interest_extent
 (such as the extent of the rasters made from the result), else the disc of
 radius solver.interest_radius when set, else everywhere.
+
+Each class has its own periodic domain, sized from its estimated dispersal
+(domX, domY).  When the deposit of a class reaches the edge of its domain
+(the load there is above the class's estimated load error, and the edge
+loads of all the classes sum to more than error), its field would be cut
+there and the ash beyond would wrap around to the other side.  resolve_load
+then doubles that class's domain in x and y (solver.grain_dom_log2), and
+its grid with it, so that its resolution is kept and every mode already
+solved is reused (a mode depends only on its physical wavenumber).  With an
+area of interest a domain is not doubled once it holds everywhere the
+modelled ash is sent: the padded box of solver.interest_extent, or the disc
+of INTEREST_MARGIN times solver.interest_radius.
 """
 import warnings
 from dataclasses import dataclass
@@ -42,6 +54,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .ashdisperse import GrainResolutionWarning, refine, solve
+from .interface.interface import interest_half_widths
 from .params.params import copy_parameters
 
 # The shell estimate of the omitted |C0| is 0.5-1.3 times the omitted sum
@@ -99,6 +112,7 @@ class LoadResolution:
     octave_ratio: np.ndarray       # larger ratio of the contour shifts of its last three octaves (nan: none)
     estimate_scale: np.ndarray     # factor its estimates were scaled up by (self-check)
     edge_load: np.ndarray          # largest load on the edge of its domain
+    grain_dom_log2: np.ndarray     # doublings of its domain
     peak_load: np.ndarray          # largest load of the class
     resolved: bool                 # contour_shift <= contour_tol and sum(load_error) <= error
     wraps: bool                    # sum of edge_load > error
@@ -118,7 +132,9 @@ class LoadResolution:
             sc = f", estimates x{self.estimate_scale[g]:.2g}" if self.estimate_scale[g] > 1 else ""
             q = self.octave_ratio[g]
             oc = f" (octave ratio {q:.2g})" if np.isfinite(q) else ""
-            lines.append(f"  grain class {g}: grid 2^{self.grain_N_log2[g]}, contour shift "
+            dom = (f" (domain x{2 ** int(self.grain_dom_log2[g])})"
+                   if self.grain_dom_log2.size and self.grain_dom_log2[g] > 0 else "")
+            lines.append(f"  grain class {g}: grid 2^{self.grain_N_log2[g]}{dom}, contour shift "
                          f"{self.shift[g] / 1e3:.2g} km{oc}, load error {self.load_error[g]:.2g}{sc}, "
                          f"peak {self.peak_load[g]:.3g}, at the domain edge {self.edge_load[g]:.2g}")
         if self.wraps:
@@ -277,7 +293,8 @@ class _ContourGrid:
     def fields(self, result, g):
         """(load, d/dx, d/dy, outermost octave, the one before, the one
         before that) of class g on the grid."""
-        key = (g, int(result.params.solver.grain_N_log2[g]))
+        s = result.params.solver
+        key = (g, int(s.grain_N_log2[g]), s.grain_dom_factor(g))
         if key not in self.cache:
             C = result.C0_FT[:, :, g]
             self.cache = {k: v for k, v in self.cache.items() if k[0] != g} | {key: (
@@ -330,6 +347,32 @@ def _memory_GB(p, N_log2):
     return (spectral + physical) / 1e9
 
 
+def _class_to_widen(result, edge, err, error, gN, top, p, cover, max_N_log2, max_memory_GB):
+    """The class whose domain to double, or None: while the edge loads sum
+    to more than error, the class with the largest edge load among those
+    whose edge load exceeds their estimated load error (a deposit, not the
+    ringing of a coarse grid), that can take a grid twice as fine and, with
+    an area of interest, whose domain does not already hold `cover` (the
+    half-widths in x and y of where the modelled ash may land)."""
+    if edge.sum() <= error:
+        return None
+    from .core import fields as F
+    best = None
+    for g in range(edge.size):
+        if not edge[g] > err[g] or edge[g] <= 0.0:
+            continue
+        new = int(gN[g]) + 1
+        if new > max_N_log2 or _memory_GB(p, max(top, new)) > max_memory_GB:
+            continue
+        if cover is not None:
+            wx, wy = F.half_widths(result, g)
+            if wx >= cover[0] and wy >= cover[1]:
+                continue
+        if best is None or edge[g] > edge[best]:
+            best = g
+    return best
+
+
 def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
                  max_memory_GB=8.0, verbose=True, contour_tol=None,
                  contour_tol_rel=CONTOUR_TOL_REL, extent=None):
@@ -346,10 +389,11 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
     tolerance.  See the module docstring for the estimates and their
     self-check.
 
-    Warns (WrapAroundWarning) when the load on the edge of a class's
-    periodic domain sums to more than error over the classes: the deposit
-    re-enters at the other side, which the resolution does not cure (raise
-    domX, domY).  Stops and warns (ResolutionLimitWarning) when the class
+    Doubles the domain (and grid) of a class whose deposit reaches the edge
+    of its periodic domain (see the module docstring).  Warns
+    (WrapAroundWarning) when the load on the edge of the domains still sums
+    to more than error over the classes (a domain could not be doubled
+    further): the deposit re-enters at the other side.  Stops and warns (ResolutionLimitWarning) when the class
     to refine would exceed 2^max_N_log2 or the result max_memory_GB.
 
     Args:
@@ -402,6 +446,12 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
     p.solver.Nx_log2 = top
     p.solver.Ny_log2 = top
     p.solver.set_grain_N_log2(gN.astype(np.int64))
+    if p.solver.grain_dom_log2.size == 0:
+        dom = np.zeros(Ng, dtype=np.int64)
+    else:
+        dom = np.array(p.solver.grain_dom_log2, dtype=np.int64)
+    p.solver.set_grain_dom_log2(dom.copy())
+    cover = interest_half_widths(p.solver)
 
     steps = 0
     limited = False
@@ -460,6 +510,24 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
                 c = f"contour shift {pred / 1e3:.2g} km (tol {tol / 1e3:.2g}), " if np.isfinite(tol) else ""
                 print(f"  grids 2^{gN.tolist()}: {c}load errors (kg/m^2) "
                       + ", ".join(f"{e:.2g}" for e in err))
+            g = _class_to_widen(result, edge, err, error, gN, top, p, cover, max_N_log2, max_memory_GB)
+            if g is not None:
+                if verbose:
+                    print(f"  grain class {g}: load {edge[g]:.2g} kg/m^2 at the edge of its domain: "
+                          f"domain doubled (x{2 ** int(dom[g] + 1)}), grid 2^{gN[g] + 1}")
+                dom[g] += 1
+                gN[g] += 1
+                top = max(top, int(gN[g]))
+                q = copy_parameters(p)
+                q.solver.Nx_log2 = top
+                q.solver.Ny_log2 = top
+                q.solver.set_grain_N_log2(gN.astype(np.int64))
+                q.solver.set_grain_dom_log2(dom.copy())
+                result = refine(q, met_data, result)
+                p = q
+                prev = None          # the new modes are not a resolution check
+                steps += 1
+                continue
             check = False
             if pred <= tol and err.sum() <= error:
                 # check the estimate of each class that matters at the contour
@@ -499,6 +567,7 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
             q.solver.Nx_log2 = top
             q.solver.Ny_log2 = top
             q.solver.set_grain_N_log2(gN.astype(np.int64))
+            q.solver.set_grain_dom_log2(dom.copy())
             result = refine(q, met_data, result)
             p = q
             steps += 1
@@ -511,7 +580,8 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
             f"The ground load on the edge of the periodic domains sums to {edge.sum():.2g} kg/m^2, "
             f"above error = {error:g} kg/m^2"
             + (f" (and above min_load = {min_load:g}: the contour itself is cut)" if edge.sum() >= min_load else "")
-            + ": the deposit wraps around and re-enters at the other side.  Raise domX, domY.\n"
+            + ": the deposit wraps around and re-enters at the other side (its domain could not be "
+              "doubled further).  Raise domX, domY, or max_N_log2.\n"
             + "\n".join(lines[:Ng]),
             WrapAroundWarning, stacklevel=2)
 
@@ -520,7 +590,7 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
                           contour_shift=pred if np.isfinite(tol) else 0.0, contour_size=size,
                           grain_N_log2=gN.copy(), load_error=err, shift=shift, octave_ratio=ratio_oct,
                           estimate_scale=scale,
-                          edge_load=edge, peak_load=peak,
+                          edge_load=edge, grain_dom_log2=dom.copy(), peak_load=peak,
                           resolved=bool(pred <= tol and err.sum() <= error), wraps=bool(wraps),
                           limited=limited, steps=steps)
     if peak.sum() < min_load and verbose:

@@ -4,4 +4,5 @@ from .interface import (load_inputs, save_inputs, set_grain_parameters,
                         set_physical_parameters, set_solver_parameters,
                         set_source_parameters, 
                         estimate_dispersal_distance, advected_settling_trajectories,
-                        emission_cuts, distal_fraction, interest_region, INTEREST_MARGIN)
+                        emission_cuts, distal_fraction, interest_region, interest_half_widths,
+                        INTEREST_MARGIN)

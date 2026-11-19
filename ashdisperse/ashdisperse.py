@@ -171,6 +171,60 @@ def refine(parameters, met_data, previous, full=False, timer=False):
     return _solve(parameters, met_data, previous, full, timer, False)
 
 
+def _dom_log2(solver, Ng):
+    d = np.asarray(solver.grain_dom_log2, dtype=np.int64)
+    return np.zeros(Ng, dtype=np.int64) if d.size == 0 else d
+
+
+def _remap_doubled_domains(C0_old, Cz_old, unconv_old, old_solver, new_solver, Ng):
+    """The old modes on the new grid (new_solver.Nx x Ny), those of classes
+    whose domain has been doubled (grain_dom_log2 raised by d) moved to the
+    indices they have on the larger domain.
+
+    A mode's vertical solve depends only on its physical wavenumber, so the
+    old mode (i, j) of a class is the new mode (2^d i, 2^d j).  Its Fourier
+    coefficient is that of the same transform on a domain 2^d times wider in
+    x and in y, so 4^-d times the old one, and times (-1)^(i + j): the
+    coefficients are relative to the grid's first point, at -pi, which gives
+    a mode n the phase (-1)^n, +1 for every new (even) index.  The other
+    classes keep their modes (as the rows j and Ny_old - 1 - j that refine
+    copies).  Old Nyquist columns are never copied, and a doubled class's
+    old Nyquist row is left out too.  Returns the arrays unchanged when no
+    domain changed."""
+    d = _dom_log2(new_solver, Ng) - _dom_log2(old_solver, Ng)
+    if not d.any():
+        return C0_old, Cz_old, unconv_old
+    if (d < 0).any():
+        raise ValueError("refine: a grain class's domain cannot shrink (grain_dom_log2 lowered)")
+    Ny_old, Nh_old = C0_old.shape[:2]
+    Ny, Nh = int(new_solver.Ny), int(new_solver.Nx) // 2 + 1
+    if Ny < Ny_old or Nh < Nh_old:
+        raise ValueError("refine: the new grid is smaller than the old one")
+    C0 = np.zeros((Ny, Nh, Ng), dtype=np.complex128)
+    Cz = np.zeros((Ny, Nh) + Cz_old.shape[2:], dtype=np.complex128)
+    unc = np.zeros((Ny, Nh, Ng), dtype=np.bool_)
+    i = np.arange(Nh_old - 1)                       # without the old Nyquist column
+    jj = np.arange(Ny_old)
+    kj = np.where(jj < Ny_old // 2, jj, jj - Ny_old)
+    for g in range(Ng):
+        m = 2 ** int(d[g])
+        keep = np.ones(Ny_old, dtype=bool) if m == 1 else (jj != Ny_old // 2)
+        ki = m * i
+        kk = m * kj
+        okc = ki < Nh - 1 if m > 1 else np.ones(i.size, dtype=bool)
+        okr = keep & (np.abs(kk) < Ny // 2 + (kk < 0))
+        rows = np.mod(kk[okr], Ny)
+        cols = ki[okc]
+        src_r, src_c = jj[okr], i[okc]
+        w = 4.0 ** (-int(d[g])) * (-1.0) ** np.add.outer(np.abs(kj[okr]), src_c) if m > 1 else 1.0
+        C0[np.ix_(rows, cols, [g])] = (w * C0_old[np.ix_(src_r, src_c, [g])][:, :, 0])[:, :, None]
+        nz = np.arange(Cz.shape[2])
+        wz = w[:, :, None] if m > 1 else 1.0
+        Cz[np.ix_(rows, cols, nz, [g])] = (wz * Cz_old[np.ix_(src_r, src_c, nz, [g])][..., 0])[..., None]
+        unc[np.ix_(rows, cols, [g])] = unconv_old[np.ix_(src_r, src_c, [g])]
+    return C0, Cz, unc
+
+
 def _solve(parameters, met_data, old, full, timer, square_grid):
     if timer:
         timer_start = time.time()
@@ -202,6 +256,8 @@ def _solve(parameters, met_data, old, full, timer, square_grid):
         unconv_old = old.unconverged
         if unconv_old is None:
             unconv_old = np.zeros(C0_old.shape, dtype=np.bool_)
+        C0_old, Cz_old, unconv_old = _remap_doubled_domains(
+            C0_old, Cz_old, unconv_old, old.params.solver, parameters.solver, Ng)
 
     if timer:
         timer_mid = time.time()

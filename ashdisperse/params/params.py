@@ -76,6 +76,8 @@ class Parameters:
         _ = self.solver.validate()
         if self.solver.grain_N_log2.size > 0 and self.solver.grain_N_log2.size != self.grains.bins:
             raise ValueError("solver.grain_N_log2 must have one entry per grain class")
+        if self.solver.grain_dom_log2.size > 0 and self.solver.grain_dom_log2.size != self.grains.bins:
+            raise ValueError("solver.grain_dom_log2 must have one entry per grain class")
         _ = self.physical.validate()
         _ = self.met.validate()
         _ = self.output.validate()
@@ -142,6 +144,7 @@ def copy_parameters(A):
     )
     new_A.solver.set_grain_N_log2(np.array(A.solver.grain_N_log2, dtype=np.int64))
     new_A.solver.set_interest_extent(np.array(A.solver.interest_extent, dtype=np.float64))
+    new_A.solver.set_grain_dom_log2(np.array(A.solver.grain_dom_log2, dtype=np.int64))
     new_A.solver.emission_breakpoints = A.solver.emission_breakpoints
     new_A.physical = PhysicalParameters(
         A.physical.Kappa_h, A.physical.Kappa_v, A.physical.g, A.physical.mu
@@ -522,6 +525,9 @@ def solver_from_dict(d: dict) -> SolverParameters:
     gn = d.get("grain_N_log2", [])
     if len(gn) > 0:
         solver.set_grain_N_log2(np.array(gn, dtype=np.int64))
+    gd = d.get("grain_dom_log2", [])
+    if len(gd) > 0:
+        solver.set_grain_dom_log2(np.array(gd, dtype=np.int64))
     return solver
 
 

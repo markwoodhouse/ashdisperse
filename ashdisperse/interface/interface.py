@@ -794,6 +794,21 @@ def interest_region(solver):
             f"beyond {reach/1e3:.0f} km ({INTEREST_MARGIN:g} x interest_radius)")
 
 
+def interest_half_widths(solver):
+    """The half-widths (m, in x and y) a domain centred on the vent needs to
+    hold everywhere the modelled ash may land (interest_region): the padded
+    box of solver.interest_extent, or INTEREST_MARGIN times
+    solver.interest_radius; None without an area of interest."""
+    if solver.interest_extent.size == 4:
+        x0, x1, y0, y1 = (float(e) for e in solver.interest_extent)
+        m = (INTEREST_MARGIN - 1.0) * max(np.hypot(x, y) for x in (x0, x1) for y in (y0, y1))
+        return max(abs(x0 - m), abs(x1 + m)), max(abs(y0 - m), abs(y1 + m))
+    if solver.interest_radius > 0:
+        r = INTEREST_MARGIN * float(solver.interest_radius)
+        return r, r
+    return None
+
+
 def emission_cuts(params, met) -> np.typing.NDArray:
     """Per grain class, the height (m) above which its emission is cut for
     the area of interest (solver.interest_extent or interest_radius): the

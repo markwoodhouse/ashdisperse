@@ -27,6 +27,7 @@ solver_spec["element_min_N_log2"] = int64  # lower elements' ladder start (log2 
 solver_spec["interest_radius"] = float64  # radius (m) of the area of interest around the vent; 0 = none
 solver_spec["interest_extent"] = float64[::1]  # box [xmin, xmax, ymin, ymax] (m from the vent) of the area of interest; empty = none
 solver_spec["grain_N_log2"] = int64[::1]  # optional per-grain horizontal resolution (log2); empty = global
+solver_spec["grain_dom_log2"] = int64[::1]  # per-grain domain doublings (log2 of the factor); empty = none
 
 
 @jitclass(solver_spec)
@@ -148,6 +149,11 @@ class SolverParameters:
         # global grid this is exactly its 2^n solution interpolated by
         # zero-padding, so results combine as before.
         self.grain_N_log2 = np.zeros(0, dtype=np.int64)
+        # Optional per-grain domain doublings: grain class j's domain is
+        # 2^grain_dom_log2[j] times the one domX, domY give (empty: none).
+        # resolve_load doubles the domain of a class whose deposit reaches
+        # its edge.  Set with set_grain_dom_log2().
+        self.grain_dom_log2 = np.zeros(0, dtype=np.int64)
 
     def set_interest_extent(self, extent):
         """Set the area of interest's box from a float64 array [xmin, xmax,
@@ -163,6 +169,17 @@ class SolverParameters:
         """Set per-grain resolutions from an int64 array of log2 sizes, one
         per grain class; an empty array restores the global resolution."""
         self.grain_N_log2 = n_log2.copy()
+
+    def set_grain_dom_log2(self, d_log2):
+        """Set per-grain domain doublings from an int64 array, one per grain
+        class; an empty array: none."""
+        self.grain_dom_log2 = d_log2.copy()
+
+    def grain_dom_factor(self, grain_i):
+        """Factor by which grain class grain_i's domain is enlarged."""
+        if self.grain_dom_log2.size == 0:
+            return 1.0
+        return 2.0 ** self.grain_dom_log2[grain_i]
 
     def element_floor_log2(self):
         """log2 of the N at which the lower elements' ladders start."""
@@ -217,6 +234,9 @@ class SolverParameters:
                 raise ValueError(
                     "In SolverParameters, grain_N_log2 must not exceed Nx_log2 and Ny_log2; "
                     "increase Nx_log2/Ny_log2 to the largest per-grain value")
+        for n in self.grain_dom_log2:
+            if n < 0:
+                raise ValueError("In SolverParameters, must have grain_dom_log2 >= 0")
         if self.met_cheb_N < 3:
             raise ValueError("In SolverParameters, must have met_cheb_N>=3")
         if self.upper_map_factor <= 0:
@@ -300,6 +320,8 @@ class SolverParameters:
             print("  Area of interest: radius (m), interest_radius = ", self.interest_radius)
         if self.grain_N_log2.size > 0:
             print("  Per-grain resolution (log2), grain_N_log2 = ", self.grain_N_log2)
+        if self.grain_dom_log2.size > 0:
+            print("  Per-grain domain doublings, grain_dom_log2 = ", self.grain_dom_log2)
         print("  Resolution in x, Nx = ", self.Nx, " (Nx_log2 = ", self.Nx_log2, ")")
         print("  Resolution in y, Ny = ", self.Ny, " (Ny_log2 = ", self.Ny_log2, ")")
         print("********************")
@@ -326,6 +348,7 @@ def _solver_dict(p):
         'element_split': float(p.element_split),
         'met_fit_tol': float(p.met_fit_tol),
         'grain_N_log2': [int(n) for n in p.grain_N_log2],
+        'grain_dom_log2': [int(n) for n in p.grain_dom_log2],
         'element_min_N_log2': int(p.element_min_N_log2),
         'interest_radius': float(p.interest_radius),
         'interest_extent': [float(e) for e in p.interest_extent],
@@ -352,6 +375,7 @@ def _solver_params_equal(p1: SolverParameters, p2: SolverParameters) -> bool:
         (p1.element_min_N_log2 == p2.element_min_N_log2) and
         (p1.interest_radius == p2.interest_radius) and
         (list(p1.interest_extent) == list(p2.interest_extent)) and
-        (list(p1.grain_N_log2) == list(p2.grain_N_log2))
+        (list(p1.grain_N_log2) == list(p2.grain_N_log2)) and
+        (list(p1.grain_dom_log2) == list(p2.grain_dom_log2))
     )
     return test

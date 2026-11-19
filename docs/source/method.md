@@ -116,8 +116,17 @@ chooses each class's resolution:
   contour, and scales the class's estimate up if it was too low. A class
   that matters at the contour is refined at least once, unless its decay is
   established.
-- **When the domain is too small.** A warning says when the deposit wraps
-  around the periodic domain; raise `domX`, `domY` in that case.
+- **When the domain is too small.** A class whose deposit reaches the edge
+  of its domain (the load there above its estimated error, and the edge
+  loads of all the classes above `error`) would be cut there, and the ash
+  beyond would wrap around to the other side. Its domain is doubled in x
+  and y, with its grid, so that its resolution is kept. Every mode already
+  solved is reused: the mode $(i, j)$ becomes $(2i, 2j)$, as a mode's
+  solution depends only on its physical wavenumber. With an area of
+  interest a domain is not doubled once it holds everywhere the modelled
+  ash is sent: the padded `interest_extent` box, or 1.5 `interest_radius`. A warning says
+  when the deposit still wraps around (the grid limit was reached); raise
+  `domX`, `domY` then.
 
 On a Hekla case (ERA5, 2026-01-01; 0.1 kg/m² from 64²), `resolve_load`
 chose grids of 2^6 to 2^9 and took 42 s in Fortran. A uniform 512² grid,
