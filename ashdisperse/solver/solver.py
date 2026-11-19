@@ -316,35 +316,32 @@ def ade_ft_refine(conc_0_fft_old, conc_z_fft_old, unconv_old, kx, ky, fxy_f, che
             j_upper = Ny - j - 1
             j_upper_old = Ny_old - j - 1
 
-            use_old = False
-            if (not full) and (i < half_Nx_old) and (j < half_Ny_old):
-                if conc_0_fft_old[j, i, k] != 0:
-                    use_old = True
-
-            if use_old:
-                conc_0_fft[j, i, k] = conc_0_fft_old[j, i, k]
-                conc_z_fft[j, i, :, k] = conc_z_fft_old[j, i, :, k]
-                unconv[j, i, k] = unconv_old[j, i, k]
-                if j_upper != j:
-                    conc_0_fft[j_upper, i, k] = conc_0_fft_old[j_upper_old, i, k]
-                    conc_z_fft[j_upper, i, :, k] = conc_z_fft_old[j_upper_old, i, :, k]
-                    unconv[j_upper, i, k] = unconv_old[j_upper_old, i, k]
-            else:
-                c0, cz, klo, kup = ade_mode_solve_grain_from(
-                    k, kx[i], ky[j], fxy_f[j, i, k], cheby, params, velocities,
-                    _start_level(lev_lo, j, i, k, Ny), _start_level(lev_up, j, i, k, Ny),
-                )
-                conc_0_fft[j, i, k] = c0
-                conc_z_fft[j, i, :, k] = cz
-                unconv[j, i, k] = (klo >= nlev) or (kup >= nlev)
-                if j_upper != j:
+            # each row is copied when the old solution solved and kept that
+            # mode (its rows j and Ny_old - 1 - j hold the same ky as here);
+            # after a domain doubling only one row of a pair may have one
+            for side in range(2):
+                if side == 0:
+                    r, r_old = j, j
+                elif j_upper != j:
+                    r, r_old = j_upper, j_upper_old
+                else:
+                    continue
+                use_old = False
+                if (not full) and (i < half_Nx_old) and (j < half_Ny_old):
+                    if conc_0_fft_old[r_old, i, k] != 0:
+                        use_old = True
+                if use_old:
+                    conc_0_fft[r, i, k] = conc_0_fft_old[r_old, i, k]
+                    conc_z_fft[r, i, :, k] = conc_z_fft_old[r_old, i, :, k]
+                    unconv[r, i, k] = unconv_old[r_old, i, k]
+                else:
                     c0, cz, klo, kup = ade_mode_solve_grain_from(
-                        k, kx[i], ky[j_upper], fxy_f[j_upper, i, k], cheby, params, velocities,
-                        _start_level(lev_lo, j_upper, i, k, Ny), _start_level(lev_up, j_upper, i, k, Ny),
+                        k, kx[i], ky[r], fxy_f[r, i, k], cheby, params, velocities,
+                        _start_level(lev_lo, r, i, k, Ny), _start_level(lev_up, r, i, k, Ny),
                     )
-                    conc_0_fft[j_upper, i, k] = c0
-                    conc_z_fft[j_upper, i, :, k] = cz
-                    unconv[j_upper, i, k] = (klo >= nlev) or (kup >= nlev)
+                    conc_0_fft[r, i, k] = c0
+                    conc_z_fft[r, i, :, k] = cz
+                    unconv[r, i, k] = (klo >= nlev) or (kup >= nlev)
         _shell_update(conc_0_fft, s, capX, capY, smax, active, run, tol, window, Nx, Ny)
 
     return conc_0_fft, conc_z_fft, unconv

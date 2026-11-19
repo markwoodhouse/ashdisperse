@@ -1209,6 +1209,46 @@ def test_resolve_load_limit_and_wrap_around_warn(met):
         ad.resolve_load(_params(), met, 0.0)
 
 
+def test_refine_onto_doubled_domain(met):
+    # a refine onto a class's doubled domain (grain_dom_log2, with its grid
+    # doubled too) reuses its modes and equals a fresh solve there; the
+    # other class keeps its modes
+    set_num_threads(2)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ad.GrainResolutionWarning)
+        coarse = ad.solve(_params(Nx_log2=5, Ny_log2=5, fft_tol=1e-10), met)
+        q = _params(Nx_log2=6, Ny_log2=6, fft_tol=1e-10, grain_N_log2=[6, 5])
+        q.solver.set_grain_dom_log2(np.array([1, 0], dtype=np.int64))
+        r = ad.refine(q, met, coarse)
+        fresh = ad.solve(q, met)
+    assert r.params.model.Lx[0] == 2 * coarse.params.model.Lx[0]
+    assert r.params.model.Lx[1] == coarse.params.model.Lx[1]
+    assert np.abs(r.C0_FT - fresh.C0_FT).max() <= 1e-13 * np.abs(fresh.C0_FT).max()
+    assert np.abs(r.Cz_FT - fresh.Cz_FT).max() <= 1e-13 * np.abs(fresh.Cz_FT).max()
+    # the copied modes: (2i, 2j) of the new grid, 1/4 (-1)^(i+j) of the old
+    assert r.C0_FT[2, 4, 0] == 0.25 * (-1) ** 3 * coarse.C0_FT[1, 2, 0]
+    assert r.C0_FT[64 - 2, 2, 0] == 0.25 * (-1) ** 2 * coarse.C0_FT[32 - 1, 1, 0]
+    # the mass on the larger domain is the same
+    def mass(res):
+        m = res.params.model
+        return res.SettlingFlux[:, :, 0].mean() * 4 * m.xScale[0] * m.Lx[0] * m.yScale[0] * m.Ly[0]
+    assert mass(r) == pytest.approx(mass(coarse), rel=1e-6)
+
+
+def test_resolve_load_doubles_a_small_domain(met):
+    # a domain of 0.3 dispersal distances: the deposit reaches its edge, and
+    # resolve_load doubles the domain (and grid) of the classes concerned
+    # until it no longer does
+    set_num_threads(2)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ad.WrapAroundWarning)
+        r, info = ad.resolve_load(_params(Nx_log2=5, Ny_log2=5, domX=0.3, domY=0.3), met, 10.0,
+                                  error=1.0, max_N_log2=8, verbose=False)
+    assert not info.wraps and info.grain_dom_log2.max() >= 1
+    assert info.edge_load.sum() <= 1.0
+    assert list(r.params.solver.grain_dom_log2) == list(info.grain_dom_log2)
+
+
 def test_update_parameters_old_met_argument(met):
     # update_parameters(params, Met, ...) (the old form) warns and ignores
     # the met data; other settings are by keyword only

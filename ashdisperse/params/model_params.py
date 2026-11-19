@@ -84,8 +84,9 @@ class ModelParameters:
             self.Velocity_ratio[j] = met_params.U_scale / SettlingScale
             self.xScale[j] = xScale[j]
             self.yScale[j] = yScale[j]
-            self.Lx[j] = ceil(3 * source_params.radius / xScale[j]) * solver_params.domX
-            self.Ly[j] = ceil(3 * source_params.radius / yScale[j]) * solver_params.domY
+            dom = solver_params.grain_dom_factor(j)
+            self.Lx[j] = ceil(3 * source_params.radius / xScale[j]) * solver_params.domX * dom
+            self.Ly[j] = ceil(3 * source_params.radius / yScale[j]) * solver_params.domY * dom
             self.cScale[j] = grain_params.proportion[j] * source_params.MER / source_params.radius**2 / SettlingScale
             self.QScale[j] = grain_params.proportion[j] * source_params.MER
             self.sigma_hat[j] = sigma_hat

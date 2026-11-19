@@ -14,6 +14,18 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- `resolve_load` doubles the domain of a grain class whose deposit reaches
+  the edge of its periodic domain (the load there above the class's
+  estimated load error, the edge loads summing to more than `error`), with
+  its grid, so that its resolution is kept.  The solved modes are reused: a
+  mode depends only on its physical wavenumber, so mode (i, j) becomes
+  (2i, 2j), its coefficient times (-1)^(i+j)/4.  With an area of interest a
+  domain is not doubled once both half-widths reach 1.5 `interest_radius`.
+  Before, such a deposit was cut at the domain edge and wrapped around (on
+  the Sunda ensembles, 15-30% of the VEI 4-5 members).  New
+  `[solver] grain_dom_log2` (per class), `LoadResolution.grain_dom_log2`.
+  The Fortran code does the same; its source ensembles (shared domains) do
+  not double.
 - `met.GFSArchive` and `set_met(source="gfs-archive")` (`-m gfs-archive` on
   the command line, choice 4 of the prompts): GFS forecasts from NOAA's
   archive on AWS (`noaa-gfs-bdp-pds`, 2021 onwards).  Only the isobaric

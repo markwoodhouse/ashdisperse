@@ -77,6 +77,7 @@ area of interest (`interest_radius`).
 | `domX`, `domY` | 1.5 | half-widths of each class's periodic domain, in units of its dispersal distance |
 | `Nx_log2`, `Ny_log2` | 8 | Fourier modes in x and y: 2^N (`resolve_load` starts here) |
 | `grain_N_log2` | `[]` | optional per-class resolution (log2), instead of `Nx_log2`, `Ny_log2` |
+| `grain_dom_log2` | `[]` | optional per-class domain doublings: a class's domain is 2^n times the one `domX`, `domY` give (`resolve_load` sets it) |
 | `minN_log2`, `maxN_log2` | 4, 8 | the vertical Chebyshev ladder: 2^min to 2^max points per element |
 | `epsilon` | 1e-8 | tolerance of the vertical series (relative) |
 | `fft_tol` | 1e-10 | Fourier truncation: a class stops after `fft_window` shells of modes below `fft_tol` of its largest |
