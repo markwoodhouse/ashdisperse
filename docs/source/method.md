@@ -132,6 +132,14 @@ times the radius, found from its advected settling trajectory. The deposit
 then holds exactly the mass emitted below the cut, and the printout gives
 the fraction dropped.
 
+`[solver] interest_extent = [xmin, xmax, ymin, ymax]` (m from the vent) makes
+the area of interest a box instead, such as the extent of the rasters
+that will be made from the result. The emission is then cut where the ash
+lands outside the box padded on every side by half the distance of its
+furthest corner from the vent (the margin a disc of that radius would
+have), and `resolve_load` resolves the contour inside the box only. The
+rasters' extent defaults to the box.
+
 Fine classes, whose domains would otherwise span thousands of km, then
 need far coarser grids. On Hekla (contour 0.1 kg/m², `contour_tol`
 250 m, Python, 8 threads), `resolve_load` took 42 s with a 300 km radius,

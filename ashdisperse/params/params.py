@@ -141,6 +141,7 @@ def copy_parameters(A):
         Ny_log2=A.solver.Ny_log2,
     )
     new_A.solver.set_grain_N_log2(np.array(A.solver.grain_N_log2, dtype=np.int64))
+    new_A.solver.set_interest_extent(np.array(A.solver.interest_extent, dtype=np.float64))
     new_A.solver.emission_breakpoints = A.solver.emission_breakpoints
     new_A.physical = PhysicalParameters(
         A.physical.Kappa_h, A.physical.Kappa_v, A.physical.g, A.physical.mu
@@ -212,6 +213,7 @@ def update_parameters(
     met_fit_tol=None,
     fft_window=None,
     interest_radius=None,
+    interest_extent=None,
     Kappa_v_z=None,
     Kappa_v_model=None,
     blh=None,
@@ -259,6 +261,8 @@ def update_parameters(
         A.solver.fft_window = int(fft_window)
     if interest_radius is not None:
         A.solver.interest_radius = float(interest_radius)
+    if interest_extent is not None:
+        A.solver.set_interest_extent(np.array(interest_extent, dtype=np.float64).ravel())
     if Kappa_v_z is not None and Kappa_v is None:
         raise ValueError("Kappa_v_z needs Kappa_v (the values at those heights)")
     if Kappa_v_model is not None:
@@ -512,6 +516,9 @@ def solver_from_dict(d: dict) -> SolverParameters:
     met_elements, h_refine, h_refine_N_log2) are ignored."""
     solver = SolverParameters(**_given(d, _SOLVER_KEYS))
 
+    ie = d.get("interest_extent", [])
+    if len(ie) > 0:
+        solver.set_interest_extent(np.array(ie, dtype=np.float64))
     gn = d.get("grain_N_log2", [])
     if len(gn) > 0:
         solver.set_grain_N_log2(np.array(gn, dtype=np.int64))

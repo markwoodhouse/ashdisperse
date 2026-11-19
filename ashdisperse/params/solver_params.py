@@ -25,6 +25,7 @@ solver_spec["emission_breakpoints"] = boolean  # element boundaries at emission 
 solver_spec["met_fit_tol"] = float64  # largest error of the met profiles fitted on an element
 solver_spec["element_min_N_log2"] = int64  # lower elements' ladder start (log2 N); 0 = by epsilon
 solver_spec["interest_radius"] = float64  # radius (m) of the area of interest around the vent; 0 = none
+solver_spec["interest_extent"] = float64[::1]  # box [xmin, xmax, ymin, ymax] (m from the vent) of the area of interest; empty = none
 solver_spec["grain_N_log2"] = int64[::1]  # optional per-grain horizontal resolution (log2); empty = global
 
 
@@ -131,6 +132,15 @@ class SolverParameters:
         # grains, most of whose mass travels far, then need far smaller
         # domains and grids.
         self.interest_radius = np.float64(interest_radius)
+        # The area of interest as a box, [xmin, xmax, ymin, ymax] (m from the
+        # vent; empty: none, the default), e.g. the extent of the rasters
+        # made from the result.  When set it replaces interest_radius: each
+        # grain class's emission is cut at the height above which its ash
+        # lands outside the box padded on every side by (INTEREST_MARGIN - 1)
+        # times the distance of the box's furthest corner from the vent, and
+        # resolve_load resolves the contour inside the box only.  Set with
+        # set_interest_extent().
+        self.interest_extent = np.zeros(0, dtype=np.float64)
         # Optional per-grain horizontal resolution, log2 of the number of
         # Fourier modes in each direction (empty: every grain uses
         # Nx_log2/Ny_log2).  Set with set_grain_N_log2().  A grain with
@@ -138,6 +148,16 @@ class SolverParameters:
         # global grid this is exactly its 2^n solution interpolated by
         # zero-padding, so results combine as before.
         self.grain_N_log2 = np.zeros(0, dtype=np.int64)
+
+    def set_interest_extent(self, extent):
+        """Set the area of interest's box from a float64 array [xmin, xmax,
+        ymin, ymax] (m from the vent); an empty array: none."""
+        self.interest_extent = extent.copy()
+
+    def has_interest_area(self):
+        """Whether an area of interest is set (interest_extent or
+        interest_radius)."""
+        return self.interest_extent.size == 4 or self.interest_radius > 0
 
     def set_grain_N_log2(self, n_log2):
         """Set per-grain resolutions from an int64 array of log2 sizes, one
@@ -211,6 +231,11 @@ class SolverParameters:
             raise ValueError("In SolverParameters, must have z_top>0")
         if self.interest_radius < 0:
             raise ValueError("In SolverParameters, must have interest_radius >= 0 (0: none)")
+        if self.interest_extent.size != 0:
+            e = self.interest_extent
+            if e.size != 4 or not (e[0] < e[1] and e[2] < e[3]):
+                raise ValueError("In SolverParameters, interest_extent must be [xmin, xmax, ymin, ymax] "
+                                 "with xmin < xmax and ymin < ymax")
         if self.element_min_N_log2 != 0 and self.element_min_N_log2 < 4:
             raise ValueError("In SolverParameters, must have element_min_N_log2 = 0 (automatic) or >= 4")
         # if self.fft_tol < 10 * self.meps:
@@ -269,7 +294,9 @@ class SolverParameters:
         print("  Met profile fit tolerance on the lower domain, met_fit_tol = ", self.met_fit_tol)
         print("  Lower elements start at N = ", 2**self.element_floor_log2(),
               " (element_min_N_log2 = ", self.element_min_N_log2, ", 0 = by epsilon)")
-        if self.interest_radius > 0:
+        if self.interest_extent.size == 4:
+            print("  Area of interest: box (m from the vent), interest_extent = ", self.interest_extent)
+        elif self.interest_radius > 0:
             print("  Area of interest: radius (m), interest_radius = ", self.interest_radius)
         if self.grain_N_log2.size > 0:
             print("  Per-grain resolution (log2), grain_N_log2 = ", self.grain_N_log2)
@@ -301,6 +328,7 @@ def _solver_dict(p):
         'grain_N_log2': [int(n) for n in p.grain_N_log2],
         'element_min_N_log2': int(p.element_min_N_log2),
         'interest_radius': float(p.interest_radius),
+        'interest_extent': [float(e) for e in p.interest_extent],
     }
 
 def _solver_params_equal(p1: SolverParameters, p2: SolverParameters) -> bool:
@@ -323,6 +351,7 @@ def _solver_params_equal(p1: SolverParameters, p2: SolverParameters) -> bool:
         (p1.met_fit_tol == p2.met_fit_tol) and
         (p1.element_min_N_log2 == p2.element_min_N_log2) and
         (p1.interest_radius == p2.interest_radius) and
+        (list(p1.interest_extent) == list(p2.interest_extent)) and
         (list(p1.grain_N_log2) == list(p2.grain_N_log2))
     )
     return test

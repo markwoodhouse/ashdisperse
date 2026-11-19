@@ -526,6 +526,54 @@ def test_interest_radius_cuts_distal_emission(met, tmp_path, profile):
     assert full.params.model.emission_cut.size == 0
 
 
+def test_interest_extent_cuts_distal_emission(met, tmp_path):
+    # the area of interest as a box: a class's emission is cut at the height
+    # above which its ash lands outside the box padded by (INTEREST_MARGIN -
+    # 1) times its furthest corner; the deposit holds the mass emitted below
+    # the cut; resolve_load and raster default to the box
+    from ashdisperse.interface import (INTEREST_MARGIN, distal_fraction, emission_cuts, interest_region,
+                                       set_met_parameters, set_model_parameters)
+    from ashdisperse.interface.interface import _settling_trajectory
+    set_num_threads(2)
+    box = [-35e3, 35e3, -35e3, 35e3]
+    q = _params(Nx_log2=4, Ny_log2=4)
+    q.solver.set_interest_extent(np.array(box))
+    r = ad.solve(q, met)
+    H = q.source.PlumeHeight
+    cut = r.params.model.emission_cut
+    assert cut[0] == H and 0.0 < cut[1] < H          # the 1 mm class lands inside, 100 um does not
+    assert list(cut) == list(emission_cuts(set_model_parameters(set_met_parameters(q, met), met), met))
+    f = distal_fraction(r.params, 1, cut[1])
+    assert np.allclose(_mass_ratio(r), [1.0, 1.0 - f], rtol=0, atol=_MASS_TOL)
+    # ash released just below the cut lands inside the padded box, just above it outside
+    outside, _ = interest_region(q.solver)
+    m = (INTEREST_MARGIN - 1.0) * np.hypot(35e3, 35e3)
+    assert outside(np.array([35e3 + m + 1.0]), np.array([0.0]))[0] and not outside(np.array([35e3 + m - 1.0]), np.array([0.0]))[0]
+    x, y, z, _ = _settling_trajectory(set_met_parameters(q, met), met, 1, H)
+    k = int(np.argmin(np.abs(z - cut[1])))
+    assert not outside(x[-1] - x[k], y[-1] - y[k]) and outside(x[-1] - x[k - 1], y[-1] - y[k - 1])
+    # resolve_load counts the contour inside the box; the raster's default extent is the box
+    from ashdisperse.load_resolution import _ContourGrid
+    rr, info = ad.resolve_load(q, met, 1.0, max_N_log2=7, verbose=False)
+    grid = _ContourGrid(rr, 1.0, box)
+    on, _, _ = grid.contour(rr)
+    X, Y = np.meshgrid(grid.xs, grid.ys)
+    assert np.abs(X[on]).max() <= 35e3 and np.abs(Y[on]).max() <= 35e3
+    ras = ad.raster(rr, resolution=5000.0)
+    assert float(ras.x.min()) == -35e3 and float(ras.x.max()) == 35e3
+    assert list(ras.attrs["interest_extent"]) == box
+    # kept by copies, results files and parameter files
+    assert list(ad.params.params.copy_parameters(q).solver.interest_extent) == box
+    r.to_netcdf(str(tmp_path / "r.nc"))
+    assert list(ad.load_result(str(tmp_path / "r.nc")).params.solver.interest_extent) == box
+    ad.save_parameters(q, str(tmp_path / "p.toml"))
+    assert list(ad.load_parameters(str(tmp_path / "p.toml")).solver.interest_extent) == box
+    bad = _params()
+    bad.solver.set_interest_extent(np.array([1.0, 0.0, -1.0, 1.0]))
+    with pytest.raises(ValueError):
+        bad.solver.validate()
+
+
 def test_mass_conserved_by_derived_results(met):
     set_num_threads(2)
     r = ad.solve(_with_emission(_params(Nx_log2=4, Ny_log2=4), lower=2000.0), met)
@@ -1169,6 +1217,45 @@ def test_resolve_load_interest_radius(met):
     L = sum(grid.fields(r, g)[0] for g in range(2))[on]
     Lf = sum(grid.fields(fine, g)[0] for g in range(2))[on]
     assert np.max(np.abs(Lf - L) / G) <= info.contour_shift
+
+
+def test_resolve_load_extent(met):
+    # with extent only the contour inside the box counts (as with
+    # interest_radius, but a box: e.g. the rasters' extent): here the 1 kg/m^2
+    # contour has a near-vent part (the 1 mm class, to about 28 km) and a
+    # distal one (100 um, beyond 50 km); a box around the vent resolves the
+    # near-vent part only, and against grids four times as fine it moves by
+    # less than the tolerance there (here 6.3 m against a predicted 5.6 m:
+    # the prediction is an estimate, not a bound)
+    from ashdisperse.load_resolution import _ContourGrid
+    set_num_threads(2)
+    box = (-40e3, 40e3, -40e3, 40e3)
+    _, full = ad.resolve_load(_params(Nx_log2=4, Ny_log2=4), met, 1.0, max_N_log2=8, verbose=False)
+    r, info = ad.resolve_load(_params(Nx_log2=4, Ny_log2=4), met, 1.0, max_N_log2=8, verbose=False,
+                              extent=box)
+    assert info.resolved and full.resolved
+    assert info.contour_size < 0.5 * full.contour_size
+    assert info.contour_tol == pytest.approx(0.005 * info.contour_size)
+    grid = _ContourGrid(r, 1.0, box)
+    on, G, _ = grid.contour(r)
+    X, Y = np.meshgrid(grid.xs, grid.ys)
+    assert on.any() and np.abs(X[on]).max() <= 40e3 and np.abs(Y[on]).max() <= 40e3
+    q = ad.params.params.copy_parameters(r.params)
+    ad.update_parameters(q, Nx_log2=int(info.grain_N_log2.max()) + 2, Ny_log2=int(info.grain_N_log2.max()) + 2,
+                         grain_N_log2=list(info.grain_N_log2 + 2))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ad.GrainResolutionWarning)
+        fine = ad.refine(q, met, r)
+    L = sum(grid.fields(r, g)[0] for g in range(2))[on]
+    Lf = sum(grid.fields(fine, g)[0] for g in range(2))[on]
+    assert np.max(np.abs(Lf - L) / G) <= info.contour_tol
+    # a box holding the whole contour: as without one
+    _, whole = ad.resolve_load(_params(Nx_log2=4, Ny_log2=4), met, 1.0, max_N_log2=8, verbose=False,
+                               extent=(-2e6, 2e6, -2e6, 2e6))
+    assert list(whole.grain_N_log2) == list(full.grain_N_log2)
+    assert whole.contour_size == pytest.approx(full.contour_size, rel=0.02)
+    with pytest.raises(ValueError):
+        ad.resolve_load(_params(), met, 1.0, extent=(1.0, 0.0, -1.0, 1.0))
 
 
 def test_resolve_load_series_derivative(met):

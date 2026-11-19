@@ -30,6 +30,11 @@ ringing from an under-resolved near-vent deposit, are the ones whose
 estimates were found too low).  The sum over the classes of the (scaled) tail estimates, a bound
 of the load error anywhere, is kept within error (default min_load / 2), so
 that no spurious contour appears away from the true one.
+
+Only the contour inside the area of interest counts: the box `extent`
+(xmin, xmax, ymin, ymax, m from the vent), by default solver.interest_extent
+(such as the extent of the rasters made from the result), else the disc of
+radius solver.interest_radius when set, else everywhere.
 """
 import warnings
 from dataclasses import dataclass
@@ -232,11 +237,13 @@ def _series(result, g, C, xs, ys, d=None):
 class _ContourGrid:
     """The common grid over the min_load contour, and each class's load,
     gradient and last three octaves of modes there (recomputed when its grid
-    changes).  With an area of interest (solver.interest_radius = R > 0)
-    only the contour within R of the vent counts: the grid is clipped to the
-    disc's box (and a margin, so that the disc does not touch its edge)."""
+    changes).  With a region of interest, the box extent = (xmin, xmax,
+    ymin, ymax) (m from the vent) or else the disc of radius
+    solver.interest_radius = R > 0, only the contour inside it counts: the
+    grid is clipped to the region's box (and a margin, so that the region
+    does not touch its edge)."""
 
-    def __init__(self, result, min_load):
+    def __init__(self, result, min_load, extent=None):
         from .core import fields as F
         q = F.quantity("ash_load")
         Ng = result.params.grains.bins
@@ -247,10 +254,18 @@ class _ContourGrid:
         w, h = box[2] - box[0], box[3] - box[1]
         pad = 0.25 * max(w, h)
         box = (box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad)
-        self.radius = float(result.params.solver.interest_radius)
-        if self.radius > 0:
+        self.extent = None if extent is None else tuple(float(e) for e in extent)
+        self.radius = 0.0 if self.extent is not None else float(result.params.solver.interest_radius)
+        region = None
+        if self.extent is not None:
+            x0, x1, y0, y1 = self.extent
+            m = 0.05 * max(x1 - x0, y1 - y0)
+            region = (x0 - m, y0 - m, x1 + m, y1 + m)
+        elif self.radius > 0:
             c = 1.05 * self.radius
-            box = (max(box[0], -c), max(box[1], -c), min(box[2], c), min(box[3], c))
+            region = (-c, -c, c, c)
+        if region is not None:
+            box = (max(box[0], region[0]), max(box[1], region[1]), min(box[2], region[2]), min(box[3], region[3]))
             self.ok = box[0] < box[2] and box[1] < box[3]
             if not self.ok:
                 return
@@ -286,7 +301,13 @@ class _ContourGrid:
         on[:, :-1] |= cx
         on[1:, :] |= cy
         on[:-1, :] |= cy
-        if self.radius > 0:
+        if self.extent is not None:
+            X, Y = np.meshgrid(self.xs, self.ys)
+            x0, x1, y0, y1 = self.extent
+            inside = (X >= x0) & (X <= x1) & (Y >= y0) & (Y <= y1)
+            on &= inside
+            above &= inside
+        elif self.radius > 0:
             disc = np.hypot(*np.meshgrid(self.xs, self.ys)) <= self.radius
             on &= disc
             above &= disc
@@ -311,7 +332,7 @@ def _memory_GB(p, N_log2):
 
 def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
                  max_memory_GB=8.0, verbose=True, contour_tol=None,
-                 contour_tol_rel=CONTOUR_TOL_REL):
+                 contour_tol_rel=CONTOUR_TOL_REL, extent=None):
     """Solve with the horizontal resolution each grain class needs for the
     min_load contour (kg/m^2) of the total ground load to be resolved: to
     move by at most contour_tol (m) from that of the exact solution, with
@@ -345,6 +366,11 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
             contour_tol_rel times the contour's size (the square root of the
             area inside it).
         contour_tol_rel: see contour_tol (default 0.005).
+        extent: (xmin, xmax, ymin, ymax), m from the vent: only the contour
+            inside this box counts (its size, tolerance and shift).  Default
+            solver.interest_extent (the area of interest's box, which also
+            cuts the emission) when set, else the disc of
+            solver.interest_radius when set, else everywhere.
 
     Returns:
         (AshDisperseResult, LoadResolution)
@@ -359,6 +385,12 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
         raise ValueError("contour_tol must be > 0")
     if contour_tol_rel <= 0:
         raise ValueError("contour_tol_rel must be > 0")
+    if extent is None and parameters.solver.interest_extent.size == 4:
+        extent = tuple(float(e) for e in parameters.solver.interest_extent)
+    if extent is not None:
+        extent = tuple(float(e) for e in extent)
+        if len(extent) != 4 or not (extent[0] < extent[1] and extent[2] < extent[3]):
+            raise ValueError("extent must be (xmin, xmax, ymin, ymax) with xmin < xmax and ymin < ymax")
 
     p = copy_parameters(parameters)
     Ng = p.grains.bins
@@ -380,7 +412,7 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
         # the estimates here replace the edge test of solve
         warnings.simplefilter("ignore", GrainResolutionWarning)
         result = solve(p, met_data)
-        grid = _ContourGrid(result, min_load)
+        grid = _ContourGrid(result, min_load, extent)
         while True:
             err, band, edge, peak = _class_estimates(result)
             shift = np.zeros(Ng)
@@ -388,11 +420,11 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
             tol = np.inf
             size = 0.0
             if not grid.ok:
-                grid = _ContourGrid(result, min_load)
+                grid = _ContourGrid(result, min_load, extent)
             if grid.ok:
                 on, G, area = grid.contour(result)
                 if on[0, :].any() or on[-1, :].any() or on[:, 0].any() or on[:, -1].any():
-                    grid = _ContourGrid(result, min_load)     # the contour has outgrown the grid
+                    grid = _ContourGrid(result, min_load, extent)     # the contour has outgrown the grid
                     prev = None
                     on, G, area = grid.contour(result)
                 size = float(np.sqrt(area))

@@ -14,6 +14,13 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- `[solver] interest_extent = [xmin, xmax, ymin, ymax]` (m from the vent): the
+  area of interest as a box, such as the extent of the rasters made from the
+  result, instead of a disc (`interest_radius`).  The emission is cut where
+  the ash lands outside the box padded by half the distance of its furthest
+  corner; `resolve_load` resolves the contour inside the box only (and takes
+  an explicit `extent=` too); rasters default to the box.  The Fortran code
+  does the same.
 - `met.GFSArchive` and `set_met(source="gfs-archive")` (`-m gfs-archive` on
   the command line, choice 4 of the prompts): GFS forecasts from NOAA's
   archive on AWS (`noaa-gfs-bdp-pds`, 2021 onwards).  Only the isobaric

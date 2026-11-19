@@ -777,20 +777,36 @@ def advected_settling_trajectories(params, met, tops=None) -> list[dict[str, np.
     return trajectories
 
 
+def interest_region(solver):
+    """Where the modelled ash may land, as a function of the landing points
+    (x, y) (m from the vent) giving True outside it, and a description: the
+    area of interest's box (solver.interest_extent) padded on every side by
+    (INTEREST_MARGIN - 1) times the distance of its furthest corner from the
+    vent, else the disc of INTEREST_MARGIN times solver.interest_radius."""
+    if solver.interest_extent.size == 4:
+        x0, x1, y0, y1 = (float(e) for e in solver.interest_extent)
+        far = max(np.hypot(x, y) for x in (x0, x1) for y in (y0, y1))
+        m = (INTEREST_MARGIN - 1.0) * far
+        return ((lambda x, y: (x < x0 - m) | (x > x1 + m) | (y < y0 - m) | (y > y1 + m)),
+                f"outside the area of interest's box padded by {m/1e3:.0f} km")
+    reach = INTEREST_MARGIN * solver.interest_radius
+    return ((lambda x, y: np.hypot(x, y) > reach),
+            f"beyond {reach/1e3:.0f} km ({INTEREST_MARGIN:g} x interest_radius)")
+
+
 def emission_cuts(params, met) -> np.typing.NDArray:
     """Per grain class, the height (m) above which its emission is cut for
-    the area of interest (solver.interest_radius > 0): the highest release
-    height at and below which all of its ash lands within INTEREST_MARGIN
-    times the radius of the vent (its advected settling trajectory; ash
-    released at z lands displaced by the trajectory's travel from z to the
-    ground).  The plume top where all of it does."""
+    the area of interest (solver.interest_extent or interest_radius): the
+    highest release height at and below which all of its ash lands inside
+    interest_region (its advected settling trajectory; ash released at z
+    lands displaced by the trajectory's travel from z to the ground).  The
+    plume top where all of it does."""
     H = params.source.PlumeHeight
-    reach = INTEREST_MARGIN * params.solver.interest_radius
+    outside, _ = interest_region(params.solver)
     cuts = np.full(params.grains.bins, H)
     for j in range(params.grains.bins):
         x, y, z, _ = _settling_trajectory(params, met, j, H)
-        land = np.hypot(x[-1] - x, y[-1] - y)[::-1]       # releases from the ground up
-        far = land > reach
+        far = outside(x[-1] - x, y[-1] - y)[::-1]       # releases from the ground up
         if far.any():
             k = int(np.argmax(far))
             cuts[j] = z[::-1][k - 1] if k > 0 else 0.0
@@ -836,7 +852,7 @@ def set_model_parameters(params, met, square=False):
     yScale = np.zeros((params.grains.bins))
     cuts = None
     tops = None
-    if params.solver.interest_radius > 0:
+    if params.solver.has_interest_area():
         # the domains are sized from the top of each class's (cut) emission
         cuts = emission_cuts(params, met)
         tops = [max(min(params.emission.upper[j], cuts[j]), params.emission.lower[j])
@@ -862,13 +878,12 @@ def set_model_parameters(params, met, square=False):
     )
     if cuts is not None:
         params.model.set_emission_cut(np.asarray(cuts, dtype=np.float64))
-        R = params.solver.interest_radius
+        _, where = interest_region(params.solver)
         for j in range(params.grains.bins):
             f = distal_fraction(params, j, cuts[j])
             if f > 0.0:
                 print_text(f"Grain class {j}: emission above {cuts[j]/1e3:.2f} km ({100*f:.3g}% of its mass) "
-                           f"lands beyond {INTEREST_MARGIN*R/1e3:.0f} km ({INTEREST_MARGIN:g} x interest_radius) "
-                           f"and is not modelled")
+                           f"lands {where} and is not modelled")
 
     return params
 

@@ -20,7 +20,8 @@ The file (NetCDF4) holds::
     ash_load(member, y, x)     kg/m^2
 
 and the global attributes description, version, source_name, latitude,
-longitude, utmcode, PlumeHeight, interest_radius and resolution.  For example::
+longitude, utmcode, PlumeHeight, interest_radius, interest_extent (when set)
+and resolution.  For example::
 
     import ashdisperse as ad
     ras = ad.raster([result], resolution=500.0)       # or a list of members
@@ -72,10 +73,14 @@ def raster_axes(box, resolution: float) -> tuple[np.ndarray, np.ndarray]:
 
 def raster_box(results: Sequence, min_load: float | None = None) -> list[float] | None:
     """The default raster extent [xmin, xmax, ymin, ymax] (m from the vent):
-    the box of the area of interest ([solver] interest_radius) when it is
-    set; otherwise the box where any member's load of any class, on its own
+    the area of interest's box ([solver] interest_extent), or the box of
+    its disc ([solver] interest_radius), when set; otherwise the box where
+    any member's load of any class, on its own
     grid, is at least min_load / bins, padded by BOX_PAD of its larger side.
     None when there is neither.  As the Fortran raster_box."""
+    e = results[0].params.solver.interest_extent
+    if e.size == 4:
+        return [float(v) for v in e]
     R = float(results[0].params.solver.interest_radius)
     if R > 0:
         return [-R, R, -R, R]
@@ -133,7 +138,7 @@ def raster(results, resolution: float = 1000.0, extent=None, min_load: float | N
         extent = raster_box(results, min_load)
         if extent is None:
             raise ValueError("raster: give extent = [xmin, xmax, ymin, ymax] (m from the vent), "
-                             "or set [solver] interest_radius or min_load")
+                             "or set [solver] interest_extent, interest_radius or min_load")
     elif len(extent) != 4:
         raise ValueError("raster: extent must be [xmin, xmax, ymin, ymax] (m)")
     xs, ys = raster_axes(extent, resolution)
@@ -166,6 +171,8 @@ def raster(results, resolution: float = 1000.0, extent=None, min_load: float | N
             interest_radius=float(p.solver.interest_radius),
         ),
     )
+    if p.solver.interest_extent.size == 4:
+        ds.attrs["interest_extent"] = [float(e) for e in p.solver.interest_extent]
     if xs.size > 1:
         ds.attrs["resolution"] = float(xs[1] - xs[0])
     return ds
