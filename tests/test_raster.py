@@ -85,8 +85,8 @@ def test_write_and_load_raster(result, doubled, tmp_path):
     assert np.allclose(ds.ash_load.values[1], 2.0 * ds.ash_load.values[0], rtol=1e-13, atol=0)
     assert ds.MER.values[1] == 2.0 * ds.MER.values[0]
     Ng = result.grain_classes
-    assert ds.emission_cut.shape == (2, Ng)
-    assert np.all(ds.emission_cut.values == result.params.source.PlumeHeight)
+    assert ds.cut_fraction.shape == (2, Ng)
+    assert np.all(ds.cut_fraction.values == 0.0)
     assert ds.attrs["resolution"] == 2500.0
     f = ad.write_raster(tmp_path / "ras.nc", ds)
     back = ad.load_raster(f)
@@ -125,14 +125,32 @@ def test_combine_rasters(result, doubled, tmp_path):
     f1 = ad.write_raster(tmp_path / "r1.nc", ad.raster(result, **ext))
     comb = ad.combine_rasters([f1, ad.raster(doubled, **ext)])
     assert comb.member.values.tolist() == [1, 2]
-    for v in ("ash_load", "MER", "duration", "emission_cut", "diameter"):
+    for v in ("ash_load", "MER", "duration", "cut_fraction", "diameter"):
         assert np.array_equal(comb[v].values, both[v].values), v
+    # a raster without cut_fraction (a Fortran one with emission_cut): left out
+    old = ad.raster(doubled, **ext).rename(cut_fraction="emission_cut")
+    mixed = ad.combine_rasters([f1, old])
+    assert "cut_fraction" not in mixed and "emission_cut" not in mixed
+    assert np.array_equal(mixed.ash_load.values, both.ash_load.values)
     assert comb.attrs["source_name"] == both.attrs["source_name"]
     assert np.array_equal(ad.exceedance(comb, [1e-3]).values, ad.exceedance(both, [1e-3]).values)
     again = ad.load_raster(ad.write_raster(tmp_path / "comb.nc", comb))
     assert np.array_equal(again.ash_load.values, both.ash_load.values)
     with pytest.raises(ValueError, match="other axes"):
         ad.combine_rasters([both, ad.raster(result, resolution=5000.0, extent=ext["extent"])])
+
+
+def test_raster_cut_fraction(result):
+    # the fraction of each class's mass the emission cut and gaps drop
+    p = copy_parameters(result.params)
+    H = float(p.source.PlumeHeight)
+    p.model.set_emission_cut(np.array([H, 0.6 * H]))
+    p.model.set_emission_gaps(np.array([[[0.0, 0.0]], [[0.2 * H, 0.3 * H]]]))
+    cut = ad.AshDisperseResult(p, result.C0_FT, result.Cz_FT, result.unconverged)
+    ds = ad.raster([result, cut], resolution=5000.0, extent=[-5e4, 5e4, -5e4, 5e4])
+    f = [ad.cut_fraction(p, j) for j in range(2)]
+    assert f[0] == 0.0 and 0.0 < f[1] < 1.0
+    assert np.array_equal(ds.cut_fraction.values, [[0.0, 0.0], f])
 
 
 def test_raster_needs_an_extent(result):

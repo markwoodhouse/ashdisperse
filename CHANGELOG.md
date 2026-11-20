@@ -88,6 +88,12 @@ All notable changes to this project will be documented in this file.
   (1-7 May 2024).
 
 ### Changed
+- Rasters: `cut_fraction(member, grains)`, the fraction of each class's
+  emitted mass not modelled (the area of interest's cut and gaps), replaces
+  `emission_cut(member, grains)`, which with emission bands no longer
+  showed what was dropped (a member with gaps recorded the plume top).
+  `combine_rasters` leaves out per-member variables that not all the
+  rasters have.
 - `set_met(source="gfs")` downloads with `met.GFSForecast` to a file
   (`met_filename`, default `./MetData/gfs_download.nc`), as ERA5 does, and
   extracts the profile as for any NetCDF file (with the humidity in the

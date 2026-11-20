@@ -14,9 +14,12 @@ The file (NetCDF4) holds::
     member(member)             1 .. M
     diameter(grains)           m
     MER(member), duration(member)
-    emission_cut(member, grains)   m: height above which each class's
-                               emission is not modelled (the area of
-                               interest; PlumeHeight when none)
+    cut_fraction(member, grains)   the fraction of each class's emitted
+                               mass that is not modelled (its ash lands
+                               outside the area of interest; 0 when none:
+                               interest.cut_fraction; Fortran files have
+                               emission_cut instead, the top of the
+                               modelled emission)
     ash_load(member, y, x)     kg/m^2
 
 and the global attributes description, version, source_name, latitude,
@@ -38,6 +41,7 @@ import numpy as np
 import xarray as xa
 
 from .core import fields as _fields
+from .interest import cut_fraction
 from .version import __version__
 
 #: the box of the min_load contours is padded by this fraction of its
@@ -106,12 +110,9 @@ def raster_box(results: Sequence, min_load: float | None = None) -> list[float] 
     return [float(box[0] - pad), float(box[1] + pad), float(box[2] - pad), float(box[3] + pad)]
 
 
-def _emission_cut(result) -> np.ndarray:
+def _cut_fractions(result) -> np.ndarray:
     p = result.params
-    cut = np.asarray(p.model.emission_cut, dtype=np.float64).ravel()
-    if cut.size != p.grains.bins:
-        cut = np.full(p.grains.bins, float(p.source.PlumeHeight))
-    return cut
+    return np.array([cut_fraction(p, j) for j in range(p.grains.bins)])
 
 
 def raster(results, resolution: float = 1000.0, extent=None, min_load: float | None = None) -> xa.Dataset:
@@ -150,9 +151,9 @@ def raster(results, resolution: float = 1000.0, extent=None, min_load: float | N
             diameter=("grains", np.asarray(p.grains.diameter, dtype=np.float64), dict(units="m")),
             MER=("member", np.array([float(r.params.source.MER) for r in results]), dict(units="kg/s")),
             duration=("member", np.array([float(r.params.source.duration) for r in results]), dict(units="s")),
-            emission_cut=(("member", "grains"), np.stack([_emission_cut(r) for r in results]), dict(
-                units="m", long_name="height above which each grain class's emission is not "
-                                     "modelled (area of interest)")),
+            cut_fraction=(("member", "grains"), np.stack([_cut_fractions(r) for r in results]), dict(
+                units="1", long_name="fraction of each grain class's emitted mass not modelled "
+                                     "(its ash lands outside the area of interest)")),
             ash_load=(("member", "y", "x"), load, dict(units="kg/m**2", long_name="total ash load (exact series)")),
         ),
         coords=dict(
@@ -217,7 +218,8 @@ def combine_rasters(rasters) -> xa.Dataset:
     load_raster) as one raster, renumbered 1 .. M in order: for runs made
     separately (one file per run, as the Fortran code writes on a cluster)
     that exceedance is to combine.  The rasters must share their axes, the
-    source and the grain classes."""
+    source and the grain classes.  Per-member variables that not all of
+    them have are left out."""
     sets = [load_raster(r) if isinstance(r, (str, bytes)) or hasattr(r, "__fspath__") else r
             for r in rasters]
     if not sets:
@@ -231,12 +233,12 @@ def combine_rasters(rasters) -> xa.Dataset:
         for a in ("source_name", "latitude", "longitude"):
             if ds.attrs.get(a) != ref.attrs.get(a):
                 raise ValueError(f"combine_rasters: raster {k} has another {a} than the first")
-    per_member = [v for v in ref.data_vars if "member" in ref[v].dims]
+    per_member = [v for v in ref.data_vars if "member" in ref[v].dims and all(v in ds for ds in sets)]
     out = xa.concat([ds[per_member] for ds in sets], dim="member", coords="minimal",
                     compat="override", combine_attrs="override")
     out = out.assign_coords(member=np.arange(1, out.sizes["member"] + 1, dtype=np.int32))
     for v in ref.data_vars:
-        if v not in per_member:
+        if "member" not in ref[v].dims:
             out[v] = ref[v]
     return out
 
