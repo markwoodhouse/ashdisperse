@@ -20,6 +20,26 @@ AshDisperse builds such maps in three steps:
 3. **Combine.** `ad.exceedance(raster, levels, weights=None)` gives the
    probability that the load is at least each level, on that grid.
 
+## The area of interest
+
+A hazard map covers a fixed region, so set it as the area of interest,
+`[solver] interest_extent = [xmin, xmax, ymin, ymax]` (m from the vent):
+
+- each member's emission is cut to the release heights whose ash lands in
+  the box padded by half the distance of its furthest corner, so that fine
+  grains, which mostly travel far beyond it, need far smaller domains and
+  grids;
+- `resolve_load` resolves the contour inside the box only, and domains are
+  doubled only until they hold the padded box;
+- `ad.raster` (and the Fortran `raster_output`) default to the box, so every
+  member shares one grid.
+
+Each raster records the fraction of each class's mass that is not modelled,
+`cut_fraction(member, grains)`. When the wind turns with height, ash
+released above the cut can land back inside; that emission is kept (see
+{doc}`method`). A disc, `interest_radius`, does the same around the vent.
+`examples/hekla_source_ensemble.toml` uses a box around Iceland.
+
 ## Python
 
 `examples/ensemble.py` draws the met time (from the example file) and the

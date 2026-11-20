@@ -504,6 +504,13 @@ All notable changes to this project will be documented in this file.
   lower = upper divided by zero).
 
 ### Removed
+- `clear_cache.sh`: `ashdisperse_clean` (or `python -m
+  ashdisperse.scripts.clean`) now does what it did.  It removes the
+  package's `__pycache__` folders, in a source checkout those of `tests/`
+  and the tests' numba cache, and numba's cache files in `$NUMBA_CACHE_DIR`
+  (only those).  It reports what it could not remove.
+- `REVIEW_LOG.md`, the log of the review: its changes are in this file and
+  the documentation.
 - The copy of the tutorial notebook at the top of the repository
   (`ashdisperse.ipynb`): the packaged one (`ashdisperse/notebooks/`,
   `ashdisperse_nb`) is the tutorial, now with the root copy's emission

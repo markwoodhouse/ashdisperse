@@ -3,7 +3,7 @@
 # top; k = 4, spread lower) times three eruption rates.  The scenarios share
 # the met data and grain classes, so the Fortran code solves them together
 # (each vertical factorisation once), and each resolves its own 0.1 kg/m^2
-# contour:
+# contour inside the area of interest, a box around Iceland:
 #
 #   ashdisperse hekla_source_ensemble.toml   # writes out/source_ensemble_m00[1-6].nc
 #                                            # and out/source_ensemble_load.nc
@@ -37,7 +37,10 @@ Nx_log2 = 7               # 128 x 128 Fourier modes
 Ny_log2 = 7
 epsilon = 1e-8
 fft_tol = 1e-10
-interest_radius = 300000.0   # m: ash landing beyond 1.5 x this is not modelled
+# the area of interest: a box around Iceland (m east and north of the vent).
+# Ash landing outside it, padded by half the distance of its furthest corner
+# (209 km), is not modelled; the rasters cover the box.
+interest_extent = [-240000.0, 300000.0, -80000.0, 290000.0]
 
 [physical]
 Kappa_h = 100.0           # horizontal diffusivity (m^2/s)

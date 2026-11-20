@@ -75,15 +75,18 @@ ras = ad.load_raster("load.nc")          # ash_load(member, y, x)
 
 Both codes:
 
-- read the same met profile (to 1e-16);
-- integrate the same settling trajectories for the domain sizes;
+- read the same met profile (to 1e-16) from ERA5, older ERA5, GFS forecast
+  and GFS archive files;
+- integrate the same settling trajectories for the domain sizes and the
+  area of interest's emission cuts and gaps;
 - truncate the Fourier series the same way;
 - choose the same grids in `resolve_load`.
 
 On the Hekla example (128², ε = 1e-8, each code with its own met reading),
 the Fourier coefficients agree to 6e-15 (1 mm) to 3e-13 (30 µm) of each
 class's peak. With `resolve_load`, the rasters of the total load agree to
-1e-14 of the peak.
+1e-14 of the peak. On a Merapi member with emission gaps (wind turning
+with height), the loads agree to 2e-11.
 
 ## Performance
 

@@ -11,7 +11,7 @@ directory. Outputs go to `out/`.
 | `single_case.py` | Python | one run: parameters from `hekla.toml`, met from the file, `resolve_load`, maps, GeoTIFF, result and raster files, loads at places |
 | `ensemble.py` | Python | an ensemble over met times and diffusivities, combined into exceedance probabilities (`raster`, `exceedance`) |
 | `hekla.toml` | both | the parameters; the Fortran code also reads its `[met]` and `[run]` sections: `ashdisperse hekla.toml` |
-| `hekla_source_ensemble.toml` | Fortran | six source scenarios (emission profile × eruption rate) solved together (`[[ensemble]]`), one raster with every member |
+| `hekla_source_ensemble.toml` | Fortran | six source scenarios (emission profile × eruption rate) solved together (`[[ensemble]]`), one raster with every member over the area of interest, a box around Iceland (`interest_extent`) |
 | `fortran_ensemble.sh` | Fortran + Python | an ensemble over met times run member by member (as array jobs on a cluster), combined in Python (`combine_rasters`, `exceedance`) |
 
 ## Python
@@ -31,7 +31,7 @@ Build the Fortran code (see its README), then:
 
 ```
 /path/to/ashdisperse hekla.toml --min-load 0.1      # the single case: about 1 minute
-/path/to/ashdisperse hekla_source_ensemble.toml     # six scenarios: about 6 minutes
+/path/to/ashdisperse hekla_source_ensemble.toml     # six scenarios: about 4 minutes
 ASHDISPERSE=/path/to/ashdisperse ./fortran_ensemble.sh   # 14 members: about 7 minutes
 ```
 
