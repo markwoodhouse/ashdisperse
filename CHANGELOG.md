@@ -21,6 +21,20 @@ All notable changes to this project will be documented in this file.
   corner; `resolve_load` resolves the contour inside the box only (and takes
   an explicit `extent=` too); rasters default to the box.  The Fortran code
   does the same.
+- Emission bands for the area of interest: ash released above the cut that
+  lands back inside (the wind turning with height) is kept.  Each class's
+  release heights landing outside are cut out as gaps
+  (`ModelParameters.emission_gaps`, (bins, ng, 2); emission at
+  bottom < z <= top dropped) below the top of its highest release landing
+  inside (`emission_cut`).  A band landing back inside is kept if it holds
+  at least `EMISSION_BAND_MIN` (0.1%) of its class's mass, with at most
+  `MAX_EMISSION_GAPS` (8) gaps; a warning gives the mass dropped so.
+  `emission_bands(params, met)` gives (cuts, gaps, lost) and
+  `cut_fraction(params, j)` the fraction of class j's mass not modelled.
+  Results files keep the gaps.  On a Merapi VEI 4 member (Met3160) the area
+  above 1.4 kg/m² grew from 39,300 km² (single cut) to 68,000 km².
+  Without returning ash the result is unchanged.  It replaces
+  `emission_cuts`.  The Fortran code does the same.
 - `resolve_load` doubles the domain of a grain class whose deposit reaches
   the edge of its periodic domain (the load there above the class's
   estimated load error, the edge loads summing to more than `error`), with
@@ -270,7 +284,7 @@ All notable changes to this project will be documented in this file.
   emission is cut at the height above which its ash lands beyond 1.5 x the
   radius (`INTEREST_MARGIN`; its advected settling trajectory: ash released
   at z is carried by the winds below z), the profile truncated, not
-  rescaled (`emission_cuts`, `ModelParameters.emission_cut`; the dropped
+  rescaled (`ModelParameters.emission_cut`; the dropped
   fraction, `distal_fraction`, is printed), and the class's domain is sized
   from the cut.  `resolve_load` then resolves the min_load contour within
   the radius only.  On ERA5 Hekla and Etna (contour 0.1 kg/m², from 64²,

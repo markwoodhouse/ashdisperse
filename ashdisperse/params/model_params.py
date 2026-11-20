@@ -50,8 +50,9 @@ class ModelParameters:
 
     def set_emission_cut(self, cut):
         """Set the height (m) above which each grain class's emission is
-        dropped (its ash lands outside the area of interest: interest_radius),
-        one per class; an empty array: none."""
+        dropped (its ash lands outside the area of interest: interest_extent
+        or interest_radius; see interface.emission_bands), one per class; an
+        empty array: none."""
         self.emission_cut = cut.copy()
 
     def emission_top(self, grain_i, upper):

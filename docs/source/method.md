@@ -141,6 +141,20 @@ times the radius, found from its advected settling trajectory. The deposit
 then holds exactly the mass emitted below the cut, and the printout gives
 the fraction dropped.
 
+When the wind turns with height, ash released above the cut can land back
+inside. That emission is kept in bands: the release heights landing outside
+are cut out as gaps below the top of the highest release landing inside
+(`ModelParameters.emission_cut`, `emission_gaps`). A band landing back
+inside is kept only if it holds at least 0.1% of its class's mass
+(`EMISSION_BAND_MIN`), with at most 8 gaps per class (`MAX_EMISSION_GAPS`);
+a warning gives the mass dropped so. The source is zeroed in the gaps, and
+the vertical elements break at their ends. `cut_fraction(params, j)` gives
+the fraction of class j's mass that is not modelled. On a Merapi VEI 4
+member (Met3160), where the finest class's ash released at 9-10 km lands
+outside the box, the area above 1.4 kg/m² grew from 39,300 km² with a
+single cut at 9 km to 68,000 km² with the bands. Without returning ash the
+bands are the single cut.
+
 `[solver] interest_extent = [xmin, xmax, ymin, ymax]` (m from the vent) makes
 the area of interest a box instead, such as the extent of the rasters
 that will be made from the result. The emission is then cut where the ash

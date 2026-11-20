@@ -712,10 +712,11 @@ def set_met_parameters(params_set, met_set):
     return params_set
 
 
-#: with an area of interest (solver.interest_radius), each grain class's
-#: emission is cut at the height above which its ash lands beyond this
-#: multiple of the radius (a margin for diffusion, which spreads ash from
-#: just above the cut back inside)
+#: with an area of interest, each grain class's emission is cut where its
+#: ash lands outside interest_region: beyond this multiple of
+#: solver.interest_radius, or outside solver.interest_extent padded by
+#: (this - 1) times its furthest corner (a margin for diffusion, which
+#: spreads ash from just outside back inside)
 INTEREST_MARGIN = 1.5
 
 # Emission bands (emission_bands): a band of release heights landing inside
@@ -816,56 +817,23 @@ def interest_half_widths(solver):
     return None
 
 
-def emission_cuts(params, met, returning=False):
-    """Per grain class, the height (m) above which its emission is cut for
-    the area of interest (solver.interest_extent or interest_radius): the
-    highest release height at and below which all of its ash lands inside
-    interest_region (its advected settling trajectory; ash released at z
-    lands displaced by the trajectory's travel from z to the ground).  The
-    plume top where all of it does.
-
-    With returning=True, returns (cuts, back): back[j] is the fraction of
-    class j's emitted mass released above its cut that lands back inside
-    interest_region (the landing point, as a function of the release
-    height, can leave the region and come back when the wind turns with
-    height).  The single cut drops that mass, which the model then misses
-    inside the region.  The release heights are those of the trajectory's
-    steps (10 m at most): the layer between two of them counts as landing
-    inside when the upper one does (as the Fortran emission_cuts)."""
-    H = params.source.PlumeHeight
-    outside, _ = interest_region(params.solver)
-    cuts = np.full(params.grains.bins, H)
-    back = np.zeros(params.grains.bins)
-    for j in range(params.grains.bins):
-        x, y, z, _ = _settling_trajectory(params, met, j, H)
-        far = outside(x[-1] - x, y[-1] - y)[::-1]       # releases from the ground up
-        if far.any():
-            k = int(np.argmax(far))
-            zr = z[::-1]
-            cuts[j] = zr[k - 1] if k > 0 else 0.0
-            if returning:
-                for r in range(k + 1, zr.size):
-                    if not far[r]:
-                        back[j] += (distal_fraction(params, j, zr[r - 1])
-                                    - distal_fraction(params, j, zr[r]))
-    return (cuts, back) if returning else cuts
-
-
 def emission_bands(params, met):
     """Per grain class, the release heights (m) whose ash lands inside
     interest_region, as (cuts, gaps, lost): emission above cuts[j] and in
     the bands gaps[j, i] = (bottom, top) (emission at bottom < z <= top;
     unused bands have bottom = top) is cut out, the rest modelled
-    (model.set_emission_cut, set_emission_gaps).  Unlike emission_cuts,
-    the ash released above the first height landing outside that lands
-    back inside (the wind turning with height) is kept: in each band of
+    (model.set_emission_cut, set_emission_gaps).  The ash released above
+    the first height landing outside that lands back inside (the wind
+    turning with height) is kept: in each band of
     release heights landing inside that holds at least EMISSION_BAND_MIN of
     the class's mass, at most MAX_EMISSION_GAPS gaps below the top (the
     bands with the least mass are cut out with the rest).  lost[j] is the
     fraction of class j's mass that lands inside but is cut out so.  The
     release heights are those of the trajectory's steps (10 m at most): the
     layer between two of them lands inside when the upper one does (as
-    emission_cuts and the Fortran emission_bands).  The gaps are clipped
+    the Fortran emission_bands).  Without returning ash, the cut is the
+    highest release height at and below which all of it lands inside, and
+    there are no gaps.  The gaps are clipped
     to the emission (lower to upper); gaps has shape (bins, ng, 2), ng >= 0
     the most any class needs."""
     H = params.source.PlumeHeight

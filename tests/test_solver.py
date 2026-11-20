@@ -496,7 +496,7 @@ def test_interest_radius_cuts_distal_emission(met, tmp_path, profile):
     # INTEREST_MARGIN * interest_radius: the deposit holds exactly the mass
     # emitted below the cut (the profile truncated, not rescaled), and the
     # class's domain is sized from the cut
-    from ashdisperse.interface import (INTEREST_MARGIN, distal_fraction, emission_cuts,
+    from ashdisperse.interface import (INTEREST_MARGIN, distal_fraction, emission_bands,
                                        set_met_parameters, set_model_parameters)
     set_num_threads(2)
     R = 50e3
@@ -506,7 +506,8 @@ def test_interest_radius_cuts_distal_emission(met, tmp_path, profile):
     H = q.source.PlumeHeight
     cut = r.params.model.emission_cut
     assert cut[0] == H and 0.0 < cut[1] < H          # the 1 mm class lands within reach, 100 um does not
-    assert list(cut) == list(emission_cuts(set_model_parameters(set_met_parameters(q, met), met), met))
+    cuts, gaps, _ = emission_bands(set_model_parameters(set_met_parameters(q, met), met), met)
+    assert list(cut) == list(cuts) and gaps.shape[1] == 0    # the wind does not bring ash back
     f = distal_fraction(r.params, 1, cut[1])
     assert 0.0 < f < 1.0 and distal_fraction(r.params, 0, cut[0]) == 0.0
     assert np.allclose(_mass_ratio(r), [1.0, 1.0 - f], rtol=0, atol=_MASS_TOL)
@@ -526,38 +527,11 @@ def test_interest_radius_cuts_distal_emission(met, tmp_path, profile):
     assert full.params.model.emission_cut.size == 0
 
 
-def test_emission_cut_reports_ash_landing_back_inside():
+def _turning_wind(A=20.0, Z=10e3, ws=1.0, L=10e3, **em):
     # U = A cos(pi z / Z) with a fixed settling speed ws: ash released at z
     # lands at A Z / (pi ws) sin(pi z / Z), which leaves the padded box above
-    # z1 and comes back above Z - z1.  The cut is at z1 and the mass
-    # released above Z - z1 (uniform emission over [0, Z]: z1 / Z of it)
-    # lands back inside: emission_cuts(returning=True) reports it, to the
-    # trajectory's 10 m steps.  A wind that does not turn reports none.
-    from ashdisperse.interface import INTEREST_MARGIN, emission_cuts
-    from ashdisperse.interface.interface import set_met_parameters
-    A, Z, ws, L = 20.0, 10e3, 1.0, 10e3
-    z = np.linspace(0.0, 40e3, 4001)
-    for U, turns in [(A * np.cos(np.pi * z / Z), True), (A * np.ones_like(z), False)]:
-        m = MetData()
-        m.set_zuv_data(z, U, 0.0 * z)
-        p = _params(grains=dict(settling_speed=[ws, ws]))
-        p.emission.profile[0] = p.emission.profile[1] = 1
-        p.solver.set_interest_extent(np.array([-L, L, -L, L]))
-        p = set_met_parameters(p, m)
-        cuts, back = emission_cuts(p, m, returning=True)
-        assert list(cuts) == list(emission_cuts(p, m))
-        if turns:
-            reach = L + (INTEREST_MARGIN - 1.0) * np.hypot(L, L)
-            z1 = Z * np.arcsin(reach * np.pi * ws / (A * Z)) / np.pi
-            assert np.allclose(cuts, z1, rtol=0, atol=10.0)
-            assert np.allclose(back, z1 / Z, rtol=0, atol=1.5e-3)
-        else:
-            assert 0.0 < cuts[0] < Z and np.all(back == 0.0)
-
-
-def _turning_wind(A=20.0, Z=10e3, ws=1.0, L=10e3, **em):
-    # the case of test_emission_cut_reports_ash_landing_back_inside: releases
-    # in (z1, Z - z1] land outside the padded box, the rest inside
+    # z1 and comes back above Z - z1.  Releases in (z1, Z - z1] land outside
+    # the padded box, the rest inside
     from ashdisperse.interface import INTEREST_MARGIN
     from ashdisperse.interface.interface import set_met_parameters
     z = np.linspace(0.0, 40e3, 4001)
@@ -580,7 +554,7 @@ def test_emission_bands_keep_ash_landing_back_inside(tmp_path, monkeypatch):
     # has the same domains (sized from the cut, Z).  Copies and results
     # files keep the gaps.
     import ashdisperse.interface.interface as itf
-    from ashdisperse.interface import cut_fraction, emission_bands, emission_cuts
+    from ashdisperse.interface import cut_fraction, emission_bands
     set_num_threads(2)
     p, m, z1 = _turning_wind()
     Z = p.source.PlumeHeight
@@ -589,7 +563,6 @@ def test_emission_bands_keep_ash_landing_back_inside(tmp_path, monkeypatch):
     assert np.all(cuts == Z) and np.all(lost == 0.0) and gaps.shape == (2, 1, 2)
     assert np.allclose(gaps[:, 0, 0], z1, rtol=0, atol=10.0)
     assert np.allclose(gaps[:, 0, 1], Z - z1, rtol=0, atol=10.0)
-    assert np.array_equal(emission_cuts(p, m), gaps[:, 0, 0])     # the single cut is the gap's bottom
     r = ad.solve(p, m)
     assert r.converged
     assert list(r.params.model.emission_cut) == list(cuts)
@@ -618,11 +591,12 @@ def test_emission_bands_keep_ash_landing_back_inside(tmp_path, monkeypatch):
 def test_emission_bands_drop_thin_bands():
     # a band landing back inside with less than EMISSION_BAND_MIN of the
     # mass is cut out with the rest (as by the single cut), and reported
-    # in lost; with no wind turning, emission_bands is emission_cuts
-    from ashdisperse.interface import EMISSION_BAND_MIN, emission_bands, emission_cuts
+    # in lost, the cut then at the gap's bottom (as with no band)
+    from ashdisperse.interface import EMISSION_BAND_MIN, emission_bands
     p0, m, z1 = _turning_wind()
     Z = p0.source.PlumeHeight
-    b = emission_bands(p0, m)[1][0, 0, 1]       # where the band landing back inside starts
+    gap = emission_bands(p0, m)[1][:, 0]
+    b = gap[0, 1]       # where the band landing back inside starts
     for top, kept in [(b + 50.0, True), (b + 4.0, False)]:
         p, m, _ = _turning_wind(upper=top)
         cuts, gaps, lost = emission_bands(p, m)
@@ -630,7 +604,7 @@ def test_emission_bands_drop_thin_bands():
             assert np.all(lost == 0.0) and np.all(cuts == Z) and gaps.shape[1] == 1
         else:
             assert np.all(0.0 < lost) and np.all(lost < EMISSION_BAND_MIN)
-            assert gaps.shape[1] == 0 and list(cuts) == list(emission_cuts(p, m))
+            assert gaps.shape[1] == 0 and np.array_equal(cuts, gap[:, 0])
     p, m, _ = _turning_wind(A=2.0)        # the wind cannot carry the ash outside
     cuts, gaps, lost = emission_bands(p, m)
     assert np.all(cuts == Z) and gaps.shape[1] == 0 and np.all(lost == 0.0)
@@ -641,7 +615,7 @@ def test_interest_extent_cuts_distal_emission(met, tmp_path):
     # above which its ash lands outside the box padded by (INTEREST_MARGIN -
     # 1) times its furthest corner; the deposit holds the mass emitted below
     # the cut; resolve_load and raster default to the box
-    from ashdisperse.interface import (INTEREST_MARGIN, distal_fraction, emission_cuts, interest_region,
+    from ashdisperse.interface import (INTEREST_MARGIN, distal_fraction, emission_bands, interest_region,
                                        set_met_parameters, set_model_parameters)
     from ashdisperse.interface.interface import _settling_trajectory
     set_num_threads(2)
@@ -652,7 +626,8 @@ def test_interest_extent_cuts_distal_emission(met, tmp_path):
     H = q.source.PlumeHeight
     cut = r.params.model.emission_cut
     assert cut[0] == H and 0.0 < cut[1] < H          # the 1 mm class lands inside, 100 um does not
-    assert list(cut) == list(emission_cuts(set_model_parameters(set_met_parameters(q, met), met), met))
+    cuts, gaps, _ = emission_bands(set_model_parameters(set_met_parameters(q, met), met), met)
+    assert list(cut) == list(cuts) and gaps.shape[1] == 0    # the wind does not bring ash back
     f = distal_fraction(r.params, 1, cut[1])
     assert np.allclose(_mass_ratio(r), [1.0, 1.0 - f], rtol=0, atol=_MASS_TOL)
     # ash released just below the cut lands inside the padded box, just above it outside
