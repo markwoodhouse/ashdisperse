@@ -228,6 +228,7 @@ def LowerElements(kx, ky, fxy_ij, grain_i, cheby, parameters, velocities, k_star
                                   parameters.emission.upper[grain_i],
                                   parameters.source.PlumeHeight,
                                   parameters.model.emission_top(grain_i, parameters.emission.upper[grain_i]))
+            parameters.model.mask_gaps(grain_i, parameters.source.PlumeHeight * zt, fz)
             b[0, :] = -fxy_ij * fz
             b[0, 0] = 0.0
             b[0, N - 1] = 0.0

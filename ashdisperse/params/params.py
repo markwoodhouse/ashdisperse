@@ -176,6 +176,7 @@ def copy_parameters(A):
             A.model.sigma_hat_scale,
         )
         new_A.model.set_emission_cut(np.array(A.model.emission_cut, dtype=np.float64))
+        new_A.model.set_emission_gaps(np.array(A.model.emission_gaps, dtype=np.float64))
     new_A.output = OutputParameters(A.output.start, A.output.stop, A.output.step)
     new_A.output.set_altitudes()
     return new_A

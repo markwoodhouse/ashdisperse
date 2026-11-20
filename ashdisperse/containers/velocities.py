@@ -356,7 +356,8 @@ def element_breakpoints(parameters, delta, part):
     layers of thickness eta = min(element_factor * delta,
     ELEMENT_MAX_FRACTION) at the ground and below the plume top, and, with
     solver.emission_breakpoints, element boundaries at the ends of the
-    emission profile inside the plume (element_layout).  For coarse grains
+    emission profile inside the plume and of every band of it that is cut
+    out (model.emission_ends; element_layout).  For coarse grains
     eta is small and the thin layers lie in their own elements; for fine
     grains the equal split still pays, because the dense solve cost grows as
     N^3.  The points of the profile partition part (profile_partition)
@@ -369,19 +370,18 @@ def element_breakpoints(parameters, delta, part):
     tmp = np.zeros((bins, MAX_ELEMENTS + 1), dtype=np.float64)
     c = parameters.solver.element_factor
     split = parameters.solver.element_split
-    zl = np.zeros(1, dtype=np.float64)
-    zu = np.ones(1, dtype=np.float64)
     for ig in range(bins):
         eta = min(c * delta[ig], ELEMENT_MAX_FRACTION)
         if parameters.solver.emission_breakpoints:
-            zl[0] = parameters.emission.lower[ig] / H
-            top = parameters.model.emission_top(ig, parameters.emission.upper[ig])
-            if top <= parameters.emission.lower[ig]:
-                top = parameters.emission.upper[ig]     # cut below the emission: no source at all
-            zu[0] = top / H
+            # the emitted bands: lower to the cut less the gaps (one band,
+            # lower to upper, when the cut is below the emission: no source)
+            zl, zu = parameters.model.emission_ends(ig, parameters.emission.lower[ig],
+                                                    parameters.emission.upper[ig])
+            zl = zl / H
+            zu = zu / H
         else:
-            zl[0] = 0.0
-            zu[0] = 1.0
+            zl = np.zeros(1, dtype=np.float64)
+            zu = np.ones(1, dtype=np.float64)
         b = element_layout(eta, zl, zu)
         if b.size - 1 > MAX_ELEMENTS:
             raise ValueError("too many lower-domain elements for the emission breakpoints")

@@ -23,6 +23,7 @@ model_spec["Diffusion_ratio"] = float64 # Kappa_h/Kappa_v
 model_spec["sigma_hat"] = ListType(float64)  # source radius/xyScale
 model_spec["sigma_hat_scale"] = ListType(float64)  # sigma_hat scaled to -pi->pi
 model_spec["emission_cut"] = float64[::1]  # height (m) above which each class's emission is dropped; empty = none
+model_spec["emission_gaps"] = float64[:, :, ::1]  # (class, gap, (bottom, top)) m: release bands below the cut also dropped
 
 
 @jitclass(model_spec)
@@ -45,6 +46,7 @@ class ModelParameters:
         self.sigma_hat = List.empty_list(np.float64)
         self.sigma_hat_scale = List.empty_list(np.float64)
         self.emission_cut = np.zeros(0, dtype=np.float64)
+        self.emission_gaps = np.zeros((0, 0, 2), dtype=np.float64)
 
     def set_emission_cut(self, cut):
         """Set the height (m) above which each grain class's emission is
@@ -58,6 +60,55 @@ class ModelParameters:
         if self.emission_cut.size == 0:
             return upper
         return min(upper, self.emission_cut[grain_i])
+
+    def set_emission_gaps(self, gaps):
+        """Set the release bands (m) below the cut whose emission is also
+        dropped (its ash lands outside the area of interest too, the wind
+        turning with height): gaps[j, i] = (bottom, top) of class j's band
+        i, emission at bottom < z <= top dropped; unused bands have
+        bottom = top.  An empty array: none."""
+        self.emission_gaps = gaps.copy()
+
+    def mask_gaps(self, grain_i, z, fz):
+        """Zero fz (in place) at the heights z (m) inside a gap of grain
+        class grain_i (set_emission_gaps)."""
+        if self.emission_gaps.shape[0] == 0:
+            return
+        for i in range(self.emission_gaps.shape[1]):
+            a = self.emission_gaps[grain_i, i, 0]
+            b = self.emission_gaps[grain_i, i, 1]
+            if b > a:
+                for n in range(z.size):
+                    if z[n] > a and z[n] <= b:
+                        fz[n] = 0.0
+
+    def emission_ends(self, grain_i, lower, upper):
+        """The ends (m) of grain class grain_i's modelled emission bands,
+        (bottoms, tops): from lower to the top (emission_top) less the gaps.
+        Where the top is at or below lower (no source at all) the one band
+        [lower, upper]."""
+        top = self.emission_top(grain_i, upper)
+        if top <= lower:
+            return np.array([lower]), np.array([upper])
+        ng = 0
+        if self.emission_gaps.shape[0] > 0:
+            for i in range(self.emission_gaps.shape[1]):
+                if self.emission_gaps[grain_i, i, 1] > self.emission_gaps[grain_i, i, 0]:
+                    ng += 1
+        lo = np.empty(ng + 1, dtype=np.float64)
+        hi = np.empty(ng + 1, dtype=np.float64)
+        lo[0] = lower
+        m = 0
+        if ng > 0:
+            for i in range(self.emission_gaps.shape[1]):
+                a = self.emission_gaps[grain_i, i, 0]
+                b = self.emission_gaps[grain_i, i, 1]
+                if b > a:
+                    hi[m] = a
+                    lo[m + 1] = b
+                    m += 1
+        hi[ng] = top
+        return lo, hi
 
     def from_params(
         self, params, xScale, yScale,

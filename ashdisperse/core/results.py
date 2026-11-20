@@ -596,6 +596,10 @@ class AshDisperseResult:
             )
         if "emission_cut" in da.attrs:
             p.model.set_emission_cut(np.atleast_1d(np.asarray(da.emission_cut, dtype=np.float64)))
+        if "emission_gaps" in da.attrs:
+            # flattened (class, gap, (bottom, top))
+            p.model.set_emission_gaps(np.atleast_1d(np.asarray(da.emission_gaps, dtype=np.float64))
+                                      .reshape(p.grains.bins, -1, 2))
 
         C0_FT = da.C0_FT_r.values + 1j*da.C0_FT_i.values
         Cz_FT = da.Cz_FT_r.values + 1j*da.Cz_FT_i.values
@@ -768,6 +772,8 @@ class AshDisperseResult:
                 sigma_hat_scale=list(self.params.model.sigma_hat_scale),
                 **({} if self.params.model.emission_cut.size == 0 else dict(
                     emission_cut=list(self.params.model.emission_cut))),
+                **({} if self.params.model.emission_gaps.size == 0 else dict(
+                    emission_gaps=list(self.params.model.emission_gaps.ravel()))),
                 start=self.params.output.start,
                 stop=self.params.output.stop,
                 step=self.params.output.step,

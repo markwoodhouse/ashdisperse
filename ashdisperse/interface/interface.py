@@ -718,6 +718,13 @@ def set_met_parameters(params_set, met_set):
 #: just above the cut back inside)
 INTEREST_MARGIN = 1.5
 
+# Emission bands (emission_bands): a band of release heights landing inside
+# the area of interest above the first that lands outside is modelled only
+# if it holds at least EMISSION_BAND_MIN of its class's mass, and at most
+# MAX_EMISSION_GAPS bands are cut out below the top (as the Fortran code).
+EMISSION_BAND_MIN = 1e-3
+MAX_EMISSION_GAPS = 8
+
 
 @njit(cache=True)
 def _settling_trajectory(params, met, grain_i, H):
@@ -844,6 +851,87 @@ def emission_cuts(params, met, returning=False):
     return (cuts, back) if returning else cuts
 
 
+def emission_bands(params, met):
+    """Per grain class, the release heights (m) whose ash lands inside
+    interest_region, as (cuts, gaps, lost): emission above cuts[j] and in
+    the bands gaps[j, i] = (bottom, top) (emission at bottom < z <= top;
+    unused bands have bottom = top) is cut out, the rest modelled
+    (model.set_emission_cut, set_emission_gaps).  Unlike emission_cuts,
+    the ash released above the first height landing outside that lands
+    back inside (the wind turning with height) is kept: in each band of
+    release heights landing inside that holds at least EMISSION_BAND_MIN of
+    the class's mass, at most MAX_EMISSION_GAPS gaps below the top (the
+    bands with the least mass are cut out with the rest).  lost[j] is the
+    fraction of class j's mass that lands inside but is cut out so.  The
+    release heights are those of the trajectory's steps (10 m at most): the
+    layer between two of them lands inside when the upper one does (as
+    emission_cuts and the Fortran emission_bands).  The gaps are clipped
+    to the emission (lower to upper); gaps has shape (bins, ng, 2), ng >= 0
+    the most any class needs."""
+    H = params.source.PlumeHeight
+    outside, _ = interest_region(params.solver)
+    bins = params.grains.bins
+    cuts = np.full(bins, H)
+    lost = np.zeros(bins)
+    per = [[] for _ in range(bins)]
+    for j in range(bins):
+        x, y, z, _ = _settling_trajectory(params, met, j, H)
+        far = outside(x[-1] - x, y[-1] - y)[::-1]       # releases from the ground up
+        if not far.any():
+            continue
+        zr = z[::-1]
+        lo, up = params.emission.lower[j], params.emission.upper[j]
+
+        def mass(a, b):
+            return distal_fraction(params, j, a) - distal_fraction(params, j, b)
+
+        # bands of layers (zr[r-1], zr[r]] landing inside (far[r] False), from the ground up
+        bands = []
+        r = 1
+        while r < zr.size:
+            q = r
+            while q + 1 < zr.size and far[q + 1] == far[r]:
+                q += 1
+            if not far[r]:
+                bands.append([zr[r - 1], zr[q]])
+            r = q + 1
+        if not bands or bands[0][0] > zr[0]:
+            bands.insert(0, [zr[0], zr[0]])             # the first layer lands outside
+        # the bands above the first, with too little mass or the least
+        upper_bands = [b for b in bands[1:] if mass(*b) >= EMISSION_BAND_MIN]
+        while len(upper_bands) > MAX_EMISSION_GAPS:
+            upper_bands.remove(min(upper_bands, key=lambda b: mass(*b)))
+        lost[j] = sum(mass(*b) for b in bands[1:]) - sum(mass(*b) for b in upper_bands)
+        kept = [bands[0]] + upper_bands
+        cuts[j] = kept[-1][1]
+        if cuts[j] <= lo:
+            continue                                    # no source at all
+        for b0, b1 in zip(kept[:-1], kept[1:]):
+            a, b = max(b0[1], lo), min(b1[0], up)
+            if b > a:
+                per[j].append((a, b))
+    ng = max(len(g) for g in per)
+    gaps = np.zeros((bins, ng, 2))
+    for j in range(bins):
+        for i, g in enumerate(per[j]):
+            gaps[j, i] = g
+    return cuts, gaps, lost
+
+
+def cut_fraction(params, grain_i) -> float:
+    """The fraction of grain class grain_i's emitted mass the emission cut
+    and gaps (model.emission_cut, emission_gaps) drop."""
+    m = params.model
+    if m.emission_cut.size == 0:
+        return 0.0
+    f = distal_fraction(params, grain_i, m.emission_cut[grain_i])
+    if m.emission_gaps.shape[0] > 0:
+        for a, b in m.emission_gaps[grain_i]:
+            if b > a:
+                f += distal_fraction(params, grain_i, a) - distal_fraction(params, grain_i, b)
+    return f
+
+
 def distal_fraction(params, grain_i, top) -> float:
     """The fraction of grain class grain_i's emitted mass above top (m): the
     ash an emission cut drops (exact: the Suzuki profile k^2 u exp(-k u),
@@ -885,7 +973,7 @@ def set_model_parameters(params, met, square=False):
     tops = None
     if params.solver.has_interest_area():
         # the domains are sized from the top of each class's (cut) emission
-        cuts, back = emission_cuts(params, met, returning=True)
+        cuts, gaps, lost = emission_bands(params, met)
         tops = [max(min(params.emission.upper[j], cuts[j]), params.emission.lower[j])
                 for j in range(params.grains.bins)]
     dispersal_distance = estimate_dispersal_distance(params, met, tops)
@@ -909,16 +997,18 @@ def set_model_parameters(params, met, square=False):
     )
     if cuts is not None:
         params.model.set_emission_cut(np.asarray(cuts, dtype=np.float64))
+        params.model.set_emission_gaps(gaps)
         _, where = interest_region(params.solver)
         for j in range(params.grains.bins):
-            f = distal_fraction(params, j, cuts[j])
+            f = cut_fraction(params, j)
             if f > 0.0:
-                print_text(f"Grain class {j}: emission above {cuts[j]/1e3:.2f} km ({100*f:.3g}% of its mass) "
-                           f"lands {where} and is not modelled")
-            if back[j] > 0.0:
-                print_warning(f"Grain class {j}: {100*back[j]:.3g}% of its mass, released above the cut "
-                              f"at {cuts[j]/1e3:.2f} km, lands back inside (the wind turns with height), "
-                              f"but is cut with the rest and not modelled")
+                bands = ", ".join(f"{a/1e3:.2f}-{b/1e3:.2f}" for a, b in gaps[j] if b > a)
+                bands = f" and at {bands} km" if bands else ""
+                print_text(f"Grain class {j}: emission above {cuts[j]/1e3:.2f} km{bands} "
+                           f"({100*f:.3g}% of its mass) lands {where} and is not modelled")
+            if lost[j] > 0.0:
+                print_warning(f"Grain class {j}: {100*lost[j]:.3g}% of its mass lands inside, but in thin "
+                              f"bands of release heights between others landing outside, and is not modelled")
 
     return params
 
