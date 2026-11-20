@@ -155,6 +155,38 @@ outside the box, the area above 1.4 kg/m² grew from 39,300 km² with a
 single cut at 9 km to 68,000 km² with the bands. Without returning ash the
 bands are the single cut.
 
+The cut and gaps follow the advected trajectories, so diffusion could carry
+some of the dropped ash back into the box. The padding is the margin for
+that. To check a case, solve it again with no area of interest (the whole
+emission), resolving the contour inside the same box, and compare the loads
+there:
+
+```python
+import ashdisperse as ad
+
+box = list(params.solver.interest_extent)
+full = ad.copy_parameters(params)
+ad.update_parameters(full, interest_radius=0.0, interest_extent=[])
+r_box, _ = ad.resolve_load(params, met, 1.0, error=0.1)
+r_full, _ = ad.resolve_load(full, met, 1.0, error=0.1, extent=box)
+ras = ad.raster([r_box, r_full], resolution=1000.0, extent=box)
+L = ras.ash_load.values
+print(f"mass missed in the box: {100 * (1 - L[0].sum() / L[1].sum()):.3f}%, "
+      f"largest under-estimate: {(L[1] - L[0]).max():.3g} kg/m2")
+```
+
+Use a load error (`error`) well below the loads of interest, so that the
+solvers' own errors do not hide the difference. The full solve is slower for
+fine grains, whose domains are then sized from the plume top. On four Sunda
+VEI 4 members (Merapi with gaps of 9-10, 4.6-14 and 12-22 km; Suoh with 95% of
+its finest class cut and no gap; contour 1.4 kg/m², error 0.1 kg/m²), the
+bands missed at most 0.016% of the mass in the box and under-estimated the
+load by at most 0.006 kg/m². The area above 1.4 kg/m² changed by at most
+2 km², and that above 1 kg/m² by at most 0.3%. At most 0.45% of the dropped
+ash lands in the box. On the Iceland box of
+`examples/hekla_source_ensemble.toml` the snippet gives 0.004% and
+0.0016 kg/m².
+
 `[solver] interest_extent = [xmin, xmax, ymin, ymax]` (m from the vent) makes
 the area of interest a box instead, such as the extent of the rasters
 that will be made from the result. The emission is then cut where the ash

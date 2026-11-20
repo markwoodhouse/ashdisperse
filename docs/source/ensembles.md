@@ -36,8 +36,9 @@ A hazard map covers a fixed region, so set it as the area of interest,
 
 Each raster records the fraction of each class's mass that is not modelled,
 `cut_fraction(member, grains)`. When the wind turns with height, ash
-released above the cut can land back inside; that emission is kept (see
-{doc}`method`). A disc, `interest_radius`, does the same around the vent.
+released above the cut can land back inside; that emission is kept. To
+check how much ash the area of interest misses in a case, solve it again
+without one (see {doc}`method`). A disc, `interest_radius`, does the same around the vent.
 `examples/hekla_source_ensemble.toml` uses a box around Iceland.
 
 ## Python
