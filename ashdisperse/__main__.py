@@ -43,10 +43,17 @@ def _parser() -> argparse.ArgumentParser:
                         "contour's size, the square root of its area)")
     s.add_argument("--load-error", type=float, metavar="KG_M2",
                    help="bound on the load error anywhere with --min-load (default min-load/2)")
-    s.add_argument("--interest-radius", type=float, metavar="M",
-                   help="radius (m) of the area of interest around the vent: ash that lands "
-                        "beyond 1.5 times it is not modelled, so fine grains need far smaller "
-                        "domains (default: the parameter file's [solver] interest_radius, or none)")
+    a = s.add_mutually_exclusive_group()
+    a.add_argument("--interest-extent", type=float, nargs=4, metavar=("XMIN", "XMAX", "YMIN", "YMAX"),
+                   help="the area of interest as a box (m from the vent), such as the extent of "
+                        "the rasters to be made: ash that lands outside it, padded by half the "
+                        "distance of its furthest corner, is not modelled, so fine grains need far "
+                        "smaller domains (replaces the parameter file's [solver] interest_extent "
+                        "or interest_radius)")
+    a.add_argument("--interest-radius", type=float, metavar="M",
+                   help="the area of interest as a disc of this radius (m) around the vent: ash "
+                        "that lands beyond 1.5 times it is not modelled (replaces the parameter "
+                        "file's [solver] interest_extent or interest_radius)")
     s.add_argument("--threads", type=int, metavar="N", help="number of threads (default: all CPUs)")
     s.add_argument("--threading-layer", choices=("tbb", "omp", "workqueue"),
                    help="numba threading layer (default tbb, or NUMBA_THREADING_LAYER)")
@@ -98,6 +105,24 @@ def _check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
             parser.error(f"--{name.replace('_', '-')} must be > 0")
     if args.threads is not None and args.threads < 1:
         parser.error("--threads must be >= 1")
+    if args.interest_extent is not None:
+        x0, x1, y0, y1 = args.interest_extent
+        if not (x0 < x1 and y0 < y1):
+            parser.error("--interest-extent must be XMIN XMAX YMIN YMAX with XMIN < XMAX, YMIN < YMAX")
+
+
+def _set_interest_area(params, args) -> None:
+    """The area of interest from the command line, replacing the parameter
+    file's (a box there would otherwise take precedence over a radius)."""
+    from ashdisperse.params import update_parameters
+    if args.interest_extent is not None:
+        if params.solver.interest_radius > 0:
+            print("  --interest-extent replaces the parameter file's interest_radius")
+        update_parameters(params, interest_extent=args.interest_extent, interest_radius=0.0)
+    elif args.interest_radius is not None:
+        if params.solver.interest_extent.size == 4:
+            print("  --interest-radius replaces the parameter file's interest_extent")
+        update_parameters(params, interest_radius=args.interest_radius, interest_extent=[])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -125,8 +150,7 @@ def main(argv: list[str] | None = None) -> int:
     params = ad.load_parameters(args.parameters) if args.parameters is not None else ad.set_parameters()
     met = ad.set_met(params, source=args.met_source, datetime=args.met_datetime,
                      met_filename=None if args.met_file is None else str(args.met_file))
-    if args.interest_radius is not None:
-        ad.update_parameters(params, interest_radius=args.interest_radius)
+    _set_interest_area(params, args)
 
     if args.name is not None:
         stem = args.name

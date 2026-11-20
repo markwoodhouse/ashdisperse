@@ -20,9 +20,9 @@ from ashdisperse.load_resolution import (LoadResolution, ResolutionLimitWarning,
 from ashdisperse.raster import (combine_rasters, exceedance, load_raster, raster,
                                 raster_axes, raster_box, raster_load, write_raster)
 from ashdisperse.core.results import legacy_normalisation_factors
-from ashdisperse.interface import (advected_settling_trajectories,
-                                   estimate_dispersal_distance, load_inputs,
-                                   save_inputs, set_met, set_parameters)
+from ashdisperse.interface import load_inputs, save_inputs, set_met, set_parameters
+from ashdisperse.interest import (advected_settling_trajectories, cut_fraction,
+                                  emission_bands, estimate_dispersal_distance)
 from ashdisperse.met import load_met, save_met, wind_plot
 from ashdisperse.met.diffusivity import (Kappa_v_model_table,
                                         surface_layer_from_netcdf)

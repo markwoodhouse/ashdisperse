@@ -27,6 +27,9 @@ Python parameter file and command line run unchanged:
   `--contour-tol`, `--load-error`, `--interest-radius`, `--threads`, `-o`,
   `--name`, `--raster`, `--raster-resolution` and `--no-timer`.
 
+It does not have `--interest-extent` yet: set `[solver] interest_extent` in
+the parameter file.
+
 It also has its own options:
 
 - `--physical` and `--levels` write the physical fields;

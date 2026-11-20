@@ -48,6 +48,15 @@ Solving
 .. autoclass:: ashdisperse.SolverConvergenceWarning
 .. autoclass:: ashdisperse.ResolutionLimitWarning
 .. autoclass:: ashdisperse.WrapAroundWarning
+
+Area of interest
+----------------
+
+With ``[solver] interest_extent`` or ``interest_radius``, only the emission
+whose ash lands in the area of interest is modelled (``ashdisperse.interest``).
+
+.. autofunction:: ashdisperse.emission_bands
+.. autofunction:: ashdisperse.cut_fraction
 .. autofunction:: ashdisperse.estimate_dispersal_distance
 .. autofunction:: ashdisperse.advected_settling_trajectories
 

@@ -54,7 +54,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .ashdisperse import GrainResolutionWarning, refine, solve
-from .interface.interface import interest_half_widths
+from .interest import interest_half_widths
 from .params.params import copy_parameters
 
 # The shell estimate of the omitted |C0| is 0.5-1.3 times the omitted sum

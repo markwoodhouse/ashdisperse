@@ -496,8 +496,8 @@ def test_interest_radius_cuts_distal_emission(met, tmp_path, profile):
     # INTEREST_MARGIN * interest_radius: the deposit holds exactly the mass
     # emitted below the cut (the profile truncated, not rescaled), and the
     # class's domain is sized from the cut
-    from ashdisperse.interface import (INTEREST_MARGIN, distal_fraction, emission_bands,
-                                       set_met_parameters, set_model_parameters)
+    from ashdisperse.interest import INTEREST_MARGIN, distal_fraction, emission_bands
+    from ashdisperse.interface import set_met_parameters, set_model_parameters
     set_num_threads(2)
     R = 50e3
     q = _with_emission(_params(Nx_log2=4, Ny_log2=4, interest_radius=R), profile=profile)
@@ -532,8 +532,8 @@ def _turning_wind(A=20.0, Z=10e3, ws=1.0, L=10e3, **em):
     # lands at A Z / (pi ws) sin(pi z / Z), which leaves the padded box above
     # z1 and comes back above Z - z1.  Releases in (z1, Z - z1] land outside
     # the padded box, the rest inside
-    from ashdisperse.interface import INTEREST_MARGIN
-    from ashdisperse.interface.interface import set_met_parameters
+    from ashdisperse.interest import INTEREST_MARGIN
+    from ashdisperse.interface import set_met_parameters
     z = np.linspace(0.0, 40e3, 4001)
     m = MetData()
     m.set_zuv_data(z, A * np.cos(np.pi * z / Z), 0.0 * z)
@@ -554,7 +554,7 @@ def test_emission_bands_keep_ash_landing_back_inside(tmp_path, monkeypatch):
     # has the same domains (sized from the cut, Z).  Copies and results
     # files keep the gaps.
     import ashdisperse.interface.interface as itf
-    from ashdisperse.interface import cut_fraction, emission_bands
+    from ashdisperse.interest import cut_fraction, emission_bands
     set_num_threads(2)
     p, m, z1 = _turning_wind()
     Z = p.source.PlumeHeight
@@ -592,7 +592,7 @@ def test_emission_bands_drop_thin_bands():
     # a band landing back inside with less than EMISSION_BAND_MIN of the
     # mass is cut out with the rest (as by the single cut), and reported
     # in lost, the cut then at the gap's bottom (as with no band)
-    from ashdisperse.interface import EMISSION_BAND_MIN, emission_bands
+    from ashdisperse.interest import EMISSION_BAND_MIN, emission_bands
     p0, m, z1 = _turning_wind()
     Z = p0.source.PlumeHeight
     gap = emission_bands(p0, m)[1][:, 0]
@@ -615,9 +615,9 @@ def test_interest_extent_cuts_distal_emission(met, tmp_path):
     # above which its ash lands outside the box padded by (INTEREST_MARGIN -
     # 1) times its furthest corner; the deposit holds the mass emitted below
     # the cut; resolve_load and raster default to the box
-    from ashdisperse.interface import (INTEREST_MARGIN, distal_fraction, emission_bands, interest_region,
-                                       set_met_parameters, set_model_parameters)
-    from ashdisperse.interface.interface import _settling_trajectory
+    from ashdisperse.interest import (INTEREST_MARGIN, _settling_trajectory, distal_fraction,
+                                      emission_bands, interest_region)
+    from ashdisperse.interface import set_met_parameters, set_model_parameters
     set_num_threads(2)
     box = [-35e3, 35e3, -35e3, 35e3]
     q = _params(Nx_log2=4, Ny_log2=4)
@@ -1426,7 +1426,7 @@ def test_resolve_load_doubling_stops_at_the_box(met):
     # holds the padded box: each doubled class was short of it before its
     # last doubling
     from ashdisperse.core import fields as F
-    from ashdisperse.interface import interest_half_widths
+    from ashdisperse.interest import interest_half_widths
     set_num_threads(2)
     q = _params(Nx_log2=5, Ny_log2=5, domX=0.3, domY=0.3)
     q.solver.set_interest_extent(np.array([-35e3, 35e3, -35e3, 35e3]))

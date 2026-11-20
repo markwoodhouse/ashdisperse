@@ -19,6 +19,9 @@ from test_met import ERA5_HEKLA, _hekla
     (["--min-load", "0"], "--min-load must be > 0"),
     (["--interest-radius", "-1"], "--interest-radius must be > 0"),
     (["--threads", "0"], "--threads must be >= 1"),
+    (["--interest-extent", "1", "-1", "-1", "1"], "--interest-extent must be XMIN XMAX YMIN YMAX"),
+    (["--interest-extent", "-1", "1", "-1"], "expected 4 arguments"),
+    (["--interest-extent", "-1", "1", "-1", "1", "--interest-radius", "5"], "not allowed with"),
     (["-m", "era5"], "invalid choice"),
 ])
 def test_argument_errors(argv, message, capsys):
@@ -26,6 +29,23 @@ def test_argument_errors(argv, message, capsys):
         main(argv)
     assert e.value.code == 2
     assert message in capsys.readouterr().err
+
+
+def test_interest_area_replaces_the_files(capsys):
+    # the command line's area of interest replaces the parameter file's,
+    # whether a box or a disc (a box would otherwise take precedence)
+    import numpy as np
+    from ashdisperse.__main__ import _parser, _set_interest_area
+    p = _hekla()
+    ad.update_parameters(p, interest_extent=[-1e5, 1e5, -2e5, 2e5])
+    _set_interest_area(p, _parser().parse_args(["--interest-radius", "3e5"]))
+    assert p.solver.interest_radius == 3e5 and p.solver.interest_extent.size == 0
+    assert "replaces the parameter file's interest_extent" in capsys.readouterr().out
+    _set_interest_area(p, _parser().parse_args(["--interest-extent", "-1e5", "1e5", "-5e4", "2e5"]))
+    assert p.solver.interest_radius == 0 and np.array_equal(p.solver.interest_extent, [-1e5, 1e5, -5e4, 2e5])
+    assert "replaces the parameter file's interest_radius" in capsys.readouterr().out
+    _set_interest_area(p, _parser().parse_args([]))
+    assert np.array_equal(p.solver.interest_extent, [-1e5, 1e5, -5e4, 2e5])
 
 
 def test_help_prints_only_help(capsys):

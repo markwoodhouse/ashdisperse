@@ -35,6 +35,16 @@ All notable changes to this project will be documented in this file.
   above 1.4 kg/m² grew from 39,300 km² (single cut) to 68,000 km².
   Without returning ash the result is unchanged.  It replaces
   `emission_cuts`.  The Fortran code does the same.
+- `ad.emission_bands` and `ad.cut_fraction` at the top level, and the area
+  of interest's code in its own module, `ashdisperse.interest`
+  (`emission_bands`, `cut_fraction`, `distal_fraction`, `interest_region`,
+  `interest_half_widths`, `estimate_dispersal_distance`,
+  `advected_settling_trajectories` and the constants); they are no longer
+  exported by `ashdisperse.interface`.
+- Command line: `--interest-extent XMIN XMAX YMIN YMAX` (m from the vent).
+  It and `--interest-radius` replace the parameter file's area of interest,
+  box or disc; before, `--interest-radius` was silently ignored when the
+  file had `interest_extent`.
 - `resolve_load` doubles the domain of a grain class whose deposit reaches
   the edge of its periodic domain (the load there above the class's
   estimated load error, the edge loads summing to more than `error`), with
