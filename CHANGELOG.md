@@ -474,8 +474,8 @@ All notable changes to this project will be documented in this file.
   the UTM zone with ticks in km from the vent, filled contours on the
   colourbar's levels, and an optional OpenTopoMap basemap (`basemap=True`;
   a scale bar and an arrow to true north come with it).  The tutorial
-  notebooks (`ashdisperse.ipynb` and `ashdisperse/notebooks/`) and the
-  dev notebook use the new names.
+  notebook (`ashdisperse/notebooks/`) and the dev notebook use the new
+  names.
 - Parameter files need only `[source] latitude`, `longitude` and the
   `[grains]` and `[emission]` lists; every other key, and the `[solver]`,
   `[physical]` and `[output]` sections, may be left out and take the
@@ -504,6 +504,10 @@ All notable changes to this project will be documented in this file.
   lower = upper divided by zero).
 
 ### Removed
+- The copy of the tutorial notebook at the top of the repository
+  (`ashdisperse.ipynb`): the packaged one (`ashdisperse/notebooks/`,
+  `ashdisperse_nb`) is the tutorial, now with the root copy's emission
+  parameters section.
 - `interface.dispersal_distance_vs_grain_sizes` (it could not run) and
   the unused `met._near_lat_lon`, `met._interp_latlon`.
 - `ashdisperse.solver.ade_ft_system`: `solve` and `refine` share one path,
