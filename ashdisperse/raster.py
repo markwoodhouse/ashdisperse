@@ -17,9 +17,9 @@ The file (NetCDF4) holds::
     cut_fraction(member, grains)   the fraction of each class's emitted
                                mass that is not modelled (its ash lands
                                outside the area of interest; 0 when none:
-                               interest.cut_fraction; Fortran files have
-                               emission_cut instead, the top of the
-                               modelled emission)
+                               interest.cut_fraction; older files have
+                               emission_cut, the top of the modelled
+                               emission, instead)
     ash_load(member, y, x)     kg/m^2
 
 and the global attributes description, version, source_name, latitude,

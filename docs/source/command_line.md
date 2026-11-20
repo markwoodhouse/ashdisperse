@@ -24,11 +24,9 @@ The Fortran executable takes the same options wherever they apply, so a
 Python parameter file and command line run unchanged:
 
 - `-p`, `-m local|netcdf|profile`, `-f`, `-d`, `--min-load`,
-  `--contour-tol`, `--load-error`, `--interest-radius`, `--threads`, `-o`,
-  `--name`, `--raster`, `--raster-resolution` and `--no-timer`.
-
-It does not have `--interest-extent` yet: set `[solver] interest_extent` in
-the parameter file.
+  `--contour-tol`, `--load-error`, `--interest-extent`, `--interest-radius`,
+  `--threads`, `-o`, `--name`, `--raster`, `--raster-resolution` and
+  `--no-timer`.
 
 It also has its own options:
 
