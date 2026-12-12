@@ -14,7 +14,7 @@ def nice_round_up(val, mag=None):
       A number rounded.
     """
     if mag is None:
-        mag = 10**int(np.log10(val))
+        mag = 10.0**floor(np.log10(val))
     return ceil(val/mag)*mag
 
 
@@ -30,7 +30,7 @@ def nice_round_down(val, mag=None):
       A number rounded.
     """
     if mag is None:
-        mag = 10**int(np.log10(val))
+        mag = 10.0**floor(np.log10(val))
     return floor(val/mag)*mag
 
 
