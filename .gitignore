@@ -12,3 +12,6 @@ docs/build/*
 # examples: the met data are kept, the outputs are not
 !examples/data/*.nc
 examples/out/
+
+# personal development notebook (not tracked)
+ashdisperse_dev.ipynb

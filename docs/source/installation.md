@@ -24,6 +24,15 @@ makes the installation follow the clone):
 (ash) $ pip install -e "ashdisperse[test,docs]"
 ```
 
+If you will commit to the clone, set up once the filter that strips the
+notebooks' outputs (`.gitattributes`), so that running a notebook does not
+count as a change:
+
+```console
+(ash) $ pip install nbstripout
+(ash) $ cd ashdisperse && nbstripout --install
+```
+
 ## First run
 
 AshDisperse uses [Numba](https://numba.pydata.org/) to compile its solver to

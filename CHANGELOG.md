@@ -13,6 +13,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- The notebooks are committed without outputs: `.gitattributes` runs them
+  through `nbstripout` (set up once per clone: `pip install nbstripout`,
+  `nbstripout --install`), so running one does not change the clone.
+- `ashdisperse_dev.ipynb` is no longer tracked (`.gitignore`): it is a
+  working notebook.  A clone's copy is deleted by the pull that brings this
+  change, unless it has been edited; keep a copy first.
+
 ## [0.9.0] - 2026-12-12
 
 A redesign of the solver, the result and the command line, the area of
