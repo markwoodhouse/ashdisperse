@@ -13,6 +13,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-12
+
+A redesign of the solver, the result and the command line, the area of
+interest as a box with emission bands, ensembles and rasters, and the
+Fortran/GPU port's file formats.  The API changes from 0.8.0 (below).
+
 ### Added
 - `[solver] interest_extent = [xmin, xmax, ymin, ymax]` (m from the vent): the
   area of interest as a box, such as the extent of the rasters made from the
@@ -107,6 +113,12 @@ All notable changes to this project will be documented in this file.
   `datetime` (Zope's DateTime).  Optional extras `docs` and `test`.
 
 ### Fixed
+- `nice_round_up` and `nice_round_down` (and so a map's automatic `vmax`)
+  rounded values below 1 by a whole decade (0.032 up to 0.1, and down to
+  0); they keep one significant figure at every magnitude.  The other
+  fixes of the `bug-fix` branch (plots, contours, web map, GeoTIFF export,
+  UTM zone, `set_met`, command line) are covered by the code that replaced
+  it.
 - A GFS forecast file saved by `GFSForecast` could not be loaded
   (`NetcdfMet.load`, `set_met(source="local")`): its type was matched
   against "Forcast", so `MetDataset.from_file` returned None.
