@@ -13,6 +13,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- Installation (docs and README): on Apple silicon Macs, install
+  `llvm-openmp` instead of `tbb`, for numba's OpenMP threading layer (about
+  10% faster than `workqueue` on the Hekla example).
+
 ## [0.9.1] - 2026-12-13
 
 Fixes for Apple silicon Macs and for new installations, and the notebooks

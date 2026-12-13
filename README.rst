@@ -25,6 +25,9 @@ compiled dependencies from conda-forge first::
     conda install -c conda-forge numpy numba tbb netcdf4 rasterio geopandas cfgrib
     pip install ashdisperse
 
+On an Apple silicon Mac, install ``llvm-openmp`` instead of ``tbb`` (numba
+has no tbb threading layer there).
+
 A single run
 ------------
 

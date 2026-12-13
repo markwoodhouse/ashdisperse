@@ -10,10 +10,17 @@ $ conda create -n ash -c conda-forge python=3.12 numpy numba tbb netcdf4 rasteri
 $ conda activate ash
 ```
 
-`tbb` is numba's threading layer, which AshDisperse uses where numba has
-it. numba has no tbb layer on Apple silicon Macs (leave `tbb` out there);
-AshDisperse then keeps numba's default, which uses OpenMP if `llvm-openmp`
-is installed and numba's own `workqueue` layer otherwise.
+On an Apple silicon Mac, install `llvm-openmp` instead of `tbb`:
+
+```console
+$ conda create -n ash -c conda-forge python=3.12 numpy numba llvm-openmp netcdf4 rasterio geopandas cfgrib
+```
+
+`tbb` and `llvm-openmp` provide numba's threading layers, which run the
+solver in parallel. AshDisperse uses tbb where numba has it, and otherwise
+numba's default: OpenMP if `llvm-openmp` is installed, or else numba's own
+`workqueue` layer. numba has no tbb layer on Apple silicon Macs; there,
+OpenMP solves the Hekla example about 10% faster than `workqueue`.
 
 Then install AshDisperse from PyPI:
 
