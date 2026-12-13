@@ -13,6 +13,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.9.5] - 2026-12-13
+
+GFS forecast downloads.
+
 ### Fixed
 - `set_met(source="gfs")` (`met.GFSForecast`) failed now and then with
   "No variable named 'time'": THREDDS names a subset's time axes `time`,
