@@ -13,6 +13,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- `set_met(source="gfs")` (`met.GFSForecast`) failed now and then with
+  "No variable named 'time'": THREDDS names a subset's time axes `time`,
+  `time1`, `time2`, ... as its collection has them, and the fields can be
+  on different axes while a new GFS run is being added.  Each field's time
+  axis is now found from its coordinates, and fields on different axes are
+  joined on the times they all have.
+
 ## [0.9.4] - 2026-12-13
 
 The tests run on every clone.
