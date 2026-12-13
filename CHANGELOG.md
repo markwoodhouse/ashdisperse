@@ -13,6 +13,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- The tests of local met files and of the command line's run read the
+  repository's example ERA5 file (`examples/data/hekla_era5_202405.nc`)
+  instead of a file at a path on one machine, so they run on every clone
+  instead of being skipped.
+
 ## [0.9.3] - 2026-12-13
 
 Numba and NumPy deprecations.

@@ -5,7 +5,7 @@ import pytest
 
 import ashdisperse as ad
 from ashdisperse.__main__ import main
-from test_met import ERA5_HEKLA, _hekla
+from test_met import ERA5_HEKLA, ERA5_TIME, _hekla
 
 
 @pytest.mark.parametrize("argv, message", [
@@ -61,7 +61,7 @@ def test_run_writes_the_outputs(tmp_path, capsys):
     pfile = tmp_path / "hekla.toml"
     ad.save_parameters(_hekla(), str(pfile))
     out = tmp_path / "out"
-    rc = main(["-p", str(pfile), "-m", "local", "-f", ERA5_HEKLA, "-d", "2026-01-01 12:00",
+    rc = main(["-p", str(pfile), "-m", "local", "-f", ERA5_HEKLA, "-d", ERA5_TIME,
                "-o", str(out), "--name", "run", "--geotiff", "--threshold", "1e-3",
                "--save-result", "--threads", "2", "--no-timer", "--interest-radius", "300000"])
     assert rc == 0

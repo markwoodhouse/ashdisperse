@@ -6,7 +6,10 @@ import pytest
 from ashdisperse.interface import set_met
 from ashdisperse.params.params import parameters_from_dict
 
-ERA5_HEKLA = "/home/mw9428/Documents/AshModel/MetData/Example.nc"
+# ERA5 around Hekla, 1-7 May 2024 (6-hourly), the repository's example data
+ERA5_HEKLA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                          "examples", "data", "hekla_era5_202405.nc")
+ERA5_TIME = "2024-05-03 12:00"
 
 
 def _hekla(lat=63.983, lon=-19.666):
@@ -25,7 +28,7 @@ def _hekla(lat=63.983, lon=-19.666):
 
 @pytest.mark.skipif(not os.path.isfile(ERA5_HEKLA), reason="local ERA5 file not available")
 def test_set_met_local_netcdf():
-    met = set_met(_hekla(), source="local", met_filename=ERA5_HEKLA, datetime="2026-01-01 12:00")
+    met = set_met(_hekla(), source="local", met_filename=ERA5_HEKLA, datetime=ERA5_TIME)
     assert met.source == "netCDF"
     assert met.z_data.size == 37
     assert met.z_data.max() > 40e3
@@ -35,7 +38,7 @@ def test_set_met_local_netcdf():
 def test_set_met_local_rejects_point_outside_file():
     with pytest.raises(ValueError):
         set_met(_hekla(lat=61.3, lon=-152.3), source="local",
-                met_filename=ERA5_HEKLA, datetime="2026-01-01 12:00")
+                met_filename=ERA5_HEKLA, datetime=ERA5_TIME)
     with pytest.raises(ValueError):
         set_met(_hekla(), source="local", met_filename=ERA5_HEKLA, datetime="2024-01-01 12:00")
 
