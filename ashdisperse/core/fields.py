@@ -292,7 +292,9 @@ def values_at(
     if pts.shape[1] != 2:
         raise ValueError("latlon must be (latitude, longitude) or a list of them")
     tr = Transformer.from_crs("EPSG:4326", f"EPSG:{result.crs}", always_xy=True)
-    e, n = tr.transform(pts[:, 1], pts[:, 0])
+    # lists, not arrays: pyproj tries its single-point path first, and a
+    # one-element array there is a NumPy deprecation (an error in future)
+    e, n = tr.transform(pts[:, 1].tolist(), pts[:, 0].tolist())
     x0, y0 = result.vent_xy
     xs = np.asarray(e) - x0
     ys = np.asarray(n) - y0

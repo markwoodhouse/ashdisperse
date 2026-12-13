@@ -13,6 +13,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- `update_parameters(grains=..., emissions=...)` passed Python lists to the
+  compiled `from_lists` methods, which numba warns it will stop accepting
+  ("reflected list"); they now get arrays, as `load_parameters` does.
+- `values_at` at a single point hit a NumPy deprecation inside pyproj (a
+  one-element array converted to a scalar), which will become an error.
+- The tests fail on either deprecation (`[tool.pytest.ini_options]`).
+
 ## [0.9.2] - 2026-12-13
 
 Installation on Apple silicon Macs.

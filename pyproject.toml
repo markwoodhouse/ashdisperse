@@ -62,3 +62,10 @@ ashdisperse="ashdisperse.__main__:main"
 ashdisperse_nb="ashdisperse.scripts.run_ashdisperse_nb:run_example"
 ashdisperse_clean="ashdisperse.scripts.clean:clean"
 
+
+[tool.pytest.ini_options]
+# deprecations that will become errors: fail the tests on them now
+filterwarnings = [
+    "error::numba.core.errors.NumbaPendingDeprecationWarning",
+    "error:Conversion of an array with ndim > 0 to a scalar:DeprecationWarning",
+]

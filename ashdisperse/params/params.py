@@ -7,7 +7,6 @@ import numpy as np
 import toml
 from numba import optional
 from numba.experimental import jitclass
-from numba.typed import List
 
 from ..queryreport import is_valid_lat, is_valid_lon
 from ..utilities import latlon_point_to_utm_code
@@ -24,6 +23,19 @@ from .solver_params import (SolverParameters, SolverParameters_type,
                             _solver_dict)
 from .source_params import (SourceParameters, SourceParameters_type,
                             _source_dict)
+
+
+
+def _f64(values) -> np.ndarray:
+    """values (a list, from a parameter file or the caller) as a float64
+    array for the compiled from_lists methods: numba is deprecating
+    "reflected" Python lists as arguments."""
+    return np.asarray(values, dtype=np.float64).ravel()
+
+
+def _i64(values) -> np.ndarray:
+    return np.asarray(values, dtype=np.int64).ravel()
+
 
 param_spec = OrderedDict()
 param_spec["solver"] = optional(SolverParameters_type)
@@ -309,7 +321,7 @@ def update_parameters(
         diameter = [g['diameter'] for g in grains]
         density = [g['density'] for g in grains]
         proportion = [g['proportion'] for g in grains]
-        A.grains.from_lists(diameter, density, proportion)
+        A.grains.from_lists(_f64(diameter), _f64(density), _f64(proportion))
         # optional 'settling_speed' (m/s, constant in height): all classes or none
         given = ["settling_speed" in g for g in grains]
         if any(given) and not all(given):
@@ -347,7 +359,7 @@ def update_parameters(
                 upper_list.append(upper)
                 Suzuki_k_list.append(Suzuki_k)
             
-            A.emission.from_lists(lower_list, upper_list, profile_list, Suzuki_k_list)
+            A.emission.from_lists(_f64(lower_list), _f64(upper_list), _i64(profile_list), _f64(Suzuki_k_list))
         elif isinstance(emissions, str):
             if emissions == 'single':
                 profile_list = [A.emission.profile[0] for _ in range(A.grains.bins)]
@@ -355,7 +367,8 @@ def update_parameters(
                 upper_list = [A.emission.upper[0] for _ in range(A.grains.bins)]
                 Suzuki_k_list = [A.emission.Suzuki_k[0] for _ in range(A.grains.bins)]
 
-                A.emission.from_lists(lower_list, upper_list, profile_list, Suzuki_k_list)
+                A.emission.from_lists(_f64(lower_list), _f64(upper_list), _i64(profile_list),
+                                      _f64(Suzuki_k_list))
             else:
                 raise ValueError("in update_parameters, emissions must be a list of dicts or the string 'single'; "
                     + f"received {emissions}")
@@ -555,30 +568,16 @@ def parameters_from_dict(paramset: dict) -> Parameters:
         "PlumeHeight": float, "MER": float, "duration": float, "name": str}))
 
     params.grains = GrainParameters()
-    diameters = List()
-    [diameters.append(d) for d in paramset["grains"]["diameter"]]
-    densities = List()
-    [densities.append(p) for p in paramset["grains"]["density"]]
-    props = List()
-    [props.append(p) for p in paramset["grains"]["proportion"]]
-    params.grains.from_lists(diameters, densities, props)
+    g = paramset["grains"]
+    params.grains.from_lists(_f64(g["diameter"]), _f64(g["density"]), _f64(g["proportion"]))
     params.grains.set_settling_speed(
         np.array(paramset["grains"].get("settling_speed", []), dtype=np.float64))
     
     params.emission = EmissionParameters()
-    lower = List()
-    [lower.append(d) for d in paramset["emission"]["lower"]]
-    upper = List()
-    [upper.append(p) for p in paramset["emission"]["upper"]]
-    profile = List()
-    # Backward compatibility -- depreciate in future...
-    if 'profile' in paramset["emission"].keys():
-        [profile.append(p) for p in paramset["emission"]["profile"]]
-    else:
-        [profile.append(0) for p in paramset["emission"]["upper"]]
-    Suzuki_k = List()
-    [Suzuki_k.append(p) for p in paramset["emission"]["Suzuki_k"]]
-    params.emission.from_lists(lower, upper, profile, Suzuki_k)
+    e = paramset["emission"]
+    # older files have no profile: 0 (Suzuki) for every class
+    profile = e["profile"] if "profile" in e else [0] * len(e["upper"])
+    params.emission.from_lists(_f64(e["lower"]), _f64(e["upper"]), _i64(profile), _f64(e["Suzuki_k"]))
 
     params.solver = solver_from_dict(paramset.get("solver", {}))
 
