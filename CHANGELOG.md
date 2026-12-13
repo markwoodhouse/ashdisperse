@@ -13,6 +13,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-13
+
+Fixes for Apple silicon Macs and for new installations, and the notebooks
+committed without outputs.
+
 ### Changed
 - The notebooks are committed without outputs: `.gitattributes` runs them
   through `nbstripout` (set up once per clone: `pip install nbstripout`,
