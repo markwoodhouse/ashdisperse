@@ -13,6 +13,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-13
+
+Installation on Apple silicon Macs.
+
 ### Changed
 - Installation (docs and README): on Apple silicon Macs, install
   `llvm-openmp` instead of `tbb`, for numba's OpenMP threading layer (about
