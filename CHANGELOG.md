@@ -21,6 +21,17 @@ All notable changes to this project will be documented in this file.
   working notebook.  A clone's copy is deleted by the pull that brings this
   change, unless it has been edited; keep a copy first.
 
+### Fixed
+- Where numba has no tbb threading layer (its macOS arm64 builds, which
+  `tbb` is not installed for), the first solve, or `config.get_num_threads`
+  or `set_num_threads`, failed with "No threading layer could be loaded":
+  the import chose tbb regardless.  tbb is now the default only where numba
+  can load it; elsewhere numba's own default is kept (tbb, omp or
+  workqueue, the first that loads).
+- Dependencies: `h5netcdf[h5py]` instead of `h5netcdf`.  h5netcdf 1.8 made
+  its `h5py` backend optional, so a new installation could not save results
+  (`AshDisperseResult.save`: "No module named 'h5py'").
+
 ## [0.9.0] - 2026-12-12
 
 A redesign of the solver, the result and the command line, the area of

@@ -7,6 +7,31 @@ import numpy as np
 _chunk_size = 8
 _threads_chosen = False   # set_num_threads or set_default_threads was called
 
+def _tbb_available() -> bool:
+    """Whether numba's tbb threading layer can be loaded.
+
+    Loading the layer's library does not start numba's threads.  numba's
+    macOS arm64 builds have no tbb layer, and the tbb package is installed
+    only on x86_64 (pyproject.toml).
+    """
+    # numba checks the tbb library's version before it loads the layer; the
+    # check is private, so it is skipped if numba no longer has it
+    try:
+        from numba.np.ufunc.parallel import _check_tbb_version_compatible
+    except ImportError:
+        _check_tbb_version_compatible = None
+    if _check_tbb_version_compatible is not None:
+        try:
+            _check_tbb_version_compatible()
+        except ImportError:
+            return False
+    try:
+        from numba.np.ufunc import tbbpool  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 def get_threading_layer() -> str:
     """
     Get the numba threading layer

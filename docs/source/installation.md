@@ -10,6 +10,11 @@ $ conda create -n ash -c conda-forge python=3.12 numpy numba tbb netcdf4 rasteri
 $ conda activate ash
 ```
 
+`tbb` is numba's threading layer, which AshDisperse uses where numba has
+it. numba has no tbb layer on Apple silicon Macs (leave `tbb` out there);
+AshDisperse then keeps numba's default, which uses OpenMP if `llvm-openmp`
+is installed and numba's own `workqueue` layer otherwise.
+
 Then install AshDisperse from PyPI:
 
 ```console
