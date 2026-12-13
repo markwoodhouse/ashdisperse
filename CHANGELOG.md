@@ -13,6 +13,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-13
+
+The tests run on every clone.
+
 ### Fixed
 - The tests of local met files and of the command line's run read the
   repository's example ERA5 file (`examples/data/hekla_era5_202405.nc`)
