@@ -13,6 +13,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-13
+
+Numba and NumPy deprecations.
+
 ### Fixed
 - `update_parameters(grains=..., emissions=...)` passed Python lists to the
   compiled `from_lists` methods, which numba warns it will stop accepting
