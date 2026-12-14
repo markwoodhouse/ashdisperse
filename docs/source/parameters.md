@@ -64,7 +64,8 @@ the height of the profile's peak.
 | `mu` | 1.85e-5 | air viscosity (Pa s) |
 
 With `Kappa_v_model`, the vertical diffusivity is `Kappa_v` (the
-background) plus the model's K(z). See {doc}`meteorology`.
+background) plus the model's K(z), which the solver evaluates directly.
+See {doc}`meteorology`.
 
 ## `[solver]`
 
@@ -84,7 +85,7 @@ area of interest (`interest_radius`).
 | `fft_window` | 4 | see `fft_tol` |
 | `interest_radius` | 0 | radius of the area of interest (m; 0: none). Ash landing beyond 1.5 times it is not modelled, which makes fine classes far cheaper |
 | `interest_extent` | `[]` | the area of interest as a box, `[xmin, xmax, ymin, ymax]` (m from the vent), such as the rasters' extent; replaces `interest_radius`. Ash landing outside the box padded by half the distance of its furthest corner is not modelled, and `resolve_load` resolves the contour inside the box |
-| `met_fit_tol` | 0 | largest error of the met profiles fitted on each piece of the lower domain; 0: automatic (100 `epsilon`, at least 1e-4 for a profile with more than 64 levels below the plume top) |
+| `met_fit_tol` | 0 | largest error of the met profiles (and a `Kappa_v` profile) fitted on each piece of the lower domain; 0: automatic (100 `epsilon`, at least 1e-4 for a profile with more than 64 levels below the plume top) |
 | `met_cheb_N` | 33 | largest interpolation size of the met profiles on an element |
 | `z_top` | 50000 | height (m) above which the met profiles are held constant |
 | `element_factor` | 30 | thickness of the layers at the ground and the plume top, in settling-diffusion lengths |

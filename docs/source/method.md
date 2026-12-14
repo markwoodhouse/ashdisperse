@@ -92,7 +92,17 @@ profiles interpolated on it are within `met_fit_tol` of the data:
 
 - the winds relative to their scale;
 - the settling speeds relative to themselves;
-- a `Kappa_v` profile within 1e-3.
+- a `Kappa_v` profile relative to itself.
+
+A `Kappa_v` profile adds candidate boundaries. A given profile adds its
+points, where it has kinks. A `Kappa_v_model` adds:
+
+- the K-profile's kinks (0.1 `blh`, `blh`, and z = L when stable);
+- where the K-profile and the local closure cross;
+- points towards the ground, at 0.1 `blh`/4^k.
+
+The K-profile is curved next to the ground: its velocity scale vanishes
+a little below it (2.6 m below for the Hekla case).
 
 The mean of each fit's errors over its piece, with their signs, must also
 be within a tenth of `met_fit_tol`. Each piece uses the smallest

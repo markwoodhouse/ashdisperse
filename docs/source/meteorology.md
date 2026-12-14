@@ -113,3 +113,11 @@ Levels with missing values are left out.
 are given, or are read from an ERA5 single-level file with
 `ashdisperse.met.diffusivity.surface_layer_from_netcdf`. See
 {doc}`parameters`.
+
+The solver evaluates the model itself, fitted on the pieces of the lower
+domain like the met profiles ({doc}`method`). The result also records it
+as a table: 64 points across the boundary layer, and the met levels
+(`Kappa_v_model_z`, `Kappa_v_model_values`). The table is linear between
+its points and lies below the curved K-profile, up to 14% next to the
+ground. Solving with the table instead moved the Hekla ground loads by
+up to 3e-5.

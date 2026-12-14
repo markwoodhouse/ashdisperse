@@ -169,6 +169,9 @@ def copy_parameters(A):
     )
     new_A.physical.set_Kappa_v_model_table(
         A.physical.Kappa_v_model_z, A.physical.Kappa_v_model_values)
+    new_A.physical.set_Kappa_v_model_parts(
+        A.physical.Kappa_v_model_B, A.physical.Kappa_v_local_z,
+        A.physical.Kappa_v_local_values, A.physical.Kappa_v_model_points)
     if A.met is not None:
         new_A.met = MetParameters(A.met.U_scale, A.met.Ws_scale)
     if A.model is not None:

@@ -13,8 +13,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-The met profiles follow the data to the solver's accuracy by default, as
-in the Fortran code.
+The met profiles follow the data, and a `Kappa_v_model` the model, to the
+solver's accuracy by default, as in the Fortran code.
 
 ### Changed
 - **`[solver] met_fit_tol` is automatic by default** (0):
@@ -48,6 +48,30 @@ in the Fortran code.
   pressure-level profiles (ERA5, GFS; plumes of 5–40 km) both partitions
   break at every level, and the profiles are fitted on at most 9 points a
   piece.
+- **The `Kappa_v_model` is evaluated directly**, not through its 64-point
+  table, which is linear between its points and lies below the curved
+  K-profile, up to 14% next to the ground. On Hekla (unstable, 10 km
+  plume) the table moved the ground loads by 2.7e-5 from the model's;
+  they are now within `epsilon` of them, in the same time (Fortran code,
+  banded). In other regimes:
+
+  | regime | table | model |
+  |---|---|---|
+  | unstable, K-profile only | 6.3e-5 | 1.5e-9 |
+  | free convection (u* = 0) | 3.1e-5 | 1.6e-9 |
+  | neutral | 7.2e-6 | 1.8e-9 |
+  | stable | 1.6e-8 | 1.9e-9 |
+
+  - The model's parts are kept in the parameters
+    (`Kappa_v_model_B`, `Kappa_v_local_z`, `Kappa_v_local_values`).
+  - The table is still recorded in the result and its files.
+  - The partition can also break at the model's points
+    (`Kappa_v_model_points`, `ashdisperse.met.diffusivity.Kappa_v_model_points`):
+    - its kinks (0.1 `blh`, `blh`, and z = L when stable);
+    - where the K-profile and the local closure cross;
+    - points towards the ground, at 0.1 `blh`/4^k.
+- **The `Kappa_v` fits have the met fit tolerance and must be unbiased**,
+  in place of a fixed 1e-3 (`KF_FIT_TOL`, removed).
 - `VelocityContainer` records the tolerance in `fit_tol`.
   `profile_partition` takes the tolerance and returns whether the profiles
   fitted in `MAX_ELEMENTS` pieces; `choose_partition` loosens it.

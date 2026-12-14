@@ -33,13 +33,27 @@ In each case Kappa_v(z) = background(z) + K(z), the background being the
 given Kappa_v (constant or profile).  z is the model height (z = 0 the
 ground).  The Fortran code (ashdisperse__diffusivity) builds the same
 profile.
+
+The solver evaluates the model itself (PhysicalParameters.Kappa_v_model_K),
+from its parts: the surface buoyancy flux B and the local closure at the met
+levels.  Its pieces of the lower domain may end at the model's points
+(Kappa_v_model_points): the K-profile's kinks (0.1 h unstable, z = L stable,
+h), the met levels, where the two closures cross, and points towards the
+ground, where w_m^3 (unstable) or phi_m (stable) vanishes a little below
+z = 0, at 0.1 h GRADING_RATIO^k.  A table of the model at BL_POINTS points
+across the boundary layer and the met levels (Kappa_v_model_table) is kept
+for the record; interpolating it instead moved the Hekla deposit by 3e-5.
 """
 import numpy as np
 
-VON_KARMAN = 0.4
+from ..params.physical_params import VON_KARMAN, K_profile
+
 CP_AIR = 1004.0          # specific heat of dry air at constant pressure (J/kg/K)
 R_OVER_CP = 2.0 / 7.0    # Poisson exponent for potential temperature
 BL_POINTS = 64           # table points across the boundary layer
+GRADING_RATIO = 0.25     # the model's points towards the ground: 0.1 h GRADING_RATIO^k
+GRADING_MAX = 30         # ... at most this many, down to 1e-6 h
+CROSS_SAMPLES = 64       # samples of each interval between the model's points for crossings
 
 KAPPA_V_MODELS = ("none", "boundary-layer", "local", "boundary-layer+local")
 
@@ -51,23 +65,8 @@ def boundary_layer_K(z, blh, u_star, heat_flux, T0, rho0, g=9.81):
     temperature T0 (K) and density rho0 (kg/m^3).  Zero at z <= 0 and
     z >= blh."""
     z = np.asarray(z, dtype=np.float64)
-    K = np.zeros_like(z)
-    if blh <= 0.0:
-        return K
     B = g * heat_flux / (rho0 * CP_AIR * T0)   # surface buoyancy flux (m^2/s^3)
-    inside = (z > 0.0) & (z < blh)
-    zz = z[inside]
-    if B >= 0.0:
-        zs = np.minimum(zz, 0.1 * blh)
-        wm = np.cbrt(u_star**3 + 15.0 * VON_KARMAN * B * zs)
-    elif u_star > 0.0:
-        zeta = VON_KARMAN * (-B) * zz / u_star**3     # z/L
-        phi = np.where(zeta <= 1.0, 1.0 + 5.0 * zeta, 5.0 + zeta)
-        wm = u_star / phi
-    else:
-        wm = np.zeros_like(zz)
-    K[inside] = VON_KARMAN * wm * zz * (1.0 - zz / blh) ** 2
-    return K
+    return K_profile(np.ascontiguousarray(z.ravel()), blh, u_star, B).reshape(z.shape)
 
 
 def _gradient(f, z):
@@ -123,49 +122,134 @@ def met_levels(met):
             met.temperature_array(z), met.pressure_array(z))
 
 
-def Kappa_v_model_table(physical, met):
-    """(z, Kappa_v) (m, m^2/s) of the Kappa_v model of physical
-    (PhysicalParameters) with the met data met (MetData): the background
-    (the given Kappa_v) plus the turbulent part, at the model's points and
-    the heights of a given profile."""
+def _model_parts(physical, met):
+    """(use_bl, use_local, B, local_z, local_K) of the Kappa_v model of
+    physical with the met data met: which closures it uses, the surface
+    buoyancy flux of the K-profile (m^2/s^3; 0 without it) and the local
+    closure at the met levels, with 0 at the ground (empty without it)."""
     model = physical.Kappa_v_model
     if model not in KAPPA_V_MODELS[1:]:
         raise ValueError(f"Kappa_v_model must be one of {KAPPA_V_MODELS}, not {model!r}")
     use_bl = model in ("boundary-layer", "boundary-layer+local")
     use_local = model in ("local", "boundary-layer+local")
+    B = 0.0
+    if use_bl:
+        B = physical.g * physical.heat_flux / (met.density_value(0.0) * CP_AIR * met.temperature_value(0.0))
+    zl = np.zeros(0)
+    Kl = np.zeros(0)
+    if use_local:
+        z, U, V, T, p = met_levels(met)
+        zl = np.concatenate(([0.0], z))
+        Kl = np.concatenate(([0.0], local_K(z, U, V, T, p, physical.mixing_length, physical.g)))
+    return use_bl, use_local, B, zl, Kl
 
+
+def _model_K(physical, use_bl, use_local, B, zl, Kl, z):
+    """The turbulent part of the model at heights z (m)."""
+    K = np.interp(z, zl, Kl) if use_local else np.zeros_like(z)
+    if use_bl:
+        K = np.maximum(K, K_profile(z, physical.blh, physical.u_star, B))
+    return K
+
+
+def Kappa_v_model_table(physical, met):
+    """(z, Kappa_v) (m, m^2/s) of the Kappa_v model of physical
+    (PhysicalParameters) with the met data met (MetData): the background
+    (the given Kappa_v) plus the turbulent part, at BL_POINTS + 1 points
+    across the boundary layer, 0.1 blh, the met levels and the heights of a
+    given profile.  The record of the model; the solver evaluates it
+    itself."""
+    use_bl, use_local, B, zl, Kl = _model_parts(physical, met)
     pts = [np.zeros(1)]
     if use_bl:
         pts.append(np.linspace(0.0, physical.blh, BL_POINTS + 1))
         pts.append(np.array([0.1 * physical.blh]))
     if use_local:
-        zl, U, V, T, p = met_levels(met)
-        Kl = local_K(zl, U, V, T, p, physical.mixing_length, physical.g)
-        pts.append(zl)
+        pts.append(zl[1:])
     pts.append(np.asarray(physical.Kappa_v_z, dtype=np.float64))
     z = np.unique(np.concatenate(pts))
+    return z, physical.Kappa_v_background(z) + _model_K(physical, use_bl, use_local, B, zl, Kl, z)
 
-    K = np.zeros_like(z)
+
+def Kappa_v_model_points(physical, met):
+    """Heights (m) where the pieces of the lower domain may end for the
+    Kappa_v model of physical with the met data met: the ground, the met
+    levels and the points of a given background, and with the K-profile
+    0.1 blh, blh, z = L (stable, if below blh), where the K-profile and the
+    local closure cross, and 0.1 blh GRADING_RATIO^k towards the ground
+    (k = 1, 2, ... until below the distance d to the singular point below
+    the ground, w_m^3 = 0 unstable at -d = -u*^3/(15 k B), phi_m = 0 stable
+    at -0.2 L, or 1e-6 blh)."""
+    use_bl, use_local, B, zl, Kl = _model_parts(physical, met)
+    return _model_points(physical, use_bl, use_local, B, zl, Kl)
+
+
+def _model_points(physical, use_bl, use_local, B, zl, Kl):
+    p = [np.zeros(1), np.asarray(physical.Kappa_v_z, dtype=np.float64)]
     if use_local:
-        K = np.interp(z, np.concatenate(([0.0], zl)), np.concatenate(([0.0], Kl)))
-    if use_bl:
-        T0 = met.temperature_value(0.0)
-        rho0 = met.density_value(0.0)
-        K = np.maximum(K, boundary_layer_K(z, physical.blh, physical.u_star,
-                                           physical.heat_flux, T0, rho0, physical.g))
-    return z, physical.Kappa_v_background(z) + K
+        p.append(zl)
+    blh = physical.blh
+    us = physical.u_star
+    if use_bl and blh > 0.0:
+        p.append(np.array([0.1 * blh, blh]))
+        d = -1.0
+        if B > 0.0:
+            d = us**3 / (15.0 * VON_KARMAN * B)
+        elif B < 0.0 and us > 0.0:
+            zL = us**3 / (VON_KARMAN * (-B))
+            if zL < blh:
+                p.append(np.array([zL]))
+            d = 0.2 * zL
+        if d >= 0.0:
+            z = 0.1 * blh
+            for _ in range(GRADING_MAX):
+                z = GRADING_RATIO * z
+                p.append(np.array([z]))
+                if z < max(d, 1e-6 * blh):
+                    break
+        if use_local:
+            q = np.unique(np.concatenate(p))
+
+            def f(z):
+                return K_profile(z, blh, us, B) - np.interp(z, zl, Kl)
+
+            roots = []
+            for i in range(q.size - 1):
+                if q[i] >= blh:
+                    break
+                s = np.array([q[i] + (q[i + 1] - q[i]) * j / CROSS_SAMPLES for j in range(CROSS_SAMPLES + 1)])
+                fs = f(s)
+                for j in range(CROSS_SAMPLES):
+                    if fs[j] * fs[j + 1] >= 0.0:
+                        continue
+                    a, b, fa = s[j], s[j + 1], fs[j]
+                    for _ in range(200):
+                        m = 0.5 * (a + b)
+                        fm = f(np.array([m]))[0]
+                        if fa * fm <= 0.0:
+                            b = m
+                        else:
+                            a, fa = m, fm
+                        if b - a < 1e-12 * blh:
+                            break
+                    roots.append(0.5 * (a + b))
+            p.append(np.array(roots))
+    return np.unique(np.concatenate(p))
 
 
 def apply_Kappa_v_model(parameters, met):
-    """Build parameters.physical's Kappa_v_model profile (if the model is
-    not "none") from the met data; called by solve and refine.  The given
+    """Build parameters.physical's Kappa_v_model (if the model is not
+    "none") from the met data: its parts, from which the solver evaluates
+    it, and its table, the record; called by solve and refine.  The given
     Kappa_v is left as it is, so repeated calls give the same profile."""
     ph = parameters.physical
     if ph.Kappa_v_model == "none":
         ph.clear_Kappa_v_model_table()
         return parameters
+    use_bl, use_local, B, zl, Kl = _model_parts(ph, met)
     z, values = Kappa_v_model_table(ph, met)
     ph.set_Kappa_v_model_table(z, values)
+    ph.set_Kappa_v_model_parts(B, zl, Kl, _model_points(ph, use_bl, use_local, B, zl, Kl))
     return parameters
 
 

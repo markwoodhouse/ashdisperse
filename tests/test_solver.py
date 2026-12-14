@@ -925,9 +925,10 @@ def test_kappa_v_profile_consistent(met):
 
 def test_kappa_v_elements(met):
     # the profile partition is split at the kinks of a Kappa_v profile until
-    # the shape fitted on each piece is positive and within KF_FIT_TOL; the
-    # global fit of the model profile (met_cheb_N = 33 on [0, H]) goes negative
-    from ashdisperse.containers.velocities import KF_FIT_TOL, _kappa_v_fit_error
+    # the shape fitted on each piece is positive, within the met fit
+    # tolerance and unbiased; the global fit of the model profile
+    # (met_cheb_N = 33 on [0, H]) goes negative
+    from ashdisperse.containers.velocities import MET_FIT_BIAS, _kappa_v_fit_errors
     from ashdisperse.met.diffusivity import apply_Kappa_v_model
     from ashdisperse.spectral.cheb import cheb_eval, cheb_fit, cheb_lobatto
     set_num_threads(2)
@@ -950,8 +951,10 @@ def test_kappa_v_elements(met):
     v = VelocityContainer(r.params, met, ChebContainer(r.params).x)
     ph = r.params.physical
     assert np.any(np.isclose(v.part, 0.12))           # the boundary-layer top
-    assert all(_kappa_v_fit_error(ph, v.part[e], v.part[e + 1], H, v.M_p[e]) <= KF_FIT_TOL
-               for e in range(v.part.size - 1))
+    assert np.any(np.isclose(v.part, 0.012))          # 0.1 blh, the K-profile's kink
+    for e in range(v.part.size - 1):
+        err, bias = _kappa_v_fit_errors(ph, v.part[e], v.part[e + 1], H, v.M_p[e])
+        assert err <= v.fit_tol and bias <= MET_FIT_BIAS * v.fit_tol
 
 
 def test_kappa_v_profile_parameters(tmp_path, met):
@@ -1042,9 +1045,25 @@ def test_kappa_v_model_solve(met, tmp_path):
     # solving again gives the same (the model adds to the given Kappa_v,
     # not to its own profile)
     assert np.array_equal(ad.solve(p, met).C0_FT, r.C0_FT)
-    # the same as giving the profile directly
+    # the solver evaluates the model, not its table: the same at the
+    # table's points, the formula between them, where the table (linear
+    # between them) is up to 14% out near the ground (K ~ z^(1/3) w_m)
+    from ashdisperse.met.diffusivity import boundary_layer_K, local_K, met_levels
+    assert np.allclose(ph.Kappa_v_shape(z) * 2.0, kv, rtol=1e-14, atol=0)
+    zm = 0.5 * (z[1:] + z[:-1])
+    zl, U, V, T, pr = met_levels(met)
+    K = np.maximum(np.interp(zm, np.r_[0.0, zl], np.r_[0.0, local_K(zl, U, V, T, pr)]),
+                   boundary_layer_K(zm, 1200.0, 0.4, 150.0, met.temperature_value(0.0),
+                                    met.density_value(0.0)))
+    assert np.allclose(ph.Kappa_v_shape(zm) * 2.0, 2.0 + K, rtol=1e-14, atol=0)
+    assert np.max(np.abs(np.interp(zm, z, kv) / (2.0 + K) - 1.0)) > 0.1
+    # converged to the model: against a tight reference, which the table
+    # is further from
+    s = np.abs(r.Cz_FT).max()
+    ref = ad.solve(_kvm_params(epsilon=1e-12, maxN_log2=9, met_fit_tol=1e-10), met)
     t = ad.solve(_kv_params(z, kv, Nx_log2=4, Ny_log2=4), met)
-    assert np.array_equal(t.C0_FT, r.C0_FT)
+    assert np.abs(r.Cz_FT - ref.Cz_FT).max() < 3e-7 * s
+    assert np.abs(t.Cz_FT - ref.Cz_FT).max() > 1e-6 * s
     # a background profile: the model adds to it
     pb = _kvm_params()
     ad.update_parameters(pb, Kappa_v=[2.0, 2.0, 0.5], Kappa_v_z=[0.0, 10000.0, 15000.0])
@@ -1063,6 +1082,36 @@ def test_kappa_v_model_solve(met, tmp_path):
         ("boundary-layer+local", 1200.0, 0.4, 150.0, 150.0)
     assert np.array_equal(ph.Kappa_v_model_z, z) and np.allclose(ph.Kappa_v_model_values, kv)
     assert ph.Kappa_v == 2.0 and ph.Kappa_v_z.size == 0
+
+
+def test_kappa_v_model_points(met):
+    # where the pieces may end for the model: the met levels, and with the
+    # K-profile 0.1 blh, blh, z = L when stable, the crossings of the two
+    # closures, and 0.1 blh / 4^k towards the singular point below the
+    # ground (the Fortran test_kappa_v_model has these values)
+    from ashdisperse.met.diffusivity import Kappa_v_model_points
+    cases = [  # blh, u*, heat flux: number of points, those not at met levels below 1600 m
+        ((1200.0, 0.4, 150.0), 87, [1.875, 7.5, 30.0, 120.0, 1184.7519993305468, 1200.0]),
+        ((300.0, 0.2, -30.0), 87, [1.875, 7.5, 24.257453010712307, 30.0, 259.109272422952, 300.0]),
+        ((1200.0, 0.0, 150.0), 93, [0.000457763671875, 0.0018310546875, 0.00732421875,
+                                     0.029296875, 0.1171875, 0.46875, 1.875, 7.5, 30.0, 120.0,
+                                     1184.6977869045077, 1200.0]),
+        ((1200.0, 0.4, 0.0), 84, [120.0, 1171.0425924236915, 1200.0]),
+    ]
+    for (blh, us, hf), n, lo in cases:
+        q = _kvm_params()
+        q.physical.set_Kappa_v_model("boundary-layer+local", blh, us, hf, 150.0)
+        pts = Kappa_v_model_points(q.physical, met)
+        assert pts.size == n
+        sel = pts[(pts > 0.0) & (pts < 1600.0) & ~np.isin(pts, met.z_data)]
+        assert np.allclose(sel, lo, rtol=1e-12, atol=0)
+        # stable: z = L = u*^3/(k |B|), d = 0.2 L; the grading stops below d
+        if hf < 0:
+            B = q.physical.g * hf / (met.density_value(0.0) * 1004.0 * met.temperature_value(0.0))
+            assert np.isclose(lo[2], us**3 / (0.4 * -B))
+    # without the K-profile, just the met levels
+    q = _kvm_params("local")
+    assert np.array_equal(Kappa_v_model_points(q.physical, met), met.z_data)
 
 
 def test_kappa_v_model_parameters(met, tmp_path):

@@ -62,15 +62,11 @@ ELEMENT_MAX_FRACTION = 1.0 / 3.0
 # Most lower-domain elements of a grain class (as in the Fortran code).
 MAX_ELEMENTS = 128
 
-# Largest error of the Kappa_v shape fitted on a piece of the profile
-# partition, relative to the shape (_piece_fit_size).
-KF_FIT_TOL = 1e-3
-
 # A fit is accepted only if the mean of its errors over the piece, with
-# their signs (_met_fit_errors bias), is at most MET_FIT_BIAS times the
-# tolerance: a systematic error moves the deposit, and the fits of least
-# degree are the most biased (the chord of the convex settling speed, a
-# low-degree fit across a met-level kink).
+# their signs (_met_fit_errors and _kappa_v_fit_errors bias), is at most
+# MET_FIT_BIAS times the tolerance: a systematic error moves the deposit,
+# and the fits of least degree are the most biased (the chord of the convex
+# settling speed or K-profile, a low-degree fit across a kink).
 MET_FIT_BIAS = 0.1
 
 # A profile is dense (dense_profile) with more than MET_LEVELS_EXACT met
@@ -156,9 +152,14 @@ def element_layout(eta, zl, zu):
 
 @njit(cache=True)
 def kappa_v_points(physical):
-    """Heights (m) of the points of the Kappa_v profile (the model's if
-    built, else the given one; empty for a constant): where the linearly
-    interpolated profile has its kinks."""
+    """Heights (m) where the pieces of the profile partition may end for the
+    Kappa_v profile (empty for a constant): the Kappa_v_model's points (its
+    kinks, the crossings of its closures and a grading towards the ground;
+    Kappa_v_model_points) if built, else the points of its table (read from
+    a file) or of the given profile, where the linearly interpolated profile
+    has its kinks."""
+    if physical.Kappa_v_model_points.size > 0:
+        return physical.Kappa_v_model_points
     if physical.Kappa_v_model_z.size > 0:
         return physical.Kappa_v_model_z
     return physical.Kappa_v_z
@@ -176,8 +177,18 @@ def kappa_v_fit(physical, za, zb, H, M):
 @njit(cache=True)
 def _kappa_v_fit_error(physical, za, zb, H, M):
     """Largest error of kappa_v_fit on [za, zb] relative to the shape, at
-    the profile points inside, the midpoints between them and 4 M evenly
-    spaced points; infinite if the fit is not positive there."""
+    the profile points inside (kappa_v_points), the midpoints between them
+    and 4 M evenly spaced points; infinite if the fit is not positive
+    there."""
+    return _kappa_v_fit_errors(physical, za, zb, H, M)[0]
+
+
+@njit(cache=True)
+def _kappa_v_fit_errors(physical, za, zb, H, M):
+    """(error, bias): the error of _kappa_v_fit_error, and the mean of
+    these relative errors over the piece, with their signs (trapezoidal
+    rule on the points; MET_FIT_BIAS); both infinite if the fit is not
+    positive."""
     c = kappa_v_fit(physical, za, zb, H, M)
     zp = kappa_v_points(physical) / H
     inside = zp[(zp > za) & (zp < zb)]
@@ -195,8 +206,9 @@ def _kappa_v_fit_error(physical, za, zb, H, M):
     exact = physical.Kappa_v_shape(zs * H)
     fit = cheb_eval(c, np.ascontiguousarray(2.0 * (zs - za) / (zb - za) - 1.0))
     if np.min(fit) <= 0.0:
-        return np.inf
-    return np.max(np.abs(fit - exact) / exact)
+        return np.inf, np.inf
+    e = (fit - exact) / exact
+    return np.max(np.abs(e)), _signed_mean(_mean_weights(zs), e)
 
 
 @njit(cache=True)
@@ -296,15 +308,18 @@ def _piece_fit_size(parameters, Met, za, zb, H, M, has_K, tol):
     """The smallest interpolation size (fit_sizes) with which the profiles on
     [za, zb] are accurate: the winds and every grain's settling speed within
     tol and their bias within MET_FIT_BIAS tol (_met_fit_errors), and with
-    has_K the Kappa_v shape positive and within KF_FIT_TOL; 0 if none is."""
+    has_K the Kappa_v shape too (positive, _kappa_v_fit_errors); 0 if none
+    is."""
     sizes = fit_sizes(M)
     for i in range(sizes.size):
         m = sizes[i]
         err, bias = _met_fit_errors(parameters, Met, za, zb, H, m)
         if err > tol or bias > MET_FIT_BIAS * tol:
             continue
-        if has_K and _kappa_v_fit_error(parameters.physical, za, zb, H, m) > KF_FIT_TOL:
-            continue
+        if has_K:
+            err, bias = _kappa_v_fit_errors(parameters.physical, za, zb, H, m)
+            if err > tol or bias > MET_FIT_BIAS * tol:
+                continue
         return m
     return 0
 
@@ -378,9 +393,9 @@ def profile_partition(parameters, Met, H, M, tol):
     unless the profile is dense), so the winds are exact.  A piece takes the
     smallest size in fit_sizes(M) with which the profiles are accurate
     (_piece_fit_size: the winds and every grain's settling speed within tol
-    and unbiased, with a Kappa_v profile its shape positive and within
-    KF_FIT_TOL); a piece that is not accurate even with M points is split
-    at the met level or Kappa_v profile point nearest its middle.  The data
+    and unbiased, with a Kappa_v profile its shape too); a piece that is
+    not accurate even with M points is split at the met level or Kappa_v
+    point (kappa_v_points) nearest its middle.  The data
     are linear between their points, so a piece with none inside is
     accurate with few points.  Low degrees keep the coefficients easy to
     resolve, and the partition depends only on the profiles, so every
