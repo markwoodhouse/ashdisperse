@@ -13,6 +13,45 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+The met profiles follow the data to the solver's accuracy by default, as
+in the Fortran code.
+
+### Changed
+- **`[solver] met_fit_tol` is automatic by default** (0):
+  - 100 `epsilon`, so 1e-6 at the default `epsilon`;
+  - at least 1e-4 for a dense profile, which has more than 64 met levels
+    below the plume top (radiosondes, model levels; pressure-level data
+    have at most 42 in all);
+  - loosened tenfold, up to 1e-3, with a warning, if the profiles would
+    need more than 128 pieces.
+
+  A set value is used as it is, and a negative one is an error. The
+  result records the tolerance used (`result.params.solver.met_fit_tol`,
+  also in the output file); the caller's parameters keep 0.
+- **The met partition breaks at every met level below the plume top**
+  unless the profile is dense, so the winds, linear between levels, are
+  exact. The lowest level is not a boundary: below it the profiles
+  continue the first interval's line.
+- **A piece's fit must also be unbiased**: the mean of its errors over the
+  piece, with their signs, within a tenth of `met_fit_tol`.
+
+  `met_fit_tol` bounds the fits, not the solution, and the solution's
+  error follows the fits' bias. The fits of least degree are the most
+  biased: the chord of the convex settling speed lies above it everywhere,
+  and a low-degree fit across a level smooths its kink. At the old
+  default, 1e-4, the Hekla ground loads were up to 2.5e-5 from those of
+  the data themselves; at the new default they are within `epsilon`.
+  The Hekla solve (64², 8 threads) takes 9% longer: 4.17 s against
+  3.82 s.
+- The partition is the Fortran code's (`met_partition = "bisect"`, and on
+  pressure-level data its default with banded elements too). Over 414
+  pressure-level profiles (ERA5, GFS; plumes of 5–40 km) both partitions
+  break at every level, and the profiles are fitted on at most 9 points a
+  piece.
+- `VelocityContainer` records the tolerance in `fit_tol`.
+  `profile_partition` takes the tolerance and returns whether the profiles
+  fitted in `MAX_ELEMENTS` pieces; `choose_partition` loosens it.
+
 ## [0.9.4] - 2026-12-13
 
 The tests run on every clone.

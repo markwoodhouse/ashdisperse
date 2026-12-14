@@ -51,6 +51,10 @@ Vel_spec["cU_p"] = float64[:, ::1]  # (piece, M)
 Vel_spec["cV_p"] = float64[:, ::1]
 Vel_spec["cW_p"] = float64[:, :, ::1]  # (grain, piece, M)
 Vel_spec["cK_p"] = float64[:, ::1]
+# met fit tolerance of the partition (choose_partition), and the one it
+# started from (larger when the automatic tolerance was loosened)
+Vel_spec["fit_tol"] = float64
+Vel_spec["fit_tol0"] = float64
 
 # Largest layer-element thickness (z/H); fine grains are split into thirds.
 ELEMENT_MAX_FRACTION = 1.0 / 3.0
@@ -61,6 +65,29 @@ MAX_ELEMENTS = 128
 # Largest error of the Kappa_v shape fitted on a piece of the profile
 # partition, relative to the shape (_piece_fit_size).
 KF_FIT_TOL = 1e-3
+
+# A fit is accepted only if the mean of its errors over the piece, with
+# their signs (_met_fit_errors bias), is at most MET_FIT_BIAS times the
+# tolerance: a systematic error moves the deposit, and the fits of least
+# degree are the most biased (the chord of the convex settling speed, a
+# low-degree fit across a met-level kink).
+MET_FIT_BIAS = 0.1
+
+# A profile is dense (dense_profile) with more than MET_LEVELS_EXACT met
+# levels below the plume top.  The partition breaks at every level of a
+# profile that is not (fixed_levels), so the winds (linear between levels)
+# are exact; a dense profile is merged into pieces.  Pressure-level data
+# have at most 42 levels in all (ERA5 37, GFS 41, MERRA-2 42), so they are
+# never dense.
+MET_LEVELS_EXACT = MAX_ELEMENTS // 2
+
+# The automatic met fit tolerance (solver.met_fit_tol = 0, start_fit_tol):
+# MET_FIT_EPS_FACTOR epsilon, at least DENSE_FIT_TOL for a dense profile,
+# loosened tenfold up to MET_FIT_TOL_MAX while the profiles need more than
+# MAX_ELEMENTS pieces (choose_partition).
+MET_FIT_EPS_FACTOR = 100.0
+DENSE_FIT_TOL = 1e-4
+MET_FIT_TOL_MAX = 1e-3
 
 
 @njit(cache=True)
@@ -173,11 +200,42 @@ def _kappa_v_fit_error(physical, za, zb, H, M):
 
 
 @njit(cache=True)
+def _mean_weights(z):
+    """Weights, summing to 1, of the trapezoidal rule for the mean over
+    [min(z), max(z)] of a function sampled at the points z (in any order;
+    repeated points share their weight)."""
+    n = z.size
+    idx = np.argsort(z, kind="mergesort")
+    wq = np.zeros(n, dtype=np.float64)
+    for i in range(n - 1):
+        h = 0.5 * (z[idx[i + 1]] - z[idx[i]])
+        wq[idx[i]] += h
+        wq[idx[i + 1]] += h
+    return wq / (z[idx[n - 1]] - z[idx[0]])
+
+
+@njit(cache=True)
+def _signed_mean(wq, e):
+    s = 0.0
+    for i in range(e.size):
+        s += wq[i] * e[i]
+    return abs(s)
+
+
+@njit(cache=True)
 def _met_fit_error(parameters, Met, za, zb, H, M):
     """Largest error of the winds (relative to U_scale) and of every grain's
     settling speed (relative to itself) interpolated on M Lobatto points of
     the piece [za, zb] (z/H), at the met levels inside, the midpoints
     between them and 4 M evenly spaced points."""
+    return _met_fit_errors(parameters, Met, za, zb, H, M)[0]
+
+
+@njit(cache=True)
+def _met_fit_errors(parameters, Met, za, zb, H, M):
+    """(error, bias): the error of _met_fit_error, and the largest mean of
+    these errors over the piece, with their signs (trapezoidal rule on the
+    points), of the winds and settling speeds (MET_FIT_BIAS)."""
     U_scale = parameters.met.U_scale
     Ws_scale = parameters.met.Ws_scale
     xm = cheb_lobatto(M)
@@ -197,18 +255,24 @@ def _met_fit_error(parameters, Met, za, zb, H, M):
     zs = zs[:n]
     xs = np.ascontiguousarray(2.0 * (zs - za) / (zb - za) - 1.0)
     zsH = zs * H
-    err = 0.0
+    wq = _mean_weights(zs)
     c = cheb_fit(np.ascontiguousarray(Met.wind_U_array(zm, U_scale)))
-    err = max(err, np.max(np.abs(cheb_eval(c, xs) - Met.wind_U_array(zsH, U_scale))))
+    e = cheb_eval(c, xs) - Met.wind_U_array(zsH, U_scale)
+    err = np.max(np.abs(e))
+    bias = _signed_mean(wq, e)
     c = cheb_fit(np.ascontiguousarray(Met.wind_V_array(zm, U_scale)))
-    err = max(err, np.max(np.abs(cheb_eval(c, xs) - Met.wind_V_array(zsH, U_scale))))
+    e = cheb_eval(c, xs) - Met.wind_V_array(zsH, U_scale)
+    err = max(err, np.max(np.abs(e)))
+    bias = max(bias, _signed_mean(wq, e))
     wm = Met.settling_speed_array(parameters, zm, Ws_scale)
     ws = Met.settling_speed_array(parameters, zsH, Ws_scale)
     for ig in range(parameters.grains.bins):
         c = cheb_fit(np.ascontiguousarray(wm[:, ig]))
         w = np.ascontiguousarray(ws[:, ig])
-        err = max(err, np.max(np.abs(cheb_eval(c, xs) - w) / w))
-    return err
+        e = (cheb_eval(c, xs) - w) / w
+        err = max(err, np.max(np.abs(e)))
+        bias = max(bias, _signed_mean(wq, e))
+    return err, bias
 
 
 @njit(cache=True)
@@ -228,15 +292,16 @@ def fit_sizes(M):
 
 
 @njit(cache=True)
-def _piece_fit_size(parameters, Met, za, zb, H, M, has_K):
+def _piece_fit_size(parameters, Met, za, zb, H, M, has_K, tol):
     """The smallest interpolation size (fit_sizes) with which the profiles on
     [za, zb] are accurate: the winds and every grain's settling speed within
-    solver.met_fit_tol (_met_fit_error), and with has_K the Kappa_v shape
-    positive and within KF_FIT_TOL; 0 if none is."""
+    tol and their bias within MET_FIT_BIAS tol (_met_fit_errors), and with
+    has_K the Kappa_v shape positive and within KF_FIT_TOL; 0 if none is."""
     sizes = fit_sizes(M)
     for i in range(sizes.size):
         m = sizes[i]
-        if _met_fit_error(parameters, Met, za, zb, H, m) > parameters.solver.met_fit_tol:
+        err, bias = _met_fit_errors(parameters, Met, za, zb, H, m)
+        if err > tol or bias > MET_FIT_BIAS * tol:
             continue
         if has_K and _kappa_v_fit_error(parameters.physical, za, zb, H, m) > KF_FIT_TOL:
             continue
@@ -245,32 +310,99 @@ def _piece_fit_size(parameters, Met, za, zb, H, M, has_K):
 
 
 @njit(cache=True)
-def profile_partition(parameters, Met, H, M):
+def dense_profile(Met, H):
+    """Whether the met profile is dense: more than MET_LEVELS_EXACT levels
+    below the plume top H (m), not counting the lowest, below which the
+    profiles continue the first interval's line."""
+    return fixed_candidates(Met, H).size > MET_LEVELS_EXACT
+
+
+@njit(cache=True)
+def fixed_candidates(Met, H):
+    """The met levels inside (0, 1) (z/H) but the lowest."""
+    tiny_gap = 1e-6
+    z = Met.z_data[1:] / H
+    return z[(z > tiny_gap) & (z < 1.0 - tiny_gap)].copy()
+
+
+@njit(cache=True)
+def fixed_levels(Met, H):
+    """The met levels (z/H, ascending) that the partition takes as
+    boundaries: every level inside (0, 1) but the lowest, so the winds are
+    exact; none for a dense profile (dense_profile)."""
+    z = fixed_candidates(Met, H)
+    if z.size > MET_LEVELS_EXACT:
+        return np.zeros(0, dtype=np.float64)
+    return z
+
+
+@njit(cache=True)
+def start_fit_tol(parameters, Met, H):
+    """The met fit tolerance: solver.met_fit_tol, or when it is 0
+    (automatic) MET_FIT_EPS_FACTOR epsilon, at least DENSE_FIT_TOL for a
+    dense profile (dense_profile)."""
+    if parameters.solver.met_fit_tol > 0.0:
+        return parameters.solver.met_fit_tol
+    tol = MET_FIT_EPS_FACTOR * parameters.solver.epsilon
+    if dense_profile(Met, H):
+        tol = max(tol, DENSE_FIT_TOL)
+    return tol
+
+
+@njit(cache=True)
+def choose_partition(parameters, Met, H, M):
+    """The profile partition (profile_partition) at the tolerance
+    start_fit_tol: (p, sizes, tol, tol0), tol the tolerance used and tol0
+    the one it started from.  The automatic tolerance (solver.met_fit_tol =
+    0) is loosened tenfold while the profiles would need more than
+    MAX_ELEMENTS pieces, as a dense profile (a radiosonde) can, up to
+    MET_FIT_TOL_MAX; a set met_fit_tol is used as it is."""
+    tol0 = start_fit_tol(parameters, Met, H)
+    tol = tol0
+    while True:
+        p, ms, ok = profile_partition(parameters, Met, H, M, tol)
+        if ok:
+            return p, ms, tol, tol0
+        if parameters.solver.met_fit_tol > 0.0 or 10.0 * tol > MET_FIT_TOL_MAX * (1.0 + 1e-9):
+            raise ValueError("too many lower-domain elements for the met profiles "
+                             "(raise solver.met_fit_tol or met_cheb_N)")
+        tol = 10.0 * tol
+
+
+@njit(cache=True)
+def profile_partition(parameters, Met, H, M, tol):
     """Partition 0 = p[0] < ... < p[n] = 1 (z/H) of the lower domain on which
-    the profiles are represented, and the interpolation size of each piece:
-    (p, sizes).  A piece takes the smallest size in fit_sizes(M) with which
-    the profiles are accurate (_piece_fit_size: the winds and every grain's
-    settling speed within solver.met_fit_tol, with a Kappa_v profile its
-    shape positive and within KF_FIT_TOL); a piece that
-    is not accurate even with M points is split at the met level or Kappa_v
-    profile point nearest its middle.  The data are linear between their
-    points, so a piece with none inside is accurate with few points.  Low
-    degrees keep the coefficients easy to resolve, and the partition
-    depends only on the profiles, so every element layout built on it
-    (layers, emission ends, ensembles) has the same coefficients."""
+    the profiles are represented, the interpolation size of each piece, and
+    whether it was completed: (p, sizes, ok).  It starts from the met levels
+    that must be boundaries (fixed_levels: every level below the plume top
+    unless the profile is dense), so the winds are exact.  A piece takes the
+    smallest size in fit_sizes(M) with which the profiles are accurate
+    (_piece_fit_size: the winds and every grain's settling speed within tol
+    and unbiased, with a Kappa_v profile its shape positive and within
+    KF_FIT_TOL); a piece that is not accurate even with M points is split
+    at the met level or Kappa_v profile point nearest its middle.  The data
+    are linear between their points, so a piece with none inside is
+    accurate with few points.  Low degrees keep the coefficients easy to
+    resolve, and the partition depends only on the profiles, so every
+    element layout built on it (layers, emission ends, ensembles) has the
+    same coefficients.  ok is False (and the partition incomplete) where the
+    profiles need more than MAX_ELEMENTS pieces.  Same partition as the
+    Fortran profile_partition."""
     tiny_gap = 1e-6
     has_K = parameters.physical.has_Kappa_v_profile()
     zk = kappa_v_points(parameters.physical) if has_K else np.zeros(0, dtype=np.float64)
     zp = np.concatenate((Met.z_data, zk)) / H
     pts = np.zeros(MAX_ELEMENTS + 1, dtype=np.float64)
     ms = np.zeros(MAX_ELEMENTS, dtype=np.int64)
-    pts[1] = 1.0
-    n = 2
+    zf = fixed_levels(Met, H)
+    pts[1 : zf.size + 1] = zf
+    pts[zf.size + 1] = 1.0
+    n = zf.size + 2
     e = 0
     while e < n - 1:
         za = pts[e]
         zb = pts[e + 1]
-        m = _piece_fit_size(parameters, Met, za, zb, H, M, has_K)
+        m = _piece_fit_size(parameters, Met, za, zb, H, M, has_K, tol)
         if m > 0:
             ms[e] = m
             e += 1
@@ -286,12 +418,11 @@ def profile_partition(parameters, Met, H, M):
             e += 1
             continue
         if n == MAX_ELEMENTS + 1:
-            raise ValueError("too many lower-domain elements for the met profiles "
-                             "(raise solver.met_fit_tol or met_cheb_N)")
+            return pts[:n].copy(), ms[: n - 1].copy(), False
         pts[e + 2 : n + 1] = pts[e + 1 : n].copy()
         pts[e + 1] = best
         n += 1
-    return pts[:n].copy(), ms[: n - 1].copy()
+    return pts[:n].copy(), ms[: n - 1].copy(), True
 
 
 @njit(cache=True)
@@ -491,7 +622,7 @@ class VelocityContainer:
 
         # Lower domain: the profile partition and the fits of the met
         # profiles and the Kappa_v shape on each piece
-        self.part, self.M_p = profile_partition(parameters, Met, H, M)
+        self.part, self.M_p, self.fit_tol, self.fit_tol0 = choose_partition(parameters, Met, H, M)
         n_p = self.part.size - 1
         self.cU_p = np.zeros((n_p, M), dtype=np.float64)
         self.cV_p = np.zeros((n_p, M), dtype=np.float64)

@@ -78,17 +78,46 @@ use that size's solution.
 ### Met profiles
 
 The met data are linear between their levels. The lower domain is
-partitioned at met levels until the profiles interpolated on each piece
-are within `met_fit_tol` of the data:
+partitioned at every met level below the plume top, so on each piece the
+winds are linear, and exact. The lowest level is not a boundary: below it
+the profiles continue the line of the first interval.
+
+A profile with more than 64 levels below the plume top is *dense*, as
+radiosondes and model levels can be, and is not split at every level.
+Pressure-level data never are: ERA5 has 37 levels in all, GFS 41 and
+MERRA-2 42.
+
+A piece is split further, at the met level nearest its middle, until the
+profiles interpolated on it are within `met_fit_tol` of the data:
 
 - the winds relative to their scale;
 - the settling speeds relative to themselves;
 - a `Kappa_v` profile within 1e-3.
 
-Each piece uses the smallest interpolant (2, 3, 5, 9, ... `met_cheb_N`
-points) that meets this. The error from the fit is below `met_fit_tol`; the
-default, 1e-4, gives ground loads within 2e-5 of using the data
-themselves.
+The mean of each fit's errors over its piece, with their signs, must also
+be within a tenth of `met_fit_tol`. Each piece uses the smallest
+interpolant (2, 3, 5, 9, ... `met_cheb_N` points) that meets both.
+
+`met_fit_tol` bounds the fits, not the solution. What moves the deposit is
+the part of a fit's error that has one sign over its piece, and the fits
+of least degree have the most:
+
+- the 2-point fit (a chord) of the settling speed, which is convex in z,
+  lies above it everywhere;
+- a low-degree fit across a met level smooths its kink.
+
+The default, `met_fit_tol = 0`, is automatic:
+
+- 100 `epsilon`, so 1e-6 at the default `epsilon`;
+- at least 1e-4 for a dense profile;
+- if the profiles would need more than 128 pieces, loosened tenfold, up to
+  1e-3, with a warning. Winds rounded to 1 knot, as radiosondes report
+  them, can need this.
+
+The result records the tolerance used (`result.params.solver.met_fit_tol`).
+On Hekla (ERA5, 20 levels below a 10 km plume) the ground loads are then
+within `epsilon` of those that use the data themselves. At 1e-4, the
+earlier default, they were up to 2.5e-5 from them.
 
 ## Resolving a load contour: `resolve_load`
 

@@ -27,6 +27,7 @@ from numba import parallel_chunksize
 from .config import get_chunk_size
 from .config.config import ensure_threads
 from .containers import ChebContainer, VelocityContainer
+from .containers.velocities import MAX_ELEMENTS
 from .core import AshDisperseResult
 from .interface import (set_met, set_met_parameters, set_model_parameters,
                         set_parameters)
@@ -238,6 +239,12 @@ def _solve(parameters, met_data, old, full, timer, square_grid):
 
     cheby = ChebContainer(parameters)
     velocities = VelocityContainer(parameters, met_data, cheby.x)
+    # the result records the met fit tolerance used (met_fit_tol = 0 is
+    # automatic: choose_partition)
+    if velocities.fit_tol > velocities.fit_tol0:
+        warnings.warn(f"met_fit_tol: the profiles need more than {MAX_ELEMENTS} pieces at "
+                      f"{velocities.fit_tol0:.1e}; fitted to {velocities.fit_tol:.1e}", stacklevel=3)
+    parameters.solver.met_fit_tol = velocities.fit_tol
 
     Ng = parameters.grains.bins
     Nz = parameters.output.Nz

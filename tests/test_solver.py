@@ -112,14 +112,15 @@ def test_refine(met):
 def test_lower_elements_converge(met):
     # 1 mm grains have thin layers at the ground and below the plume top in
     # their own elements; against a tightly converged solve on the same
-    # elements and with thicker layers (element_factor 60)
+    # elements and with thicker layers (element_factor 60).  (The reference
+    # keeps the default's met fit: the automatic one follows epsilon.)
     from ashdisperse.containers import ChebContainer, VelocityContainer
     set_num_threads(2)
     el = ad.solve(_params(), met)
     vel = VelocityContainer(el.params, met, ChebContainer(el.params).x)
     eta = vel.bps[0, 1]
     assert eta < 0.01 and np.isclose(vel.bps[0, vel.n_el[0] - 1], 1.0 - eta)
-    for ref in (ad.solve(_params(maxN_log2=9, epsilon=1e-12), met),
+    for ref in (ad.solve(_params(maxN_log2=9, epsilon=1e-12, met_fit_tol=el.params.solver.met_fit_tol), met),
                 ad.solve(_params(element_factor=60.0), met)):
         for k in range(2):
             scale = np.abs(ref.C0_FT[..., k]).max()
@@ -224,54 +225,109 @@ def test_mode_solve_matches_exact_solution():
 
 
 def test_met_elements(met):
-    # Elements are split at met levels until the met profiles fitted on each
-    # are within met_fit_tol.  With a tiny tolerance every level (every
-    # 500 m) is a boundary, the coefficients are the data and the result
-    # does not depend on met_cheb_N.  The error is below met_fit_tol (this smooth profile:
-    # 6.3e-6 at the default 1e-4 with 10 pieces; 6.5e-4 at 1e-3, where one
-    # piece suffices, i.e. the single fit; 3.2e-7 at 1e-5 with 19).
+    # The met profiles are fitted on a partition of the lower domain: every
+    # met level below the plume top (every 500 m here) is a boundary, so the
+    # winds (linear between levels) are the data, and each piece takes the
+    # fewest points with which the settling speeds are within met_fit_tol
+    # and unbiased.  With a tiny tolerance the result does not depend on
+    # met_cheb_N.  The default (automatic: 100 epsilon, recorded in the
+    # result) is within epsilon of it: 3.7e-9 here, with 3 points a piece,
+    # as at 1e-4 and 1e-5; 9.3e-5 at 1e-3 (2 points).
     from ashdisperse.containers import ChebContainer, VelocityContainer
-    from ashdisperse.containers.velocities import _met_fit_error
+    from ashdisperse.containers.velocities import MET_FIT_BIAS, _met_fit_errors
     set_num_threads(2)
     kw = dict(Nx_log2=4, Ny_log2=4)
     ex = ad.solve(_params(met_fit_tol=1e-9, **kw), met)
     vel = VelocityContainer(ex.params, met, ChebContainer(ex.params).x)
+    levels = np.round(np.arange(1, 20) * 0.05, 12)      # 500 m ... 9500 m
+    assert np.array_equal(np.round(vel.part[1:-1], 12), levels)
     for g in range(2):
-        b = vel.bps[g, : vel.n_el[g] + 1]
-        assert np.all(np.isin(np.round(np.arange(1, 20) * 0.05, 12), np.round(b, 12)))   # 500 m ... 9500 m
+        assert np.all(np.isin(levels, np.round(vel.bps[g, : vel.n_el[g] + 1], 12)))
     assert ex.converged
     assert np.allclose(_mass_ratio(ex), 1.0, rtol=0, atol=_MASS_TOL)
     s = np.abs(ex.C0_FT).max()
     b = ad.solve(_params(met_fit_tol=1e-9, met_cheb_N=17, **kw), met)
     assert np.max(np.abs(ex.C0_FT - b.C0_FT)) < 1e-7 * s
-    # the default tolerance (1e-4) and a looser one: fewer elements, the fit
-    # on each piece of the partition within the tolerance
-    for tol in (None, 1e-3):
-        d = ad.solve(_params(**kw) if tol is None else _params(met_fit_tol=tol, **kw), met)
+    # the default tolerance and looser ones: the same pieces with fewer
+    # points, each fit within the tolerance and unbiased
+    for tol, bound in ((None, 1e-8), (1e-4, 1e-4), (1e-3, 1e-3)):
+        p0 = _params(**kw) if tol is None else _params(met_fit_tol=tol, **kw)
+        d = ad.solve(p0, met)
         p = d.params
-        tol = 1e-4 if tol is None else tol
+        assert p0.solver.met_fit_tol == (0.0 if tol is None else tol)     # the caller's are not changed
+        tol = 100 * p.solver.epsilon if tol is None else tol
         assert p.solver.met_fit_tol == tol
         vd = VelocityContainer(p, met, ChebContainer(p).x)
-        H, M = p.source.PlumeHeight, p.solver.met_cheb_N
+        H = p.source.PlumeHeight
+        assert np.array_equal(vd.part, vel.part) and vd.M_p.sum() < vel.M_p.sum()
+        for q in range(vd.part.size - 1):
+            err, bias = _met_fit_errors(p, met, vd.part[q], vd.part[q + 1], H, vd.M_p[q])
+            assert err <= tol and bias <= MET_FIT_BIAS * tol
         for g in range(2):
-            assert vd.n_el[g] < vel.n_el[g]
-            for q in range(vd.part.size - 1):
-                assert _met_fit_error(p, met, vd.part[q], vd.part[q + 1], H, vd.M_p[q]) <= tol
             assert np.all(np.isin(vd.part, vd.bps[g, : vd.n_el[g] + 1]))   # every element in one piece
         assert d.converged
         assert np.allclose(_mass_ratio(d), 1.0, rtol=0, atol=_MASS_TOL)
-        assert np.max(np.abs(d.C0_FT - ex.C0_FT)) < tol * s
-    t = ad.solve(_params(met_fit_tol=1e-5, **kw), met)
-    assert np.max(np.abs(t.C0_FT - ex.C0_FT)) < 1e-5 * s
+        assert np.max(np.abs(d.C0_FT - ex.C0_FT)) < bound * s
     # the coefficients come from the partition, not the element layout:
     # other layer thicknesses give the same result to the solver tolerance
     u = ad.solve(_params(met_fit_tol=1e-4, **kw), met)
     w = ad.solve(_params(met_fit_tol=1e-4, element_factor=60.0, **kw), met)
     vu = VelocityContainer(u.params, met, ChebContainer(u.params).x)
     vw = VelocityContainer(w.params, met, ChebContainer(w.params).x)
-    assert vu.part.size == 11 and np.array_equal(vu.part, vw.part)
+    assert vu.part.size == 21 and np.array_equal(vu.part, vw.part)
     assert not np.array_equal(vu.bps, vw.bps)
     assert np.max(np.abs(u.C0_FT - w.C0_FT)) < 1e-7 * s
+    with pytest.raises(ValueError, match="met_fit_tol >= 0"):
+        ad.solve(_params(met_fit_tol=-1.0, **kw), met)
+
+
+def test_met_partition_dense():
+    # Pressure-level data (at most 42 levels: MERRA-2) are never dense, so
+    # every level below the plume top is a boundary; a profile with more
+    # than 64 levels below it is merged into pieces, fitted to at least
+    # 1e-4 by default.  The automatic tolerance of a profile that needs more
+    # than MAX_ELEMENTS pieces (radiosonde winds, rounded to 1 knot) is
+    # loosened to at most 1e-3, with a warning; a set one is not.
+    from ashdisperse.containers.velocities import (MAX_ELEMENTS, choose_partition, dense_profile,
+                                                   fixed_levels)
+    from ashdisperse.interface import set_met_parameters, set_model_parameters
+
+    def prepared(m, **kw):
+        p = set_met_parameters(_params(**kw), m)
+        p = set_model_parameters(p, m)
+        p.update()
+        return p
+
+    def profile(dz, n, knot=0.0):
+        z = dz * np.arange(n)
+        u = 20.0 * np.cos(np.pi * z / 10e3)
+        if knot:
+            u = knot * np.round(u / knot)
+        m = MetData()
+        m.set_zuv_data(z, u, 5.0 + 0.0 * z)
+        return m
+
+    m = profile(235.0, 61)                  # 42 levels below 10 km
+    p = prepared(m)
+    H = p.source.PlumeHeight
+    assert np.count_nonzero(m.z_data[1:] < H) == 42 and not dense_profile(m, H)
+    part, sizes, tol, tol0 = choose_partition(p, m, H, p.solver.met_cheb_N)
+    assert tol == tol0 == 100 * p.solver.epsilon
+    assert np.allclose(part[1:-1], fixed_levels(m, H), rtol=0, atol=1e-15) and part.size == 44
+    m = profile(150.0, 101)                 # 66 levels
+    p = prepared(m)
+    assert dense_profile(m, H) and fixed_levels(m, H).size == 0
+    part, sizes, tol, tol0 = choose_partition(p, m, H, p.solver.met_cheb_N)
+    assert tol == tol0 == 1e-4 and part.size - 1 < 66
+    m = profile(50.0, 801, knot=0.51)       # radiosonde
+    p = prepared(m)
+    part, sizes, tol, tol0 = choose_partition(p, m, H, p.solver.met_cheb_N)
+    assert (tol0, tol) == (1e-4, 1e-3) and part.size - 1 <= MAX_ELEMENTS
+    with pytest.warns(UserWarning, match="fitted to 1.0e-03"):
+        r = ad.solve(_params(Nx_log2=3, Ny_log2=3), m)
+    assert r.params.solver.met_fit_tol == 1e-3
+    with pytest.raises(ValueError, match="too many lower-domain elements"):
+        ad.solve(_params(Nx_log2=3, Ny_log2=3, met_fit_tol=1e-4), m)
 
 
 def _model_params(met, **kw):
@@ -853,7 +909,8 @@ def test_kappa_v_profile_consistent(met):
     s = np.abs(r.Cz_FT).max()
     alg = ad.solve(_kv_params(*_BL, upper_map_factor=4.0, **kw), met)
     assert np.max(np.abs(alg.Cz_FT - r.Cz_FT)) < 1e-7 * s
-    ref = ad.solve(_kv_params(*_BL, epsilon=1e-12, maxN_log2=9, **kw), met)
+    ref = ad.solve(_kv_params(*_BL, epsilon=1e-12, maxN_log2=9,
+                              met_fit_tol=r.params.solver.met_fit_tol, **kw), met)   # (the same met fit)
     assert np.allclose(_mass_ratio(ref), 1.0, rtol=0, atol=_MASS_TOL)
     assert np.max(np.abs(ref.Cz_FT - r.Cz_FT)) < 1e-7 * s
     # the reference scale only scales the equations
@@ -1127,7 +1184,7 @@ _FILE_DEFAULTS = dict(
     source=dict(radius=10e3, PlumeHeight=10e3, MER=1e6, duration=18000.0, name=""),
     solver=dict(domX=1.5, domY=1.5, minN_log2=4, maxN_log2=8, Nx_log2=8, Ny_log2=8, epsilon=1e-8,
                 fft_tol=1e-10, fft_window=4, met_cheb_N=33, z_top=50e3, upper_map_factor=10.0,
-                element_factor=30.0, met_fit_tol=1e-4, element_min_N_log2=0),
+                element_factor=30.0, met_fit_tol=0.0, element_min_N_log2=0),
     physical=dict(Kappa_h=100.0, Kappa_v=10.0, g=9.81, mu=1.85e-5, Kappa_v_model="none", blh=0.0,
                   u_star=0.0, heat_flux=0.0, mixing_length=150.0),
     output=dict(start=0.0, stop=40e3, step=1e3),

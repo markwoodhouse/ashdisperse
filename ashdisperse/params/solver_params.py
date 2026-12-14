@@ -47,7 +47,7 @@ class SolverParameters:
         upper_map_factor=10.0,
         element_factor=30.0,
         fft_window=4,
-        met_fit_tol=1e-4,
+        met_fit_tol=0.0,
         element_min_N_log2=0,
         interest_radius=0.0,
         element_split=5000.0,
@@ -109,11 +109,15 @@ class SolverParameters:
         # The winds, settling speeds and Kappa_v are fitted on a partition of
         # the lower domain at the met levels, with each piece split until its
         # fit misses the met data by at most met_fit_tol (winds relative to
-        # U_scale, settling speeds relative to themselves).  The data are
-        # linear between levels, so a small met_fit_tol puts a boundary at
-        # every level and the ODE coefficients are the data themselves; a
-        # larger one is faster.  (One fit over [0, H] was 0.1-1% out on
-        # reanalysis levels.)
+        # U_scale, settling speeds relative to themselves), with its mean
+        # error a tenth of that.  Every met level below the plume top is a
+        # boundary unless there are more than 64 (pressure-level data never
+        # have), so the winds, linear between levels, are exact.  0 (the
+        # default) is automatic: 100 epsilon, at least 1e-4 for a dense
+        # profile, loosened up to 1e-3 if the profiles need more than 128
+        # pieces; the result records the tolerance used.  It bounds the fits,
+        # not the solution, whose error follows the fits' bias.  (One fit
+        # over [0, H] was 0.1-1% out on reanalysis levels.)
         self.met_fit_tol = np.float64(met_fit_tol)
         # The lower elements start their Chebyshev ladder at N =
         # 2^element_floor_log2() (or minN, if larger): element_min_N_log2,
@@ -245,8 +249,8 @@ class SolverParameters:
             raise ValueError("In SolverParameters, must have element_factor>0")
         if self.element_split < 0:
             raise ValueError("In SolverParameters, must have element_split >= 0 (0: no split)")
-        if self.met_fit_tol <= 0:
-            raise ValueError("In SolverParameters, must have met_fit_tol>0")
+        if self.met_fit_tol < 0:
+            raise ValueError("In SolverParameters, must have met_fit_tol >= 0 (0: automatic)")
         if self.z_top <= 0:
             raise ValueError("In SolverParameters, must have z_top>0")
         if self.interest_radius < 0:
@@ -311,7 +315,10 @@ class SolverParameters:
         print("  Upper-domain map factor, upper_map_factor = ", self.upper_map_factor)
         print("  Lower-domain element factor, element_factor = ", self.element_factor)
         print("  Longest lower element (settling-diffusion lengths), element_split = ", self.element_split)
-        print("  Met profile fit tolerance on the lower domain, met_fit_tol = ", self.met_fit_tol)
+        if self.met_fit_tol == 0:
+            print("  Met profile fit tolerance on the lower domain, met_fit_tol = 0 (automatic)")
+        else:
+            print("  Met profile fit tolerance on the lower domain, met_fit_tol = ", self.met_fit_tol)
         print("  Lower elements start at N = ", 2**self.element_floor_log2(),
               " (element_min_N_log2 = ", self.element_min_N_log2, ", 0 = by epsilon)")
         if self.interest_extent.size == 4:
