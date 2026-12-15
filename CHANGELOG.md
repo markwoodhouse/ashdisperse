@@ -13,6 +13,30 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+Parameter files: misspelt and unused keys are reported.
+
+### Changed
+- `load_parameters` warns about a section or key of a parameter file that
+  neither this package nor the Fortran code reads. A misspelt key, such
+  as `met_fit_tolerance`, took its default without a word. Ignored
+  without a warning:
+  - the Fortran code's own sections (`[met]`, `[run]`, `[[ensemble]]`) and
+    `[solver]` keys (`banded`, `met_partition`);
+  - the removed `[solver]` options (`plateau_factor`, `upper_map`,
+    `emission_breakpoints`, `met_elements`, `h_refine`,
+    `h_refine_N_log2`).
+- `upper_map_factor`, unused since 0.10.0:
+  - `load_parameters` and `update_parameters` warn if it is set to
+    anything but 10;
+  - `save_parameters` and result files no longer write it (the Fortran
+    code reads files without it).
+- The interactive solver summary (`set_parameters`, the command line
+  without `-p`) shows `met_fit_tol` (automatic: 100 `epsilon`) and `z_top`.
+- The command line's `--threading-layer` help gives the real default: tbb
+  where numba can load it (not on Apple silicon Macs), else omp, else
+  workqueue.
+- Docs: the Fortran-only `[solver]` keys `banded` and `met_partition`.
+
 ## [0.10.0] - 2026-12-15
 
 The met profiles follow the data, and a `Kappa_v_model` the model, to the

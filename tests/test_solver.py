@@ -1315,6 +1315,47 @@ _FILE_DEFAULTS = dict(
 )
 
 
+def test_parameter_file_keys(tmp_path):
+    # load_parameters warns about sections and keys that neither code reads
+    # (a misspelt key would take its default without a word) and about
+    # upper_map_factor, which is no longer used; not about the Fortran code's
+    # own sections and keys, or removed options.  Saved files have no
+    # upper_map_factor.
+    import warnings
+    from ashdisperse.params import load_parameters, save_parameters
+    examples = os.path.join(os.path.dirname(__file__), "..", "examples")
+    base = ("[source]\nlatitude = 63.98\nlongitude = -19.67\n"
+            "[grains]\ndiameter = [1e-3]\ndensity = [1400.0]\nproportion = [1.0]\n"
+            "[emission]\nlower = [0.0]\nupper = [10000.0]\nSuzuki_k = [10.0]\n")
+    f = tmp_path / "p.toml"
+
+    def load(solver="", extra=""):
+        f.write_text(base + "[solver]\n" + solver + "\n" + extra)
+        return load_parameters(str(f))
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        load('banded = false\nmet_partition = "cost"\nplateau_factor = 2.0\nupper_map_factor = 10.0',
+             '[met]\nsource = "netcdf"\n[run]\noutput = "x.nc"\n[[ensemble]]\nMER = 2e6\n')
+        for name in ("hekla.toml", "hekla_source_ensemble.toml"):
+            load_parameters(os.path.join(examples, name))
+    with pytest.warns(UserWarning, match=r"\[solver\] met_fit_tolerance: not a parameter"):
+        p = load("met_fit_tolerance = 1e-3")
+    assert p.solver.met_fit_tol == 0.0
+    with pytest.warns(UserWarning, match=r"\[solvr\] is not a section"):
+        load("", "[solvr]\nepsilon = 1e-10\n")
+    with pytest.warns(UserWarning, match="upper_map_factor is no longer used"):
+        load("upper_map_factor = 4.0")
+    with pytest.warns(UserWarning, match="upper_map_factor is no longer used"):
+        ad.update_parameters(p, upper_map_factor=4.0)
+    saved = tmp_path / "s.toml"
+    save_parameters(p, file=str(saved))
+    assert "upper_map_factor" not in saved.read_text()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        load_parameters(str(saved))
+
+
 def test_parameter_file_defaults(tmp_path):
     # Only the source location, grains and emission are required; the rest
     # takes the defaults, the same as the Fortran code's

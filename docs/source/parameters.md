@@ -12,8 +12,11 @@ Only these keys are required:
 
 Lists have one entry per grain class. Units are SI: m, s, kg.
 
-The Fortran code also reads `[met]` and `[run]` sections. Python ignores
-them; see {doc}`fortran`.
+The Fortran code also reads `[met]`, `[run]` and `[[ensemble]]` sections,
+and the `[solver]` keys `banded` and `met_partition` (below). Python ignores
+them; see {doc}`fortran`. `ad.load_parameters` warns about any other section
+or key that it doesn't read, such as a misspelt key, which would otherwise
+take its default.
 
 ## `[source]`: the eruption
 
@@ -91,7 +94,15 @@ area of interest (`interest_radius`).
 | `element_factor` | 30 | thickness of the layers at the ground and the plume top, in settling-diffusion lengths |
 | `element_split` | 5000 | longest lower element, in settling-diffusion lengths (0: no split) |
 | `element_min_N_log2` | 0 | first rung of the elements' ladder (0: 32 points if `epsilon` ≤ 1e-10, else 64) |
-| `upper_map_factor` | 10 | no longer used (the domain above the plume top is elements with a decay condition at their top); accepted so that older files read |
+| `upper_map_factor` | 10 | no longer used (the domain above the plume top is elements with a decay condition at their top). Read so that older files load, with a warning if it isn't 10; no longer written |
+
+The Fortran code also reads two `[solver]` keys that Python ignores, since
+it always solves by collocation on the bisection partition:
+
+| key | default | meaning |
+|---|---|---|
+| `banded` | false | Fortran: solve the elements as banded ultraspherical systems instead of by collocation (CPU only) |
+| `met_partition` | `"auto"` | Fortran: how the met partition is chosen, `"bisect"` or `"cost"` (the least banded solve time); `"auto"` is `"cost"` with `banded`, else `"bisect"` |
 
 See {doc}`method` for what these do.
 

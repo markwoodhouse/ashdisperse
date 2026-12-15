@@ -56,7 +56,9 @@ def _parser() -> argparse.ArgumentParser:
                         "file's [solver] interest_extent or interest_radius)")
     s.add_argument("--threads", type=int, metavar="N", help="number of threads (default: all CPUs)")
     s.add_argument("--threading-layer", choices=("tbb", "omp", "workqueue"),
-                   help="numba threading layer (default tbb, or NUMBA_THREADING_LAYER)")
+                   help="numba threading layer (default: NUMBA_THREADING_LAYER if set, else tbb "
+                        "where numba can load it, as not on Apple silicon Macs, else omp if it "
+                        "loads, else workqueue)")
     o = p.add_argument_group("output")
     o.add_argument("-o", "--out", type=pathlib.Path, default=pathlib.Path("."), metavar="DIR",
                    help="output directory (default: the current one)")

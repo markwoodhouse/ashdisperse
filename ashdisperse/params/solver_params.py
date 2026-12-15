@@ -344,7 +344,6 @@ def _solver_dict(p):
         'fft_window': int(p.fft_window),
         'met_cheb_N': int(p.met_cheb_N),
         'z_top': float(p.z_top),
-        'upper_map_factor': float(p.upper_map_factor),
         'element_factor': float(p.element_factor),
         'element_split': float(p.element_split),
         'met_fit_tol': float(p.met_fit_tol),
@@ -368,7 +367,6 @@ def _solver_params_equal(p1: SolverParameters, p2: SolverParameters) -> bool:
         (p1.fft_window == p2.fft_window) and
         (p1.met_cheb_N == p2.met_cheb_N) and
         (p1.z_top == p2.z_top) and
-        (p1.upper_map_factor == p2.upper_map_factor) and
         (p1.element_factor == p2.element_factor) and
         (p1.element_split == p2.element_split) and
         (p1.emission_breakpoints == p2.emission_breakpoints) and

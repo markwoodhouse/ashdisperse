@@ -167,6 +167,21 @@ def print_solver_parameters(solver_params):
             solver_params.Ny, solver_params.Ny_log2
         )
     )
+    from ..containers.velocities import DENSE_FIT_TOL, MET_FIT_EPS_FACTOR
+    if solver_params.met_fit_tol == 0:
+        print_text(
+            "  Met profile fit tolerance, met_fit_tol = 0 (automatic: {:g} epsilon = {:g}, "
+            "at least {:g} for a dense profile)".format(
+                MET_FIT_EPS_FACTOR, MET_FIT_EPS_FACTOR * solver_params.epsilon, DENSE_FIT_TOL
+            )
+        )
+    else:
+        print_text(
+            "  Met profile fit tolerance, met_fit_tol = {}".format(solver_params.met_fit_tol)
+        )
+    print_text(
+        "  Met profiles held constant above z_top = {} m".format(solver_params.z_top)
+    )
     print_text("********************")
 
 
