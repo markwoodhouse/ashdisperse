@@ -13,10 +13,53 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-15
+
 The met profiles follow the data, and a `Kappa_v_model` the model, to the
-solver's accuracy by default, as in the Fortran code.
+solver's accuracy by default, as in the Fortran code. The solution above
+the plume top is accurate to `epsilon`.
 
 ### Changed
+- **Elements above the plume top, with a decay condition at the top of the
+  column**, replace the mapped upper domain (as in the Fortran code):
+  - each grain class has elements above the plume top to where its mean
+    mode has decayed by exp(-(log(1/`epsilon`) + 2)), or to `z_top` (at
+    least 1.5 times the plume height);
+  - they break where it has decayed by exp(-5), and at the met levels
+    above the plume top (a partition of its own, as below it);
+  - above the column the profiles are held at their values at its top,
+    where each mode has an exact exponential solution: the top condition is
+    C' = lambda C, the no-flux condition for the mean mode. The output
+    altitudes above the column take that solution.
+
+  The mapped domain fitted the profiles above the plume top with one
+  33-point series over all heights, and missed the met levels. On Hekla
+  (64², 8 threads, `epsilon` 1e-8) the finest class was 1.2e-6 from the
+  Fortran code's result in the ground loads (3.8e-6 aloft); it is now
+  within 4.5e-12, in the same time (4.25 s, against 4.16 s). On the Sunda
+  cases (Krakatau VEI 6 and others, Fortran code) the old domain was up to
+  6.6e-7 from a column ending at exp(-40) in the ground loads; the new one
+  is within 4.8e-13.
+  - The elements above the plume top use a chop test relative to the
+    mode's largest value below the plume top, and start one ladder level
+    lower (`core.UPPER_LEVEL_DROP`).
+  - `[solver] upper_map_factor` is no longer used, but is still read.
+    `met_cheb_N` is the largest fit size above the plume top, as below
+    it.
+  - `VelocityContainer`:
+    - new: `nup`, `top_U`, `top_V`, `top_W`, `top_K`, `part_up`, `M_pu`,
+      `cU_pu`, `cV_pu`, `cW_pu`, `cK_pu`, `fit_tol_up`, `fit_tol_up0`;
+    - `bps` and `el_*` hold the elements above the plume top after those
+      below it;
+    - removed: `z`, `U`, `V`, `Ws`, `dWs`, `Kf`, `dKf`, `ell`,
+      `Cheb_upper`;
+    - an optional `margin` argument (default `UPPER_MARGIN`, 2).
+  - New: `velocities.decay_heights`, `upper_partition`,
+    `choose_upper_partition`, `MAX_UP` (96), `UPPER_MARGIN`,
+    `UPPER_LAYER`; `core.top_decay`. Removed: `core.UpperODE_from`,
+    `velocities.upper_map_scales`.
+  - `ade_mode_solve_grain_from` ignores `k_upper` and returns the lower
+    level twice.
 - **`[solver] met_fit_tol` is automatic by default** (0):
   - 100 `epsilon`, so 1e-6 at the default `epsilon`;
   - at least 1e-4 for a dense profile, which has more than 64 met levels

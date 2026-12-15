@@ -27,7 +27,7 @@ from numba import parallel_chunksize
 from .config import get_chunk_size
 from .config.config import ensure_threads
 from .containers import ChebContainer, VelocityContainer
-from .containers.velocities import MAX_ELEMENTS
+from .containers.velocities import MAX_ELEMENTS, MAX_UP
 from .core import AshDisperseResult
 from .interface import (set_met, set_met_parameters, set_model_parameters,
                         set_parameters)
@@ -244,6 +244,10 @@ def _solve(parameters, met_data, old, full, timer, square_grid):
     if velocities.fit_tol > velocities.fit_tol0:
         warnings.warn(f"met_fit_tol: the profiles need more than {MAX_ELEMENTS} pieces at "
                       f"{velocities.fit_tol0:.1e}; fitted to {velocities.fit_tol:.1e}", stacklevel=3)
+    if velocities.fit_tol_up > max(velocities.fit_tol_up0, velocities.fit_tol) * (1 + 1e-9):
+        warnings.warn(f"met_fit_tol: above the plume top the profiles need more than {MAX_UP} "
+                      f"pieces at {velocities.fit_tol_up0:.1e}; fitted to {velocities.fit_tol_up:.1e}",
+                      stacklevel=3)
     parameters.solver.met_fit_tol = velocities.fit_tol
 
     Ng = parameters.grains.bins

@@ -29,20 +29,16 @@ def _cheb_val(c, x):
     cache=True,
 )
 def ade_mode_solve_grain_from(grain_i, kx, ky, fxy_ij, cheby, parameters, vel, k_lower, k_upper):
-    """Solve one Fourier mode for one grain class, starting the Chebyshev
-    ladders at the levels k_lower (lower elements) and k_upper (upper
-    domain).  Returns the ground value, the profile at the output altitudes
-    and the levels used."""
+    """Solve one Fourier mode for one grain class on the elements of its
+    column (core.LowerElements), with the decay condition at the top of the
+    column (core.top_decay), starting the Chebyshev ladder at level
+    k_lower.  Returns the ground value, the profile at the output altitudes
+    and the levels used (k_upper is not used, and the second level is the
+    first: there is no separate upper domain)."""
     z = parameters.output.altitudes / parameters.source.PlumeHeight
-    Nlow = 0
-    for iz in range(z.size):
-        if z[iz] <= 1:
-            Nlow += 1
     conc_z_ft = np.zeros(z.size, dtype=np.complex128)
 
-    l2_c, k_up = core.UpperODE_from(kx, ky, grain_i, cheby, parameters, vel, k_upper)
-    ell = vel.ell[grain_i]
-    upper_flux = (2.0 / ell) * cheb.cheb_dif_m1(l2_c)
+    upper_flux = core.top_decay(kx, ky, grain_i, parameters, vel)
 
     # lower elements start at N = 2^element_floor_log2() (SolverParameters)
     n_floor = 2 ** parameters.solver.element_floor_log2()
@@ -57,10 +53,15 @@ def ade_mode_solve_grain_from(grain_i, kx, ky, fxy_ij, cheby, parameters, vel, k
     comb, sizes, Vv, k_lo = core.LowerElements(
         kx, ky, fxy_ij, grain_i, cheby, parameters, vel, k0, upper_flux
     )
-    E = vel.n_el[grain_i]
+    E = vel.n_el[grain_i] + vel.nup[grain_i]
+    z_m = vel.bps[grain_i, E]  # the top of the column
 
     conc_0_ft = cheb.cheb_val_m1(np.ascontiguousarray(comb[0, : sizes[0]]))
-    for iz in range(Nlow):
+    for iz in range(z.size):
+        if z[iz] > z_m:
+            # above the column: the exact solution of the frozen layer
+            conc_z_ft[iz] = Vv[E - 1] * np.exp(upper_flux * (z[iz] - z_m))
+            continue
         e = 0
         while e < E - 1 and z[iz] > vel.bps[grain_i, e + 1]:
             e += 1
@@ -68,13 +69,8 @@ def ade_mode_solve_grain_from(grain_i, kx, ky, fxy_ij, cheby, parameters, vel, k
         zb = vel.bps[grain_i, e + 1]
         xe = 2.0 * (z[iz] - za) / (zb - za) - 1.0
         conc_z_ft[iz] = _cheb_val(np.ascontiguousarray(comb[e, : sizes[e]]), xe)
-    for iz in range(z.size - Nlow):
-        l2_v = 0.0 + 0.0j
-        for n in range(l2_c.size):
-            l2_v += vel.Cheb_upper[grain_i, iz, n] * l2_c[n]
-        conc_z_ft[Nlow + iz] = Vv[E - 1] * l2_v
 
-    return conc_0_ft, conc_z_ft, k_lo, k_up
+    return conc_0_ft, conc_z_ft, k_lo, k_lo
 
 
 @njit(int64(int64[:, :, ::1], int64, int64, int64, int64), cache=True)

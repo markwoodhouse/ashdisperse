@@ -65,80 +65,50 @@ def ode_extent(parameters, grain_i):
             parameters.model.Ly[grain_i] * parameters.model.yScale[grain_i] / X)
 
 
+# The collocation solve starts the elements above the plume top this many
+# levels below the others (N = 32 at the default floor of 64): their chop
+# test is relative to the mode's scale (_upper_resolved), and on Hekla
+# (Fortran, 128^2, epsilon = 1e-8) this takes 8-10% off the solve at the
+# same accuracy; two levels is slower.
+UPPER_LEVEL_DROP = 1
+
+
 @jit(
-    Tuple((complex128[::1], int64))(
-        float64,
-        float64,
-        int64,
-        ChebContainer_type,
-        Parameters_type,
-        VelocityContainer_type,
-        int64,
-    ),
+    complex128(float64, float64, int64, Parameters_type, VelocityContainer_type),
     nopython=True,
     cache=True,
-    fastmath=False,
 )
-def UpperODE_from(kx, ky, grain_i, cheby, parameters, velocities, k_start):
-    """Upper-domain solve starting the Chebyshev ladder at level k_start.
-
-    Returns the coefficients and the level used; the level is cheby.N.size
-    if the largest N did not converge.
-    """
+def top_decay(kx, ky, grain_i, parameters, velocities):
+    """The condition C' = lam C (d/d(z/H)) at the top of the column of
+    grain class grain_i for the mode (kx, ky): above it the profiles are
+    frozen (velocities.top_U, top_V, top_W, top_K), and lam is the decaying
+    root of a Kf l'' + Ws l' + (kk - i pi (kx/Lx U + ky/Ly V)) l = 0 (for
+    the mean mode -Ws/(a Kf): no flux through the top)."""
     pi = np.pi
+    rPe = 1.0 / parameters.model.Peclet_number
     Vratio = parameters.model.Velocity_ratio[grain_i]
     Lx, Ly = ode_extent(parameters, grain_i)
-    rPe = 1.0 / parameters.model.Peclet_number # reciprocal Peclet number
-    R = parameters.model.Diffusion_ratio
-    # Upper-domain map z/H = 1 - ell log((1-x)/2), with J = dx/dz =
-    # (1-x)/ell and J' = -(1-x)/ell^2 (z in units of H):
-    # d/dz = J d/dx, d2/dz2 = J^2 d2/dx2 + J' d/dx.
-    ell = velocities.ell[grain_i]
-    a_diff = rPe * Vratio / R
     kxL = kx / Lx
     kyL = ky / Ly
-    kk = -pi * pi * rPe / Vratio * (kxL * kxL + kyL * kyL)
+    q = complex(-pi * pi * rPe / Vratio * (kxL * kxL + kyL * kyL),
+                -pi * (kxL * velocities.top_U[grain_i] + kyL * velocities.top_V[grain_i]))
+    d2 = rPe * Vratio / parameters.model.Diffusion_ratio * velocities.top_K[grain_i]
+    W = velocities.top_W[grain_i]
+    return -(W + np.sqrt(complex(W * W) - 4.0 * d2 * q)) / (2.0 * d2)
 
-    k_used = cheby.N.size  # not converged unless the loop breaks
-    for k in range(min(k_start, cheby.N.size - 1), cheby.N.size):
-        N = cheby.N[k]
-        x, Tn, dTn, d2Tn = cheby.get_cheb(k)
 
-        # Row N-1 (x = 1, z = infinity) is replaced by a boundary condition.
-        c2 = np.zeros(N, dtype=np.float64)
-        c1 = np.zeros(N, dtype=np.float64)
-        c0 = np.zeros(N, dtype=np.complex128)
-        for r in range(N - 1):
-            # a Kf C_zz + (Ws + a dKf) C_z, with d/dz = J d/dx, d2/dz2 = J^2 d2/dx2 + J' d/dx
-            omx = 1.0 - x[r]
-            Kf = velocities.Kf[r, k, grain_i]
-            Wk = velocities.Ws[r, k, grain_i] + a_diff * velocities.dKf[r, k, grain_i]
-            c2[r] = omx * omx / (ell * ell) * a_diff * Kf
-            c1[r] = omx / ell * Wk - Kf * (omx * a_diff / (ell * ell))
-            c0[r] = complex(
-                velocities.dWs[r, k, grain_i] + kk,
-                -pi * (kxL * velocities.U[r, k, grain_i] + kyL * velocities.V[r, k, grain_i]),
-            )
-
-        L = assemble_operator(c2, c1, c0, Tn, dTn, d2Tn)
-        b = np.zeros((1, N), dtype=np.complex128)
-
-        L[0, :] = Tn[0, :]
-        L[-1, :] = Tn[-1, :]
-
-        b[0, 0] = 1.0
-
-        solve_inplace(L, b)
-
-        # The chop test decides convergence; the full series is returned.
-        co = b[0]
-        cut = standard_chop(np.abs(co), parameters.solver.epsilon)
-
-        if cut < N:
-            k_used = k
-            break
-
-    return co, k_used
+@jit(boolean(complex128[::1], float64, float64), nopython=True, cache=True)
+def _upper_resolved(c, eps, scale):
+    """Whether the series c of an element above the plume top is resolved:
+    to epsilon of the mode's scale (the largest interface value below the
+    plume top), not of its own size, which decays by exp(-I) up the
+    column."""
+    a = np.abs(c)
+    amp = np.max(a)
+    if amp <= eps * scale:
+        return True
+    tol = eps * max(1.0, scale / amp)
+    return standard_chop(a, tol) < c.size
 
 
 @jit(
@@ -158,29 +128,32 @@ def UpperODE_from(kx, ky, grain_i, cheby, parameters, velocities, k_start):
     fastmath=False,
 )
 def LowerElements(kx, ky, fxy_ij, grain_i, cheby, parameters, velocities, k_start, upper_flux):
-    """Lower-domain solve on spectral elements by static condensation.
+    """Solve of the column on spectral elements by static condensation.
 
-    The lower domain [0, 1] (z/H) is split at velocities.bps[grain_i].  Each
-    element e is solved on its own Chebyshev grid for a particular solution
-    p_e (source, zero boundary data) and homogeneous solutions with unit
-    value at one end:
+    The column is split at velocities.bps[grain_i]: n_el elements below the
+    plume top, nup above it (no source there).  Each element e is solved on
+    its own Chebyshev grid for a particular solution p_e (source, zero
+    boundary data) and homogeneous solutions with unit value at one end:
         bottom element: p + V_1 h,          h'(0) = 0, h(top) = 1
         element e >= 1: p + V_e g + V_{e+1} h,  g(bot) = 1, h(top) = 1
-    The interface values V (V_E = C(H)) follow from flux continuity at every
-    interface and, at z = H, with the upper solution C = V_E l2, whose flux
-    per unit C(H) is upper_flux.  This is algebraically the coupled
-    spectral-element system, at the cost of one small LU per element.
+    The interface values V follow from flux continuity at every interface
+    and, at the top of the column, C' = upper_flux C (top_decay).  This is
+    algebraically the coupled spectral-element system, at the cost of one
+    small LU per element.
 
     Convergence is tested on each element's combined coefficients (the
     individual homogeneous solutions contain settling layers that the sum
-    does not), and only unresolved elements are refined.
+    does not; above the plume top relative to the mode's scale,
+    _upper_resolved, starting UPPER_LEVEL_DROP levels lower), and only
+    unresolved elements are refined.
 
     Returns combined coefficients (E, maxN), the number of coefficients of
     each element, the interface values (E) and the lowest level used; the
     level is cheby.N.size if an element did not converge at the largest N.
     """
     pi = np.pi
-    E = velocities.n_el[grain_i]
+    Elow = velocities.n_el[grain_i]
+    E = Elow + velocities.nup[grain_i]
     nlev = cheby.N.size
     maxN = cheby.N[nlev - 1]
     eps = parameters.solver.epsilon
@@ -199,6 +172,8 @@ def LowerElements(kx, ky, fxy_ij, grain_i, cheby, parameters, velocities, k_star
     need = np.zeros(E, dtype=boolean)
     for e in range(E):
         ks[e] = min(k_start, nlev - 1)
+        if e >= Elow:
+            ks[e] = max(0, ks[e] - UPPER_LEVEL_DROP)
         need[e] = True
         Js[e] = 0.5 * (velocities.bps[grain_i, e + 1] - velocities.bps[grain_i, e])
     Vv = np.zeros(E, dtype=np.complex128)
@@ -221,15 +196,16 @@ def LowerElements(kx, ky, fxy_ij, grain_i, cheby, parameters, velocities, k_star
             c0 = -1j * pi * (kx / Lx * U + ky / Ly * V) + dWs + kk
             L = assemble_operator(c2, np.ascontiguousarray(c1), c0, Tn, dTn, d2Tn)
             b = np.zeros((3, N), dtype=np.complex128)  # one right-hand side per row
-            fz = Source_z_dimless(np.ascontiguousarray(zt),
-                                  parameters.emission.profile[grain_i],
-                                  parameters.emission.Suzuki_k[grain_i],
-                                  parameters.emission.lower[grain_i],
-                                  parameters.emission.upper[grain_i],
-                                  parameters.source.PlumeHeight,
-                                  parameters.model.emission_top(grain_i, parameters.emission.upper[grain_i]))
-            parameters.model.mask_gaps(grain_i, parameters.source.PlumeHeight * zt, fz)
-            b[0, :] = -fxy_ij * fz
+            if e < Elow:
+                fz = Source_z_dimless(np.ascontiguousarray(zt),
+                                      parameters.emission.profile[grain_i],
+                                      parameters.emission.Suzuki_k[grain_i],
+                                      parameters.emission.lower[grain_i],
+                                      parameters.emission.upper[grain_i],
+                                      parameters.source.PlumeHeight,
+                                      parameters.model.emission_top(grain_i, parameters.emission.upper[grain_i]))
+                parameters.model.mask_gaps(grain_i, parameters.source.PlumeHeight * zt, fz)
+                b[0, :] = -fxy_ij * fz
             b[0, 0] = 0.0
             b[0, N - 1] = 0.0
             if e == 0:
@@ -278,6 +254,9 @@ def LowerElements(kx, ky, fxy_ij, grain_i, cheby, parameters, velocities, k_star
         # combine and test convergence element by element
         any_need = False
         failed = False
+        scale = 0.0
+        for m in range(Elow):
+            scale = max(scale, abs(Vv[m]))
         for e in range(E):
             N = sizes[e]
             for n in range(N):
@@ -287,8 +266,11 @@ def LowerElements(kx, ky, fxy_ij, grain_i, cheby, parameters, velocities, k_star
                     comb[e, n] = raw[e, 0, n] + Vv[e - 1] * raw[e, 1, n] + Vv[e] * raw[e, 2, n]
             for n in range(N, maxN):
                 comb[e, n] = 0.0
-            cut = standard_chop(np.abs(comb[e, :N]), eps)
-            if cut >= N:
+            if e < Elow:
+                ok = standard_chop(np.abs(comb[e, :N]), eps) < N
+            else:
+                ok = _upper_resolved(np.ascontiguousarray(comb[e, :N]), eps, scale)
+            if not ok:
                 if ks[e] < nlev - 1:
                     ks[e] += 1
                     need[e] = True

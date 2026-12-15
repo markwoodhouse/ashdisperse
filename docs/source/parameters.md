@@ -85,13 +85,13 @@ area of interest (`interest_radius`).
 | `fft_window` | 4 | see `fft_tol` |
 | `interest_radius` | 0 | radius of the area of interest (m; 0: none). Ash landing beyond 1.5 times it is not modelled, which makes fine classes far cheaper |
 | `interest_extent` | `[]` | the area of interest as a box, `[xmin, xmax, ymin, ymax]` (m from the vent), such as the rasters' extent; replaces `interest_radius`. Ash landing outside the box padded by half the distance of its furthest corner is not modelled, and `resolve_load` resolves the contour inside the box |
-| `met_fit_tol` | 0 | largest error of the met profiles (and a `Kappa_v` profile) fitted on each piece of the lower domain; 0: automatic (100 `epsilon`, at least 1e-4 for a profile with more than 64 levels below the plume top) |
+| `met_fit_tol` | 0 | largest error of the met profiles (and a `Kappa_v` profile) fitted on each piece of the column; 0: automatic (100 `epsilon`, at least 1e-4 for a profile with more than 64 levels below the plume top) |
 | `met_cheb_N` | 33 | largest interpolation size of the met profiles on an element |
-| `z_top` | 50000 | height (m) above which the met profiles are held constant |
+| `z_top` | 50000 | height (m) above which the met profiles are held constant; the elements above the plume top end there at the latest (at least 1.5 times the plume height) |
 | `element_factor` | 30 | thickness of the layers at the ground and the plume top, in settling-diffusion lengths |
 | `element_split` | 5000 | longest lower element, in settling-diffusion lengths (0: no split) |
 | `element_min_N_log2` | 0 | first rung of the elements' ladder (0: 32 points if `epsilon` ≤ 1e-10, else 64) |
-| `upper_map_factor` | 10 | scale of the map of the domain above the plume, in settling-diffusion lengths |
+| `upper_map_factor` | 10 | no longer used (the domain above the plume top is elements with a decay condition at their top); accepted so that older files read |
 
 See {doc}`method` for what these do.
 

@@ -134,7 +134,7 @@ def test_long_elements_split(met):
     # elements longer than element_split settling-diffusion lengths are split
     # into equal parts, keeping every breakpoint; the solution is unchanged
     from ashdisperse.containers import ChebContainer, VelocityContainer
-    from ashdisperse.containers.velocities import MAX_ELEMENTS
+    from ashdisperse.containers.velocities import MAX_ELEMENTS, settling_lengths
     from ashdisperse.params.params import copy_parameters
     set_num_threads(2)
     base = ad.solve(_params(element_split=0.0), met)
@@ -146,9 +146,10 @@ def test_long_elements_split(met):
             b0 = vb.bps[k, : vb.n_el[k] + 1]
             b = v.bps[k, : v.n_el[k] + 1]
             assert all(np.min(np.abs(b - z)) == 0 for z in b0)
-        # 1 mm grains: delta = ell / upper_map_factor (ell within its limits)
-        assert 1e-4 < v.ell[0] < 1
-        delta = v.ell[0] / r.params.solver.upper_map_factor
+        # 1 mm grains: the settling-diffusion length at the plume top
+        P = r.params
+        Ws_H = met.settling_speed_array(P, np.array([P.source.PlumeHeight]), P.met.Ws_scale)[0, :]
+        delta = settling_lengths(P, Ws_H)[0]
         if split == 200.0:      # (at 50 the cap is loosened: too many elements)
             assert np.max(np.diff(v.bps[0, : v.n_el[0] + 1])) <= split * delta * (1 + 1e-9)
         assert v.n_el[0] > vb.n_el[0]
@@ -186,7 +187,8 @@ def test_mode_solve_matches_exact_solution():
     # the plume: in z/H each Fourier mode solves a C'' + W C' + c C = -F
     # below 1 (0 above) with C'(0) = 0, C and C' continuous at 1 and C -> 0,
     # whose solution is a sum of exponentials.  An independent check of the
-    # elements, the upper map and the coupling at z = H.
+    # elements below and above the plume top and the decay condition at the
+    # top of the column.
     from ashdisperse.containers import ChebContainer, VelocityContainer
     from ashdisperse.interface import set_met_parameters, set_model_parameters
     from ashdisperse.solver.solver import ade_mode_solve_grain_from
@@ -473,19 +475,92 @@ def test_unconverged_modes_flagged_and_warned(met, tmp_path):
     assert ref.converged is False
 
 
-def test_upper_map_scale(met):
-    # The upper-domain map is scaled to upper_map_factor settling-diffusion
-    # lengths; the scale changes only the discretisation
+def _decay_integral(p, met, g, z1):
+    """int_1^z1 Ws/(a Kf) d(z/H) (constant Kappa_v) for grain class g,
+    by Gauss-Legendre on 400 panels."""
+    H = p.source.PlumeHeight
+    mo = p.model
+    a = mo.Velocity_ratio[g] / (mo.Peclet_number * mo.Diffusion_ratio)
+    x, w = np.polynomial.legendre.leggauss(8)
+    edges = np.linspace(1.0, z1, 401)
+    total = 0.0
+    for za, zb in zip(edges[:-1], edges[1:]):
+        zm = 0.5 * (za + zb) + 0.5 * (zb - za) * x
+        ws = met.settling_speed_array(p, zm * H, p.met.Ws_scale)[:, g]
+        total += 0.5 * (zb - za) * np.sum(w * ws) / a
+    return total
+
+
+def test_column_top(met):
+    # Above the plume top each class has elements to where its mean mode has
+    # decayed by exp(-(log(1/epsilon) + UPPER_MARGIN)), with a break at
+    # exp(-UPPER_LAYER), and a decay condition at the top (the profiles
+    # frozen above it).  A much higher column changes the solution by less
+    # than epsilon; the column ends at z_top (at least 1.5 H) at the latest.
+    from ashdisperse.containers import ChebContainer, VelocityContainer
+    from ashdisperse.containers.velocities import UPPER_LAYER, UPPER_MARGIN
+    from ashdisperse.core.core import top_decay
+    from ashdisperse.solver.solver import ade_mode_solve_grain_from
     set_num_threads(2)
-    a = ad.solve(_params(), met)
-    b = ad.solve(_params(upper_map_factor=4.0), met)
-    assert a.converged and b.converged
-    for k in range(2):
-        scale = np.abs(a.C0_FT[..., k]).max()
-        assert np.max(np.abs(a.C0_FT[..., k] - b.C0_FT[..., k])) < 1e-9 * scale
-    assert np.max(np.abs(a.Cz_FT - b.Cz_FT)) < 1e-8 * np.abs(a.Cz_FT).max()
-    with pytest.raises(ValueError, match="upper_map_factor>0"):
-        ad.solve(_params(upper_map_factor=0.0), met)
+    r = ad.solve(_params(Nx_log2=4, Ny_log2=4), met)
+    p = r.params
+    cheby = ChebContainer(p)
+    vel = VelocityContainer(p, met, cheby.x)
+    high = VelocityContainer(p, met, cheby.x, 20.0)
+    decay = np.log(1.0 / p.solver.epsilon)
+    mo = p.model
+    for g in range(2):
+        ne, nu = vel.n_el[g], vel.nup[g]
+        b = vel.bps[g, ne : ne + nu + 1]
+        assert b[0] == 1.0 and np.all(np.diff(b) > 0) and 2 <= nu
+        # the top and the break, to the accuracy of the trapezoidal rule
+        assert abs(_decay_integral(p, met, g, b[-1]) - (decay + UPPER_MARGIN)) < 1e-3 * decay
+        assert np.any(np.abs([_decay_integral(p, met, g, z) - UPPER_LAYER for z in b]) < 1e-2)
+        assert np.all(np.isin(vel.part_up, b) | (vel.part_up > b[-1] + 1e-6) | (vel.part_up < 1))
+        # every element of the upper partition below this class's top
+        hb = high.bps[g, high.n_el[g] : high.n_el[g] + high.nup[g] + 1]
+        assert hb[-1] > b[-1]
+        # the mean mode: no flux through the top
+        a = mo.Velocity_ratio[g] / (mo.Peclet_number * mo.Diffusion_ratio)
+        lam = top_decay(0.0, 0.0, g, p, vel)
+        assert abs(lam - (-vel.top_W[g] / (a * vel.top_K[g]))) < 1e-12 * abs(lam)
+        for kx, ky in ((0.0, 0.0), (2.0, 1.0), (7.0, -3.0), (0.5, 12.0)):
+            assert top_decay(kx, ky, g, p, vel).real < 0
+            c0, cz, klo, _ = ade_mode_solve_grain_from(g, kx, ky, 1.0 + 0j, cheby, p, vel, 0, 0)
+            h0, hz, _, _ = ade_mode_solve_grain_from(g, kx, ky, 1.0 + 0j, cheby, p, high, 0, 0)
+            assert klo < cheby.N.size
+            assert abs(c0 - h0) < 1e-10 * abs(h0), (g, kx, ky)
+            assert np.max(np.abs(cz - hz)) < 1e-10 * np.abs(hz).max(), (g, kx, ky)
+    # capped at z_top
+    q = ad.solve(_params(Nx_log2=4, Ny_log2=4, z_top=12000.0), met).params
+    vq = VelocityContainer(q, met, ChebContainer(q).x)
+    for g in range(2):
+        assert vq.bps[g, vq.n_el[g] + vq.nup[g]] <= 1.5 * (1 + 1e-12)
+
+
+def test_upper_partition(met):
+    # The profiles above the plume top are fitted on a partition from the met
+    # levels (every 500 m here): the upper partition breaks at each of them.
+    # A dense profile (50 m levels) is merged into pieces that are fitted
+    # within the tolerance, fewer than its levels.
+    from ashdisperse.containers.velocities import MAX_UP, _met_fit_errors, upper_partition
+    set_num_threads(2)
+    p = ad.solve(_params(Nx_log2=4, Ny_log2=4), met).params
+    H = p.source.PlumeHeight
+    pts, ms, ok = upper_partition(p, met, H, p.solver.met_cheb_N, 2.0, 1e-8)
+    assert ok
+    assert np.array_equal(np.round(pts, 12), np.round(np.arange(20, 41) * 0.05, 12))
+    m = MetData()
+    z = np.linspace(0.0, 40e3, 801)
+    spd = 5.0 + 25.0 * np.exp(-((z - 11e3) / 5e3) ** 2) + 0.3 * np.sin(z / 700.0)
+    ang = np.deg2rad(20.0 + 40.0 * np.tanh(z / 8e3))
+    m.set_zuv_data(z, spd * np.cos(ang), spd * np.sin(ang))
+    pts, ms, ok = upper_partition(p, m, H, p.solver.met_cheb_N, 2.0, 1e-4)
+    assert ok and pts[0] == 1.0 and pts[-1] == 2.0 and pts.size - 1 < MAX_UP
+    assert pts.size - 1 < 200                      # fewer than the levels
+    for q in range(pts.size - 1):
+        err, _ = _met_fit_errors(p, m, pts[q], pts[q + 1], H, ms[q])
+        assert err <= 1e-4
 
 
 def _mass_ratio(r):
@@ -531,7 +606,7 @@ def test_mass_conserved_for_emission_profiles(met, em):
 
 
 @pytest.mark.parametrize("solver", [
-    dict(upper_map_factor=4.0),
+    dict(z_top=15000.0),
     dict(element_factor=60.0),
     dict(fft_tol=1e-4),
     dict(Nx_log2=5, Ny_log2=5, grain_N_log2=[5, 3]),
@@ -895,7 +970,7 @@ def test_kappa_v_constant_profile_equals_constant(met):
 
 def test_kappa_v_profile_consistent(met):
     # a height-varying profile: mass conserved, converged, the same with
-    # another upper-map scale, tightly converged and with another reference scale
+    # other element layers, tightly converged and with another reference scale
     # Kappa_v, and different from constant Kappa_v.  (Not against a single
     # lower domain: that fits the profile once on [0, H], 3% out here.)
     set_num_threads(2)
@@ -907,7 +982,7 @@ def test_kappa_v_profile_consistent(met):
     # elements here the 1 mm deposit is 1.7e-8 out, about 2 epsilon)
     assert np.allclose(_mass_ratio(r), 1.0, rtol=0, atol=3 * _MASS_TOL)
     s = np.abs(r.Cz_FT).max()
-    alg = ad.solve(_kv_params(*_BL, upper_map_factor=4.0, **kw), met)
+    alg = ad.solve(_kv_params(*_BL, element_factor=60.0, **kw), met)
     assert np.max(np.abs(alg.Cz_FT - r.Cz_FT)) < 1e-7 * s
     ref = ad.solve(_kv_params(*_BL, epsilon=1e-12, maxN_log2=9,
                               met_fit_tol=r.params.solver.met_fit_tol, **kw), met)   # (the same met fit)

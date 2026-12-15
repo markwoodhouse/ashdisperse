@@ -18,7 +18,7 @@ solver_spec["fft_window"] = int64  # truncate after this many shells below fft_t
 solver_spec["meps"] = float64  # Machine epsilon
 solver_spec["met_cheb_N"] = int64  # points for Chebyshev smoothing of met profiles
 solver_spec["z_top"] = float64  # altitude (m) above which met profiles are held constant
-solver_spec["upper_map_factor"] = float64  # upper-domain map scale / settling-diffusion length
+solver_spec["upper_map_factor"] = float64  # no longer used (the upper-domain map scale)
 solver_spec["element_factor"] = float64  # lower-domain element size / settling-diffusion length
 solver_spec["element_split"] = float64  # longest lower element / settling-diffusion length; 0 = no split
 solver_spec["emission_breakpoints"] = boolean  # element boundaries at emission ends (always True; False only for tests)
@@ -75,16 +75,13 @@ class SolverParameters:
         # met_cheb_N points in each sub-domain so that the ODE coefficients are
         # smooth and the Chebyshev solution converges geometrically.
         self.met_cheb_N = np.int64(met_cheb_N)
-        # Above z_top the met profiles are held constant.  Without this the
-        # upper (semi-infinite) domain samples altitudes up to ~1e8 m where the
-        # settling speed of coarse grains overflows.
+        # Above z_top (at least 1.5 H) the met profiles are held constant,
+        # and the elements above the plume top end there at the latest
+        # (containers.velocities.decay_heights).
         self.z_top = np.float64(z_top)
-        # The upper (z > H) domain is mapped to x in [-1, 1) by
-        # z/H = 1 - ell log((1 - x)/2), with ell = upper_map_factor *
-        # (settling-diffusion length), clipped to [1e-4, 1].  The solution
-        # above the plume decays like exp(-(z - H)/delta); the map turns
-        # that into ((1 - x)/2)^(ell/delta), nearly a polynomial, so the
-        # upper solves converge at small N.
+        # No longer used: the upper domain was mapped with it, and is now
+        # elements with a decay condition at the top of the column.
+        # Accepted so that older parameter files still read.
         self.upper_map_factor = np.float64(upper_map_factor)
         # The lower domain is split into elements with layers of thickness
         # min(c delta, 1/3) (z/H, c = element_factor, delta the
@@ -243,8 +240,6 @@ class SolverParameters:
                 raise ValueError("In SolverParameters, must have grain_dom_log2 >= 0")
         if self.met_cheb_N < 3:
             raise ValueError("In SolverParameters, must have met_cheb_N>=3")
-        if self.upper_map_factor <= 0:
-            raise ValueError("In SolverParameters, must have upper_map_factor>0")
         if self.element_factor <= 0:
             raise ValueError("In SolverParameters, must have element_factor>0")
         if self.element_split < 0:
@@ -312,7 +307,6 @@ class SolverParameters:
         print("  Shells below fft_tol before truncating, fft_window = ", self.fft_window)
         print("  Chebyshev points for met profiles, met_cheb_N = ", self.met_cheb_N)
         print("  Met profiles held constant above z_top (m) = ", self.z_top)
-        print("  Upper-domain map factor, upper_map_factor = ", self.upper_map_factor)
         print("  Lower-domain element factor, element_factor = ", self.element_factor)
         print("  Longest lower element (settling-diffusion lengths), element_split = ", self.element_split)
         if self.met_fit_tol == 0:

@@ -64,14 +64,24 @@ Elements longer than `element_split` settling-diffusion lengths are split
 further. The elements are joined by continuity of the concentration and its
 flux. This gives a tridiagonal system for the interface values.
 
-The domain above the plume, $[H, \infty)$, is one element, mapped by
-$z/H = 1 - \ell \log((1 - x)/2)$, with $\ell$ = `upper_map_factor`
-settling-diffusion lengths. The map turns the exponential decay above the
-plume into a near polynomial.
+Above the plume top the concentration decays. For the mean mode it decays
+as $e^{-I(z)}$, with $I(z) = \int_H^z W_s / \kappa_v \, dz'$. Each grain
+class has elements above the plume top up to $z_m$, where
+$I = \log(1/\epsilon) + 2$, or up to `z_top` (at least $1.5H$) if that is
+lower. The elements break at $I = 5$, and at the points of a partition of
+the met data above the plume top (as below it, see below). Above $z_m$ the
+profiles are held at their values at $z_m$. Each mode then has an exact
+solution above $z_m$, $C(z_m)\, e^{\lambda (z - z_m)}$, where $\lambda$ is the
+decaying root of its equation there. The column's top condition is
+$C' = \lambda C$. For the mean mode this is the no-flux condition, so mass
+is conserved.
 
 Each element climbs a ladder of sizes $N = 2^n$, from `minN_log2` (or the
 element floor) to `maxN_log2`. It stops when the Chebyshev series has
-converged to `epsilon` (Trefethen's *standardChop*). Modes that do not
+converged to `epsilon` (Trefethen's *standardChop*). Above the plume top
+the test is relative to the mode's largest value below the plume top, not
+the element's own, which is tiny near the top of the column. Those
+elements start one level lower. Modes that do not
 converge at the largest size are reported (`SolverConvergenceWarning`), and
 use that size's solution.
 
@@ -128,6 +138,11 @@ The result records the tolerance used (`result.params.solver.met_fit_tol`).
 On Hekla (ERA5, 20 levels below a 10 km plume) the ground loads are then
 within `epsilon` of those that use the data themselves. At 1e-4, the
 earlier default, they were up to 2.5e-5 from them.
+
+The column above the plume top, to the highest class's $z_m$, has its own
+partition. It is built the same way, from the met levels between the
+plume top and $z_m$, and with the same tolerance. If it would need more
+than 96 pieces, an automatic tolerance is loosened, with a warning.
 
 ## Resolving a load contour: `resolve_load`
 
