@@ -13,6 +13,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- `load_parameters` warns about a section or key of a parameter file that
+  neither this package nor the Fortran code reads. A misspelt key, such
+  as `met_fit_tolerance`, took its default without a word. Ignored
+  without a warning:
+  - the Fortran code's own sections (`[met]`, `[run]`, `[[ensemble]]`);
+  - the removed `[solver]` options (`plateau_factor`, `upper_map`,
+    `emission_breakpoints`, `met_elements`, `h_refine`,
+    `h_refine_N_log2`).
+- The command line's `--threading-layer` help gives the real default: tbb
+  where numba can load it (not on Apple silicon Macs), else omp, else
+  workqueue.
+
 ## [0.9.6] - 2026-12-15
 
 Installing from a clone.

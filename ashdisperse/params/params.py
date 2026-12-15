@@ -495,6 +495,7 @@ def load_parameters(file):
     except:
         raise RuntimeError(f'Unable to read file {file}')
 
+    _check_keys(paramset, file)
     params = parameters_from_dict(paramset)
 
     # windSpeed = met.max_wind_speed(params.source.PlumeHeight)
@@ -517,6 +518,46 @@ _SOLVER_KEYS = {
     "element_factor": float, "fft_window": int, "met_fit_tol": float,
     "element_min_N_log2": int, "interest_radius": float, "element_split": float,
 }
+
+# The keys of each section of a parameter file that this package reads
+# (save_parameters writes them; [grains] bins is written and not read).
+_FILE_KEYS = {
+    "source": {"name", "latitude", "longitude", "utmcode", "radius", "PlumeHeight", "MER",
+               "duration"},
+    "grains": {"bins", "diameter", "density", "proportion", "settling_speed"},
+    "emission": {"lower", "upper", "profile", "Suzuki_k"},
+    "solver": set(_SOLVER_KEYS) | {"interest_extent", "grain_N_log2", "grain_dom_log2"},
+    "physical": {"Kappa_h", "Kappa_v", "Kappa_v_z", "g", "mu", "Kappa_v_model", "blh", "u_star",
+                 "heat_flux", "mixing_length"},
+    "output": {"start", "stop", "step"},
+}
+# Read by the Fortran code only: the met data and the run ([met], [run]) and
+# ensembles ([[ensemble]]).
+_FORTRAN_SECTIONS = {"met", "run", "ensemble"}
+# Options that have been removed: ignored without a warning, so that older
+# files still read.
+_REMOVED_KEYS = {"solver": {"plateau_factor", "upper_map", "emission_breakpoints", "met_elements",
+                            "h_refine", "h_refine_N_log2"}}
+
+
+def _check_keys(paramset: dict, file) -> None:
+    """Warn about the sections and keys of a parameter file that neither this
+    package nor the Fortran code reads: a misspelt key would otherwise take
+    its default without a word.  The Fortran code's own sections, and
+    removed options, are ignored silently."""
+    for section, d in paramset.items():
+        if section in _FORTRAN_SECTIONS:
+            continue
+        if section not in _FILE_KEYS or not isinstance(d, dict):
+            warnings.warn(f"{file}: [{section}] is not a section of an AshDisperse parameter "
+                          "file and is ignored", stacklevel=3)
+            continue
+        known = _FILE_KEYS[section] | _REMOVED_KEYS.get(section, set())
+        unknown = [k for k in d if k not in known]
+        if unknown:
+            warnings.warn(f"{file}: [{section}] {', '.join(unknown)}: not "
+                          f"{'a parameter' if len(unknown) == 1 else 'parameters'} of AshDisperse, "
+                          "ignored (see the parameter table in the docs)", stacklevel=3)
 
 
 def _given(d: dict, keys: dict) -> dict:

@@ -12,8 +12,10 @@ Only these keys are required:
 
 Lists have one entry per grain class. Units are SI: m, s, kg.
 
-The Fortran code also reads `[met]` and `[run]` sections. Python ignores
-them; see {doc}`fortran`.
+The Fortran code also reads `[met]`, `[run]` and `[[ensemble]]` sections.
+Python ignores them; see {doc}`fortran`. `ad.load_parameters` warns about
+any other section or key that it doesn't read, such as a misspelt key, which
+would otherwise take its default.
 
 ## `[source]`: the eruption
 
