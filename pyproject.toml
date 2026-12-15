@@ -63,6 +63,11 @@ ashdisperse_nb="ashdisperse.scripts.run_ashdisperse_nb:run_example"
 ashdisperse_clean="ashdisperse.scripts.clean:clean"
 
 
+[tool.setuptools.packages.find]
+# only the package: other folders in a clone (met data, say) are not packages
+include = ["ashdisperse*"]
+
+
 [tool.pytest.ini_options]
 # deprecations that will become errors: fail the tests on them now
 filterwarnings = [
