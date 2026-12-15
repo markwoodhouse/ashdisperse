@@ -1022,16 +1022,18 @@ def test_kappa_v_elements(met):
     xm = cheb_lobatto(M)
     c = cheb_fit(np.ascontiguousarray(ph.Kappa_v_shape(0.5 * (xm + 1) * H)))
     assert np.min(cheb_eval(c, np.linspace(-1.0, 1.0, 1001))) < 0.0
-    # the model converges at the default N <= 256
-    r = ad.solve(_kvm_params(), met)
-    assert r.converged
-    v = VelocityContainer(r.params, met, ChebContainer(r.params).x)
-    ph = r.params.physical
-    assert np.any(np.isclose(v.part, 0.12))           # the boundary-layer top
-    assert np.any(np.isclose(v.part, 0.012))          # 0.1 blh, the K-profile's kink
-    for e in range(v.part.size - 1):
-        err, bias = _kappa_v_fit_errors(ph, v.part[e], v.part[e + 1], H, v.M_p[e])
-        assert err <= v.fit_tol and bias <= MET_FIT_BIAS * v.fit_tol
+    # the model converges at N <= 256
+    for partition in ("bisect", "cost"):
+        r = ad.solve(_kvm_params(met_partition=partition), met)
+        assert r.converged
+        v = VelocityContainer(r.params, met, ChebContainer(r.params).x)
+        ph = r.params.physical
+        if partition == "bisect":
+            assert np.any(np.isclose(v.part, 0.12))       # the boundary-layer top
+        assert np.any(np.isclose(v.part, 0.012))          # 0.1 blh, the K-profile's kink
+        for e in range(v.part.size - 1):
+            err, bias = _kappa_v_fit_errors(ph, v.part[e], v.part[e + 1], H, v.M_p[e])
+            assert err <= v.fit_tol and bias <= MET_FIT_BIAS * v.fit_tol
 
 
 def test_kappa_v_profile_parameters(tmp_path, met):
@@ -1308,9 +1310,10 @@ def test_given_settling_speed_parameters(tmp_path, met):
 # "parameter-file defaults" pins the same table).
 _FILE_DEFAULTS = dict(
     source=dict(radius=10e3, PlumeHeight=10e3, MER=1e6, duration=18000.0, name=""),
-    solver=dict(domX=1.5, domY=1.5, minN_log2=4, maxN_log2=8, Nx_log2=8, Ny_log2=8, epsilon=1e-8,
+    solver=dict(domX=1.5, domY=1.5, minN_log2=4, maxN_log2=9, Nx_log2=8, Ny_log2=8, epsilon=1e-8,
                 fft_tol=1e-10, fft_window=4, met_cheb_N=33, z_top=50e3, upper_map_factor=10.0,
-                element_factor=30.0, met_fit_tol=0.0, element_min_N_log2=0),
+                element_factor=30.0, met_fit_tol=0.0, element_min_N_log2=0, banded=True,
+                met_partition="auto"),
     physical=dict(Kappa_h=100.0, Kappa_v=10.0, g=9.81, mu=1.85e-5, Kappa_v_model="none", blh=0.0,
                   u_star=0.0, heat_flux=0.0, mixing_length=150.0),
     output=dict(start=0.0, stop=40e3, step=1e3),

@@ -47,7 +47,7 @@ Their results are accurate only to about that fraction.
 
 ## Vertical: Chebyshev spectral elements
 
-The vertical ODE of each mode is solved by Chebyshev collocation on
+The vertical ODE of each mode is solved with Chebyshev series on
 elements.
 
 The domain below the plume top, $[0, H]$, is split into elements:
@@ -80,10 +80,28 @@ Each element climbs a ladder of sizes $N = 2^n$, from `minN_log2` (or the
 element floor) to `maxN_log2`. It stops when the Chebyshev series has
 converged to `epsilon` (Trefethen's *standardChop*). Above the plume top
 the test is relative to the mode's largest value below the plume top, not
-the element's own, which is tiny near the top of the column. Those
-elements start one level lower. Modes that do not
-converge at the largest size are reported (`SolverConvergenceWarning`), and
-use that size's solution.
+the element's own, which is tiny near the top of the column. Modes that do
+not converge at the largest size are reported (`SolverConvergenceWarning`),
+and use that size's solution.
+
+### Solving an element
+
+`[solver] banded` chooses between two ways of solving the equations on an
+element. Both use the same elements and the same fits of the met data.
+
+- **Banded** (`true`, the default): the ultraspherical method of Olver and
+  Townsend. With met profiles of degree $m$ on an element, its $N$ equations
+  have $2m + 7$ diagonals, so the solve takes a time proportional to $N$.
+  Eight modes are solved at once, with the processor's vector instructions.
+- **Collocation** (`false`): the equations hold at the $N$ Chebyshev points.
+  The matrix is dense, and the solve takes a time proportional to $N^3$.
+
+The banded solver tests convergence at a tenth of `epsilon`, as its
+coefficients are less accurate than collocation's at the same $N$. An
+element with profiles of degree $m$ starts at $N \ge 4\,m$.
+
+A mode's solution doesn't depend on the others in its batch, or on the
+number of threads.
 
 ### Met profiles
 
@@ -97,8 +115,8 @@ radiosondes and model levels can be, and is not split at every level.
 Pressure-level data never are: ERA5 has 37 levels in all, GFS 41 and
 MERRA-2 42.
 
-A piece is split further, at the met level nearest its middle, until the
-profiles interpolated on it are within `met_fit_tol` of the data:
+On each piece, the profiles interpolated on it are within `met_fit_tol` of
+the data:
 
 - the winds relative to their scale;
 - the settling speeds relative to themselves;
@@ -117,6 +135,14 @@ a little below it (2.6 m below for the Hekla case).
 The mean of each fit's errors over its piece, with their signs, must also
 be within a tenth of `met_fit_tol`. Each piece uses the smallest
 interpolant (2, 3, 5, 9, ... `met_cheb_N` points) that meets both.
+
+`met_partition` is how the pieces are chosen:
+
+- `"cost"` takes the pieces that the banded solver solves in the least
+  time. Several pieces of low degree can cost less than one of high degree.
+- `"bisect"` splits a piece at the met level (or `Kappa_v` point) nearest
+  its middle, until at most `met_cheb_N` points are enough.
+- `"auto"`, the default, is `"cost"` with `banded`, else `"bisect"`.
 
 `met_fit_tol` bounds the fits, not the solution. What moves the deposit is
 the part of a fit's error that has one sign over its piece, and the fits
@@ -268,6 +294,8 @@ resolution.
 - Trefethen, L. N. (2013), *Approximation Theory and Approximation
   Practice*, SIAM; Aurentz, J. L. and Trefethen, L. N. (2017), Chopping a
   Chebyshev series, *ACM TOMS* 43(4).
+- Olver, S. and Townsend, A. (2013), A fast and well-conditioned spectral
+  method, *SIAM Review* 55(3), 462–489.
 - Suzuki, T. (1983), A theoretical model for dispersion of tephra, in *Arc
   Volcanism: Physics and Tectonics*, Terra Scientific.
 - Troen, I. and Mahrt, L. (1986), *Boundary-Layer Meteorology* 37, 129–148;

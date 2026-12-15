@@ -103,6 +103,15 @@ MET_FIT_EPS_FACTOR = 100.0
 DENSE_FIT_TOL = 1e-4
 MET_FIT_TOL_MAX = 1e-3
 
+# banded_element_cost: the time of a banded element solve at N = 64 against
+# the degree of its profiles, relative to degree 1.  The Fortran code's
+# constants, so that both codes choose the same partition.
+COST_C0, COST_C1, COST_C2 = 0.81, 0.19, 0.0059
+
+# cost_partition's dynamic programming: pieces span at most this many
+# neighbouring candidate points.
+COST_DP_SPAN = 32
+
 
 @njit(cache=True)
 def settling_lengths(parameters, Ws_H):
@@ -384,7 +393,8 @@ def start_fit_tol(parameters, Met, H):
 
 @njit(cache=True)
 def choose_partition(parameters, Met, H, M):
-    """The profile partition (profile_partition) at the tolerance
+    """The profile partition (cost_partition with
+    solver.partition_by_cost(), else profile_partition) at the tolerance
     start_fit_tol: (p, sizes, tol, tol0), tol the tolerance used and tol0
     the one it started from.  The automatic tolerance (solver.met_fit_tol =
     0) is loosened tenfold while the profiles would need more than
@@ -393,7 +403,10 @@ def choose_partition(parameters, Met, H, M):
     tol0 = start_fit_tol(parameters, Met, H)
     tol = tol0
     while True:
-        p, ms, ok = profile_partition(parameters, Met, H, M, tol)
+        if parameters.solver.partition_by_cost():
+            p, ms, ok = cost_partition(parameters, Met, H, M, tol)
+        else:
+            p, ms, ok = profile_partition(parameters, Met, H, M, tol)
         if ok:
             return p, ms, tol, tol0
         if parameters.solver.met_fit_tol > 0.0 or 10.0 * tol > MET_FIT_TOL_MAX * (1.0 + 1e-9):
@@ -456,6 +469,138 @@ def profile_partition(parameters, Met, H, M, tol):
         pts[e + 1] = best
         n += 1
     return pts[:n].copy(), ms[: n - 1].copy(), True
+
+
+@njit(cache=True)
+def banded_element_cost(m):
+    """Relative time of a banded element solve with profiles of degree m."""
+    return COST_C0 + COST_C1 * m + COST_C2 * m * m
+
+
+@njit(cache=True)
+def _nearest_middle(zc, use, za, zb):
+    """Index of the point of zc[use] inside (za, zb) nearest its middle; -1
+    if there is none."""
+    tiny_gap = 1e-6
+    mid = 0.5 * (za + zb)
+    best = -1
+    for i in range(zc.size):
+        if use[i] and zc[i] > za + tiny_gap and zc[i] < zb - tiny_gap:
+            if best < 0 or abs(zc[i] - mid) < abs(zc[best] - mid):
+                best = i
+    return best
+
+
+@njit
+def _cost_split(parameters, Met, H, M, has_K, tol, zc, fixed, za, zb):
+    """The pieces of [za, zb], (points, sizes, cost), by cost-aware
+    bisection: first at the fixed candidates, then at the candidate nearest
+    the middle of a piece that is not accurate, or whose halves, split the
+    same way, cost less than it (a piece costing at most two of the cheapest
+    is not split)."""
+    best = _nearest_middle(zc, fixed, za, zb)
+    mq = 0
+    cost = np.inf
+    if best < 0:
+        mq = _piece_fit_size(parameters, Met, za, zb, H, M, has_K, tol)
+        best = _nearest_middle(zc, np.ones(zc.size, dtype=np.bool_), za, zb)
+        if best < 0 and mq == 0:
+            mq = M
+        if mq > 0:
+            cost = banded_element_cost(mq - 1)
+            if best < 0 or cost <= 2.0 * banded_element_cost(1):
+                return np.array([za, zb]), np.array([mq]), cost
+    pl, sl, cl = _cost_split(parameters, Met, H, M, has_K, tol, zc, fixed, za, zc[best])
+    pr, sr, cr = _cost_split(parameters, Met, H, M, has_K, tol, zc, fixed, zc[best], zb)
+    if cl + cr < cost:
+        return np.concatenate((pl, pr[1:])), np.concatenate((sl, sr)), cl + cr
+    return np.array([za, zb]), np.array([mq]), cost
+
+
+@njit(cache=True)
+def _least_cost(parameters, Met, H, M, has_K, tol, zc, fixed, bound):
+    """The least-cost partition, (points, sizes, cost), with pieces of at
+    most COST_DP_SPAN candidate intervals and no fixed candidate inside, by
+    dynamic programming over the candidates zc; pieces that cannot lead to a
+    cost below bound are not tried (cost infinite if none can)."""
+    L = zc.size - 1
+    best = np.full(L + 1, np.inf)
+    best[0] = 0.0
+    prev = np.zeros(L + 1, dtype=np.int64)
+    size = np.full(L + 1, M)
+    for j in range(1, L + 1):
+        for i in range(j - 1, max(0, j - COST_DP_SPAN) - 1, -1):
+            if best[i] + banded_element_cost(1) < bound:
+                mq = _piece_fit_size(parameters, Met, zc[i], zc[j], H, M, has_K, tol)
+                if mq == 0:
+                    if i < j - 1:
+                        break
+                    mq = M
+                c = best[i] + banded_element_cost(mq - 1)
+                if c < best[j]:
+                    best[j] = c
+                    prev[j] = i
+                    size[j] = mq
+            if fixed[i]:
+                break
+    if not best[L] < bound:
+        return zc[:1].copy(), size[:0].copy(), np.inf
+    n = 0
+    j = L
+    while j > 0:
+        n += 1
+        j = prev[j]
+    p = np.empty(n + 1, dtype=np.float64)
+    ms = np.empty(n, dtype=np.int64)
+    p[0] = zc[0]
+    j = L
+    for q in range(n - 1, -1, -1):
+        p[q + 1] = zc[j]
+        ms[q] = size[j]
+        j = prev[j]
+    return p, ms, best[L]
+
+
+@njit(cache=True)
+def cost_partition(parameters, Met, H, M, tol):
+    """As profile_partition, but the partition whose elements the banded
+    solver solves in the least time (banded_element_cost): (p, sizes, ok).
+
+    Its points are met levels and Kappa_v points, every met level of a
+    profile that is not dense among them (fixed_levels), and every piece is
+    accurate (_piece_fit_size), as there.  An element's time grows with its
+    bandwidth, so one piece of high degree can cost more than several of low
+    degree.  The cheaper result of two searches is taken: dynamic programming
+    over the candidates, for pieces spanning at most COST_DP_SPAN of their
+    intervals (each piece ending at a candidate is extended downwards until
+    it is no longer accurate), and a cost-aware bisection (_cost_split),
+    which finds the long pieces of dense, smooth profiles that the cap
+    excludes.  Same partition as the Fortran cost_partition."""
+    tiny_gap = 1e-6
+    has_K = parameters.physical.has_Kappa_v_profile()
+    zk = kappa_v_points(parameters.physical) if has_K else np.zeros(0, dtype=np.float64)
+    zp = np.sort(np.concatenate((Met.z_data, zk)) / H)
+    # candidates 0 = zc[0] < ... < zc[-1] = 1, at least tiny_gap apart
+    zc = np.zeros(zp.size + 2, dtype=np.float64)
+    n = 1
+    for z in zp:
+        if z > tiny_gap and z < 1.0 - tiny_gap and z - zc[n - 1] > tiny_gap:
+            zc[n] = z
+            n += 1
+    zc[n] = 1.0
+    zc = zc[: n + 1].copy()
+    # those that must be boundaries
+    zf = fixed_levels(Met, H)
+    fixed = np.zeros(n + 1, dtype=np.bool_)
+    fixed[0] = True
+    fixed[n] = True
+    for i in range(1, n):
+        fixed[i] = np.any(np.abs(zf - zc[i]) <= tiny_gap)
+    ps, ss, cs = _cost_split(parameters, Met, H, M, has_K, tol, zc, fixed, 0.0, 1.0)
+    p, ms, c = _least_cost(parameters, Met, H, M, has_K, tol, zc, fixed, cs)
+    if not c < cs:
+        p, ms = ps, ss
+    return p, ms, ms.size <= MAX_ELEMENTS
 
 
 @njit(cache=True)
@@ -726,6 +871,10 @@ class VelocityContainer:
     partition (part_up, M_pu, c*_pu), whose fits they use.  Above the column
     the profiles are frozen at its top (top_U, top_V, top_W, top_K), and
     core.top_decay gives the condition there.  margin: default UPPER_MARGIN.
+
+    x: the collocation points of the levels (ChebContainer.x); if empty, the
+    coefficients at the nodes (el_*) are left out: the banded solver
+    (core.banded) takes them from the fits.
     """
 
     def __init__(self, parameters, Met, x, margin=UPPER_MARGIN):
@@ -809,7 +958,12 @@ class VelocityContainer:
         n_max = np.max(self.n_el + self.nup)
         self.bps = np.ascontiguousarray(tmp[:, : n_max + 1])
 
+        for k in range(0, chebIts):
+            self.N[k] = np.int64(2 ** (k + minN_log2))
+
         # coefficients at the element nodes
+        if x.size == 0:
+            maxN = 0
         self.el_z = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
         self.el_U = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
         self.el_V = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
@@ -818,6 +972,8 @@ class VelocityContainer:
         self.el_Kf = np.ones((maxN, n_max, chebIts, bins), dtype=np.float64)
         self.el_dKf = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
         for ig in range(bins):
+            if x.size == 0:
+                break
             for e in range(self.n_el[ig] + self.nup[ig]):
                 za = self.bps[ig, e]
                 zb = self.bps[ig, e + 1]
@@ -854,9 +1010,6 @@ class VelocityContainer:
                     if has_K:
                         self.el_Kf[:N, e, k, ig] = cheb_eval(cK_e, xp)
                         self.el_dKf[:N, e, k, ig] = 2.0 / (pb - pa) * cheb_eval(cdK_e, xp)
-
-        for k in range(0, chebIts):
-            self.N[k] = np.int64(2 ** (k + minN_log2))
 
 
 # pylint: disable=E1101

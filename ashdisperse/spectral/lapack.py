@@ -1,4 +1,7 @@
-"""Direct LAPACK calls for the per-mode collocation solves.
+"""Direct LAPACK calls for the vertical solves.
+
+solve_inplace is for the dense systems of the collocation solves,
+band_solve_pivot for the banded ones (core.banded) that need pivoting.
 
 ``np.linalg.solve`` in Numba copies the matrix into Fortran order, copies
 the right-hand side, checks both for non-finite values and allocates its
@@ -20,7 +23,7 @@ import numpy as np
 from numba import njit, types
 from numba.extending import get_cython_function_address
 
-for _name in ("zgetrf", "zgetrs"):
+for _name in ("zgetrf", "zgetrs", "zgbsv"):
     _llvm.add_symbol(
         "ashdisperse_" + _name,
         get_cython_function_address("scipy.linalg.cython_lapack", _name),
@@ -32,6 +35,10 @@ _zgetrf = types.ExternalFunction(
 )
 _zgetrs = types.ExternalFunction(
     "ashdisperse_zgetrs", types.void(_vp, _vp, _vp, _vp, _vp, _vp, _vp, _vp, _vp)
+)
+_zgbsv = types.ExternalFunction(
+    "ashdisperse_zgbsv",
+    types.void(_vp, _vp, _vp, _vp, _vp, _vp, _vp, _vp, _vp, _vp),
 )
 
 
@@ -58,3 +65,31 @@ def solve_inplace(L, B):
         raise ValueError("Singular collocation matrix")
     _zgetrs(trans.ctypes, n_p, ints[1:].ctypes, L.ctypes, n_p,
             ipiv.ctypes, B.ctypes, n_p, ints[2:].ctypes)
+
+
+@njit(cache=True)
+def band_solve_pivot(G, kl, ku, B):
+    """Solve the banded system A X^T = B^T in place, with partial pivoting.
+
+    :param G: (N, 2 kl + ku + 1) C-contiguous complex128, G[j, kl + ku + i - j]
+              = A[i, j] (LAPACK band storage, kl rows of fill first); overwritten.
+    :param kl: lower bandwidth of A.
+    :param ku: upper bandwidth of A.
+    :param B: (nrhs, N) C-contiguous complex128 right-hand sides, one per row;
+              overwritten by the solutions.
+    :raises ValueError: if A is singular.
+    """
+    N = G.shape[0]
+    ints = np.empty(6, dtype=np.int32)  # n, kl, ku, nrhs, ldab, info
+    ints[0] = N
+    ints[1] = kl
+    ints[2] = ku
+    ints[3] = B.shape[0]
+    ints[4] = G.shape[1]
+    ints[5] = 0
+    ipiv = np.empty(N, dtype=np.int32)
+    n_p = ints[0:].ctypes
+    _zgbsv(n_p, ints[1:].ctypes, ints[2:].ctypes, ints[3:].ctypes, G.ctypes, ints[4:].ctypes,
+           ipiv.ctypes, B.ctypes, n_p, ints[5:].ctypes)
+    if ints[5] != 0:
+        raise ValueError("Singular banded element system")

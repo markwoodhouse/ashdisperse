@@ -22,19 +22,20 @@ import time
 import warnings
 
 import numpy as np
-from numba import parallel_chunksize
+from numba import get_num_threads, parallel_chunksize
 
 from .config import get_chunk_size
 from .config.config import ensure_threads
 from .containers import ChebContainer, VelocityContainer
 from .containers.velocities import MAX_ELEMENTS, MAX_UP
 from .core import AshDisperseResult
+from .core.banded import band_columns, build_band_ops
 from .interface import (set_met, set_met_parameters, set_model_parameters,
                         set_parameters)
 from .met.diffusivity import apply_Kappa_v_model
 from .params import copy_parameters
 from .warn import AshDisperseWarning, warn
-from .solver import ade_ft_refine, source_xy_dimless
+from .solver import ade_ft_refine, ade_ft_refine_banded, source_xy_dimless
 from .spectral import grid_freq
 
 
@@ -240,8 +241,13 @@ def _solve(parameters, met_data, old, full, timer, square_grid):
     parameters = set_model_parameters(parameters, met_data, square=square_grid)
     parameters.update()
 
-    cheby = ChebContainer(parameters)
-    velocities = VelocityContainer(parameters, met_data, cheby.x)
+    banded = parameters.solver.banded
+    if banded:
+        velocities = VelocityContainer(parameters, met_data, np.empty((0, 0)))
+        ops = build_band_ops(parameters, velocities)
+    else:
+        cheby = ChebContainer(parameters)
+        velocities = VelocityContainer(parameters, met_data, cheby.x)
     # the result records the met fit tolerance used (met_fit_tol = 0 is
     # automatic: choose_partition)
     if velocities.fit_tol > velocities.fit_tol0:
@@ -275,11 +281,17 @@ def _solve(parameters, met_data, old, full, timer, square_grid):
     if timer:
         timer_mid = time.time()
 
-    with parallel_chunksize(get_chunk_size()):
-        conc_0_FT, conc_z_FT, unconverged = ade_ft_refine(
-            C0_old, Cz_old, np.ascontiguousarray(unconv_old),
-            kx, ky, fxy_f, cheby, parameters, velocities, full,
-        )
+    old_modes = (C0_old, Cz_old, np.ascontiguousarray(unconv_old))
+    if banded:
+        # the threads take one batch of modes at a time
+        with parallel_chunksize(1):
+            conc_0_FT, conc_z_FT, unconverged = ade_ft_refine_banded(
+                *old_modes, kx, ky, fxy_f, ops, band_columns(parameters, velocities), full,
+                get_num_threads())
+    else:
+        with parallel_chunksize(get_chunk_size()):
+            conc_0_FT, conc_z_FT, unconverged = ade_ft_refine(
+                *old_modes, kx, ky, fxy_f, cheby, parameters, velocities, full)
 
     if timer:
         timer_end = time.time()

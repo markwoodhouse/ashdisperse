@@ -197,7 +197,9 @@ def get_chunk_size() -> int:
     Get the current chunk size used for processing.
 
     This function retrieves the value of the internal variable `_chunk_size`,
-    which determines the number of items processed in each chunk.
+    which determines the number of Fourier modes a thread takes at a time in
+    the collocation solver (`[solver] banded = false`).  The banded solver's
+    threads take one batch of 8 modes at a time.
 
     :return: The chunk size.
     :rtype: int

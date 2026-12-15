@@ -82,29 +82,24 @@ Both codes:
 - truncate the Fourier series the same way;
 - choose the same grids in `resolve_load`.
 
-They solve the vertical elements differently. Python uses collocation, and
-so does the GPU solver. On the CPU the Fortran code uses a faster banded
-method by default (`[solver] banded`, see {doc}`parameters`), and the two
-then agree to about `epsilon`. At ε = 1e-8 and 128², the Fortran code's two
-methods differ by up to 3e-9 of each class's peak on Hekla. They differ by up
-to 7e-8 for coarse grains in 45–50 km plumes, where the error is
-collocation's; at ε = 1e-10 the difference there is 2e-11.
+Both solve the vertical elements with the banded method by default
+(`[solver] banded`, see {doc}`method`). On the Hekla example (128²,
+ε = 1e-8, each code with its own met reading), the Fourier coefficients of
+the ground concentration agree to 2e-14 of each class's peak. Over seven
+cases, with plumes of 4 to 50 km, they agree to 3e-12. With `resolve_load`,
+the rasters of the total load agree to 2e-15 of the peak.
 
-For agreement to rounding, set `banded = false` in the parameter file. The
-figures below are for collocation in both codes.
-
-On the Hekla example (128², ε = 1e-8, each code with its own met reading),
-the Fourier coefficients agree to 6e-15 (1 mm) to 3e-13 (30 µm) of each
-class's peak. With `resolve_load`, the rasters of the total load agree to
-1e-14 of the peak. On a Merapi member with emission gaps (wind turning
-with height), the loads agree to 2e-11.
+With `banded = false`, both use collocation, and agree as closely. The GPU
+solver always does. The two methods agree to about `epsilon`: at ε = 1e-8,
+to 5e-9 of each class's peak on Hekla, and to 7e-8 for coarse grains in
+45–50 km plumes, where the error is collocation's.
 
 ## Performance
 
-The Hekla example at 128² takes about 1 s to solve in Fortran (11 s with
-`banded = false`) and 14 s in Python. These times are on a 4-core/8-thread
-Xeon W-2125, with Python timed after the first, compiling call, and the
-Fortran code built for the machine
+The Hekla example at 128² takes 0.6 s to solve in Python and 1 s in Fortran
+(15 s and 11 s with `banded = false`). These times are on a 4-core/8-thread
+Xeon W-2125. Python is timed after its first call, which compiles or loads
+the code. The Fortran code is built for the machine
 (`make build EXTRA_FLAGS="-march=native -mprefer-vector-width=512"`; about
 2 s with the default flags).
 

@@ -90,5 +90,4 @@ $ ashdisperse hekla.toml --min-load 0.1
 ```
 
 It chooses the same grids. Its raster of the total load matches Python's
-to 3e-9 of the peak, within `epsilon`, or to 1e-14 with `banded = false` in
-the file's `[solver]` section (see {doc}`fortran`).
+to 2e-15 of the peak (see {doc}`fortran`).

@@ -73,6 +73,17 @@ def ode_extent(parameters, grain_i):
 UPPER_LEVEL_DROP = 1
 
 
+@jit(complex128(float64, float64, float64, float64, float64, float64, float64, float64),
+     nopython=True, cache=True)
+def decay_root(kxL, kyL, a_h, a_v, U, V, W, K):
+    """The decaying root lam of a_v K l'' + W l' + (kk - i pi (kxL U + kyL V))
+    l = 0, kk = -pi^2 a_h (kxL^2 + kyL^2) (top_decay)."""
+    pi = np.pi
+    q = complex(-pi * pi * a_h * (kxL * kxL + kyL * kyL), -pi * (kxL * U + kyL * V))
+    d2 = a_v * K
+    return -(W + np.sqrt(complex(W * W) - 4.0 * d2 * q)) / (2.0 * d2)
+
+
 @jit(
     complex128(float64, float64, int64, Parameters_type, VelocityContainer_type),
     nopython=True,
@@ -84,17 +95,12 @@ def top_decay(kx, ky, grain_i, parameters, velocities):
     frozen (velocities.top_U, top_V, top_W, top_K), and lam is the decaying
     root of a Kf l'' + Ws l' + (kk - i pi (kx/Lx U + ky/Ly V)) l = 0 (for
     the mean mode -Ws/(a Kf): no flux through the top)."""
-    pi = np.pi
     rPe = 1.0 / parameters.model.Peclet_number
     Vratio = parameters.model.Velocity_ratio[grain_i]
     Lx, Ly = ode_extent(parameters, grain_i)
-    kxL = kx / Lx
-    kyL = ky / Ly
-    q = complex(-pi * pi * rPe / Vratio * (kxL * kxL + kyL * kyL),
-                -pi * (kxL * velocities.top_U[grain_i] + kyL * velocities.top_V[grain_i]))
-    d2 = rPe * Vratio / parameters.model.Diffusion_ratio * velocities.top_K[grain_i]
-    W = velocities.top_W[grain_i]
-    return -(W + np.sqrt(complex(W * W) - 4.0 * d2 * q)) / (2.0 * d2)
+    return decay_root(kx / Lx, ky / Ly, rPe / Vratio, rPe * Vratio / parameters.model.Diffusion_ratio,
+                      velocities.top_U[grain_i], velocities.top_V[grain_i],
+                      velocities.top_W[grain_i], velocities.top_K[grain_i])
 
 
 @jit(boolean(complex128[::1], float64, float64), nopython=True, cache=True)

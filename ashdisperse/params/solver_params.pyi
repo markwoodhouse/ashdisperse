@@ -18,6 +18,8 @@ class SolverParameters:
     element_factor: float
     emission_breakpoints: bool  # always True; False only for tests
     met_fit_tol: float
+    banded: bool
+    met_partition: str  # "auto", "bisect" or "cost"
     interest_radius: float
     grain_N_log2: NDArray[np.int64]
 
@@ -26,7 +28,7 @@ class SolverParameters:
         domX: float=1.5,
         domY: float=1.5,
         minN_log2: float=4,
-        maxN_log2: float=8,
+        maxN_log2: float=0,  # 0: 9 with banded, else 8
         Nx_log2: float=8,
         Ny_log2: float=8,
         epsilon: float=1e-8,
@@ -36,9 +38,12 @@ class SolverParameters:
         upper_map_factor: float=10.0,
         element_factor: float=30.0,
         fft_window: int=4,
-        met_fit_tol: float=1e-4,
+        met_fit_tol: float=0.0,
         element_min_N_log2: int=0,
         interest_radius: float=0.0,
+        element_split: float=5000.0,
+        banded: bool=True,
+        met_partition: str="auto",
     ): ...
 
     def validate(self) -> int: ...
@@ -57,6 +62,8 @@ class SolverParameters:
     
     @property
     def chebIts(self) -> int: ...
+
+    def partition_by_cost(self) -> bool: ...
 
     def set_grain_N_log2(self, n_log2: list[int]) -> None: ...
 

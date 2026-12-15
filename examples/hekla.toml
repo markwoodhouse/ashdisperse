@@ -31,8 +31,8 @@ Suzuki_k = [10.0, 10.0, 10.0, 10.0, 10.0]
 [solver]
 domX = 1.5                # domain half-widths, in units of each class's dispersal scale
 domY = 1.5
-minN_log2 = 4             # Chebyshev ladder 16 ... 256 in the vertical
-maxN_log2 = 8
+minN_log2 = 4             # Chebyshev ladder 16 ... 512 in the vertical
+maxN_log2 = 9
 Nx_log2 = 7               # 128 x 128 Fourier modes
 Ny_log2 = 7
 epsilon = 1e-8

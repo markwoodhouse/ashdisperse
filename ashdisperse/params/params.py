@@ -151,6 +151,8 @@ def copy_parameters(A):
         fft_window=A.solver.fft_window,
         met_fit_tol=A.solver.met_fit_tol,
         element_min_N_log2=A.solver.element_min_N_log2,
+        banded=A.solver.banded,
+        met_partition=A.solver.met_partition,
         interest_radius=A.solver.interest_radius,
         Nx_log2=A.solver.Nx_log2,
         Ny_log2=A.solver.Ny_log2,
@@ -240,6 +242,8 @@ def update_parameters(
     u_star=None,
     heat_flux=None,
     mixing_length=None,
+    banded=None,
+    met_partition=None,
 ):
 
     # every setting is by keyword; update_parameters(A, Met, ...) was the
@@ -278,6 +282,10 @@ def update_parameters(
         A.solver.upper_map_factor = upper_map_factor
     if met_fit_tol is not None:
         A.solver.met_fit_tol = float(met_fit_tol)
+    if banded is not None:
+        A.solver.banded = bool(banded)
+    if met_partition is not None:
+        A.solver.met_partition = str(met_partition)
     if fft_window is not None:
         A.solver.fft_window = int(fft_window)
     if interest_radius is not None:
@@ -522,6 +530,7 @@ _SOLVER_KEYS = {
     "met_cheb_N": int, "z_top": float, "upper_map_factor": float,
     "element_factor": float, "fft_window": int, "met_fit_tol": float,
     "element_min_N_log2": int, "interest_radius": float, "element_split": float,
+    "banded": bool, "met_partition": str,
 }
 
 # The keys of each section of a parameter file that this package reads
@@ -536,12 +545,9 @@ _FILE_KEYS = {
                  "heat_flux", "mixing_length"},
     "output": {"start", "stop", "step"},
 }
-# Read by the Fortran code only: the met data and the run ([met], [run]),
-# ensembles ([[ensemble]]), and the choice of the banded elements and of
-# the met partition (this package solves by collocation on the bisection
-# partition).
+# Read by the Fortran code only: the met data and the run ([met], [run]) and
+# ensembles ([[ensemble]]).
 _FORTRAN_SECTIONS = {"met", "run", "ensemble"}
-_FORTRAN_KEYS = {"solver": {"banded", "met_partition"}}
 # Options that have been removed: ignored without a warning, so that older
 # files still read.
 _REMOVED_KEYS = {"solver": {"plateau_factor", "upper_map", "emission_breakpoints", "met_elements",
@@ -560,8 +566,8 @@ def _warn_upper_map_factor(value, where: str) -> None:
 def _check_keys(paramset: dict, file) -> None:
     """Warn about the sections and keys of a parameter file that neither this
     package nor the Fortran code reads: a misspelt key would otherwise take
-    its default without a word.  The Fortran code's own sections and keys,
-    and removed options, are ignored silently."""
+    its default without a word.  The Fortran code's own sections, and
+    removed options, are ignored silently."""
     for section, d in paramset.items():
         if section in _FORTRAN_SECTIONS:
             continue
@@ -569,8 +575,7 @@ def _check_keys(paramset: dict, file) -> None:
             warn(f"{file}: [{section}] is not a section of an AshDisperse parameter "
                  "file and is ignored")
             continue
-        known = (_FILE_KEYS[section] | _FORTRAN_KEYS.get(section, set())
-                 | _REMOVED_KEYS.get(section, set()))
+        known = _FILE_KEYS[section] | _REMOVED_KEYS.get(section, set())
         unknown = [k for k in d if k not in known]
         if unknown:
             warn(f"{file}: [{section}] {', '.join(unknown)}: not "

@@ -4,6 +4,7 @@ from collections import OrderedDict
 import numpy as np
 from numba import boolean, float64, int64
 from numba.experimental import jitclass
+from numba.types import unicode_type
 
 solver_spec = OrderedDict()
 solver_spec["domX"] = float64  # dimensionless domain length in x
@@ -24,6 +25,8 @@ solver_spec["element_split"] = float64  # longest lower element / settling-diffu
 solver_spec["emission_breakpoints"] = boolean  # element boundaries at emission ends (always True; False only for tests)
 solver_spec["met_fit_tol"] = float64  # largest error of the met profiles fitted on an element
 solver_spec["element_min_N_log2"] = int64  # lower elements' ladder start (log2 N); 0 = by epsilon
+solver_spec["banded"] = boolean  # banded solves of the vertical equations (core.banded); False = collocation
+solver_spec["met_partition"] = unicode_type  # partition of the met profiles: auto, bisect or cost
 solver_spec["interest_radius"] = float64  # radius (m) of the area of interest around the vent; 0 = none
 solver_spec["interest_extent"] = float64[::1]  # box [xmin, xmax, ymin, ymax] (m from the vent) of the area of interest; empty = none
 solver_spec["grain_N_log2"] = int64[::1]  # optional per-grain horizontal resolution (log2); empty = global
@@ -37,7 +40,7 @@ class SolverParameters:
         domX=1.5,
         domY=1.5,
         minN_log2=4,
-        maxN_log2=8,
+        maxN_log2=0,
         Nx_log2=8,
         Ny_log2=8,
         epsilon=1e-8,
@@ -51,6 +54,8 @@ class SolverParameters:
         element_min_N_log2=0,
         interest_radius=0.0,
         element_split=5000.0,
+        banded=True,
+        met_partition="auto",
     ):
         self.meps = np.finfo(np.float64).eps
 
@@ -58,7 +63,11 @@ class SolverParameters:
         self.domY = np.float64(domY)  # Dimensionless domain size in y
 
         self.minN_log2 = np.int64(minN_log2)  # Minimum z-resolution (log2)
-        self.maxN_log2 = np.int64(maxN_log2)  # Maximum z-resolution (log2)
+        # Maximum z-resolution (log2).  0: 9 with the banded solver, whose
+        # convergence test is ten times stricter and whose time grows only as
+        # N (at epsilon = 1e-10 the coarse classes of 45-50 km plumes need
+        # N = 512), and 8 with collocation, whose time grows as N^3.
+        self.maxN_log2 = np.int64(maxN_log2) if maxN_log2 != 0 else (9 if banded else 8)
 
         self.Nx_log2 = np.int64(Nx_log2)  # x-resolution (log2)
         self.Ny_log2 = np.int64(Ny_log2)  # y-resolution (log2)
@@ -125,6 +134,18 @@ class SolverParameters:
         # about epsilon or better (2e-13 on Hekla, where N = 32 is 15-30%
         # faster at 256^2-1024^2).
         self.element_min_N_log2 = np.int64(element_min_N_log2)
+        # The vertical equations are solved as banded ultraspherical systems
+        # (core.banded; the default) or, with False, by collocation
+        # (core.core).  Same elements, coefficients and convergence test; the
+        # banded solver is about ten times faster.
+        self.banded = banded
+        # How the partition of the met profiles is chosen, every piece within
+        # met_fit_tol either way: "bisect" splits a piece at the met level
+        # nearest its middle until a fit on at most met_cheb_N points is
+        # accurate (containers.velocities.profile_partition); "cost" takes
+        # the partition with the least banded solve time (cost_partition);
+        # "auto" (the default) is "cost" with banded, else "bisect".
+        self.met_partition = met_partition
         # The radius (m) of the area of interest around the vent (0: none,
         # the default).  The model is for proximal to medial deposits; with
         # interest_radius > 0, each grain class's emission is cut at the
@@ -190,6 +211,10 @@ class SolverParameters:
             return 5
         return 6
 
+    def partition_by_cost(self):
+        """Whether the met partition is chosen by cost (met_partition)."""
+        return self.met_partition == "cost" or (self.met_partition == "auto" and self.banded)
+
     def grain_Nx(self, grain_i):
         """Number of Fourier modes in x used for grain class grain_i."""
         if self.grain_N_log2.size == 0:
@@ -246,6 +271,8 @@ class SolverParameters:
             raise ValueError("In SolverParameters, must have element_split >= 0 (0: no split)")
         if self.met_fit_tol < 0:
             raise ValueError("In SolverParameters, must have met_fit_tol >= 0 (0: automatic)")
+        if self.met_partition not in ("auto", "bisect", "cost"):
+            raise ValueError("In SolverParameters, met_partition must be auto, bisect or cost")
         if self.z_top <= 0:
             raise ValueError("In SolverParameters, must have z_top>0")
         if self.interest_radius < 0:
@@ -302,6 +329,11 @@ class SolverParameters:
             ")",
         )
         print("  Number of Chebyshev iterates = ", self.chebIts)
+        if self.banded:
+            print("  Vertical solver: banded (banded = True)")
+        else:
+            print("  Vertical solver: collocation (banded = False)")
+        print("  Partition of the met profiles, met_partition = ", self.met_partition)
         print("  Tolerance for Chebyshev series, epsilon = ", self.epsilon)
         print("  Tolerance for FFT terms (relative to the mean mode), fft_tol = ", self.fft_tol)
         print("  Shells below fft_tol before truncating, fft_window = ", self.fft_window)
@@ -350,6 +382,8 @@ def _solver_dict(p):
         'grain_N_log2': [int(n) for n in p.grain_N_log2],
         'grain_dom_log2': [int(n) for n in p.grain_dom_log2],
         'element_min_N_log2': int(p.element_min_N_log2),
+        'banded': bool(p.banded),
+        'met_partition': str(p.met_partition),
         'interest_radius': float(p.interest_radius),
         'interest_extent': [float(e) for e in p.interest_extent],
     }
@@ -372,6 +406,8 @@ def _solver_params_equal(p1: SolverParameters, p2: SolverParameters) -> bool:
         (p1.emission_breakpoints == p2.emission_breakpoints) and
         (p1.met_fit_tol == p2.met_fit_tol) and
         (p1.element_min_N_log2 == p2.element_min_N_log2) and
+        (p1.banded == p2.banded) and
+        (p1.met_partition == p2.met_partition) and
         (p1.interest_radius == p2.interest_radius) and
         (list(p1.interest_extent) == list(p2.interest_extent)) and
         (list(p1.grain_N_log2) == list(p2.grain_N_log2)) and

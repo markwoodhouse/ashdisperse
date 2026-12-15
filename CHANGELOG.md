@@ -13,24 +13,61 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-The Fortran code's own `[solver]` keys, and `upper_map_factor`, in
-parameter files (beyond 0.9.7).
+A banded solver of the vertical equations, the Fortran code's, makes solves
+19 to 30 times faster.
+
+### Added
+- **The banded solver** (`[solver] banded`, default true;
+  `ashdisperse.core.banded`). It solves the same equations on the same
+  elements as the collocation solver, by the ultraspherical method of Olver
+  and Townsend: an element's system has 2m + 7 diagonals, m the degree of
+  its met profiles, instead of being dense. Eight modes are solved at once,
+  with explicit vector instructions (`ashdisperse.spectral.simd`).
+  - Same method and defaults as the Fortran code. On seven cases (Hekla, and
+    Krakatau and Galunggung plumes of 4 to 50 km) at `epsilon` = 1e-8 and
+    1e-10, the ground coefficients of the two agree to 3e-12 of each class's
+    peak.
+  - Solve times at 128², 8 threads (Xeon W-2125), after the first, compiling
+    call:
+
+    | case | ε = 1e-8: collocation | banded | ε = 1e-10: collocation | banded |
+    |---|---|---|---|---|
+    | Hekla, 2024-05-03 | 15.3 s | 0.58 s | 20.7 s | 0.81 s |
+    | Hekla, 2026-01-01 | 16.2 s | 0.59 s | 21.5 s | 0.73 s |
+    | Hekla, `Kappa_v_model` | 17.8 s | 0.77 s | 17.2 s | 0.89 s |
+    | Krakatau VEI 2, 4 km | 13.6 s | 0.46 s | 12.8 s | 0.56 s |
+    | Krakatau VEI 4, 15 km | 26.5 s | 1.07 s | 41.3 s | 1.49 s |
+    | Galunggung VEI 5, 45 km | 69.7 s | 3.11 s | 130 s | 4.79 s |
+    | Krakatau VEI 5, 50 km | 63.7 s | 2.70 s | 116 s | 4.33 s |
+
+  - `banded = false` solves by collocation, as before.
+- `[solver] met_partition` (`"auto"`, `"bisect"` or `"cost"`), as in the
+  Fortran code: how the met profiles' partition is chosen. `"cost"`, the
+  default with `banded`, takes the pieces that the banded solver solves in
+  the least time.
 
 ### Changed
-- `load_parameters` (which warns about unknown keys since 0.9.7) also
-  ignores the Fortran code's `[solver]` keys `banded` and `met_partition`
-  without a warning.
+- `maxN_log2` is 9 by default with `banded`, and 8 without. Its convergence
+  test is at a tenth of `epsilon`, and coarse grains in plumes of 45-50 km
+  need N = 512 at `epsilon` = 1e-10. A file that sets `maxN_log2` keeps its
+  value, as every file that `save_parameters` writes does.
+- Ground results at the default `epsilon` (1e-8) differ from those of
+  earlier versions by less than `epsilon`, or by up to 7 `epsilon` for
+  coarse grains in plumes of 45-50 km, where the collocation results were
+  that far off.
+- Result files record `banded` and `met_partition`. Files without them are
+  read as `banded = false`, as they were solved by collocation.
+- `config.set_chunk_size` applies to the collocation solver only.
 - `upper_map_factor`, unused since 0.10.0:
   - `load_parameters` and `update_parameters` warn if it is set to
     anything but 10;
   - `save_parameters` and result files no longer write it (the Fortran
     code reads files without it).
 - The interactive solver summary (`set_parameters`, the command line
-  without `-p`) shows `met_fit_tol` (automatic: 100 `epsilon`) and `z_top`.
-- Docs: the Fortran-only `[solver]` keys `banded` and `met_partition`. The
-  Fortran code now solves with `banded` by default on the CPU: its default
-  `maxN_log2`, its agreement with Python (to about `epsilon`, or to
-  rounding with `banded = false`) and its solve times are updated.
+  without `-p`) shows the vertical solver, `met_fit_tol` (automatic: 100
+  `epsilon`) and `z_top`.
+- Docs: how the elements are solved, the agreement with the Fortran code and
+  the solve times of both.
 
 ## [0.10.0] - 2026-12-15
 

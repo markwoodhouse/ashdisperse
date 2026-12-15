@@ -58,6 +58,8 @@ def update_parameters(
     upper_map_factor: float | None = None,
     element_factor: float | None = None,
     grain_N_log2: list[int] | None = None,
+    banded: bool | None = None,
+    met_partition: str | None = None,
     met_fit_tol: float | None = None,
     interest_radius: float | None = None,
     fft_window: int | None = None,

@@ -1,12 +1,14 @@
 import numpy as np
-from numba import (complex128, float64, int64, njit,
+from numba import (complex128, float64, get_thread_id, int64, njit,
                    prange)
 from numba.types import Tuple
 
 import ashdisperse.core.core as core
 import ashdisperse.spectral.cheb as cheb
 from ashdisperse.containers import ChebContainer_type, VelocityContainer_type
+from ashdisperse.core.banded import band_work, banded_batch
 from ashdisperse.params import Parameters_type
+from ashdisperse.spectral.simd import LANES
 
 @njit(complex128(complex128[::1], float64), cache=True)
 def _cheb_val(c, x):
@@ -342,3 +344,135 @@ def ade_ft_refine(conc_0_fft_old, conc_z_fft_old, unconv_old, kx, ky, fxy_f, che
 
     return conc_0_fft, conc_z_fft, unconv
 
+
+@njit(cache=True)
+def _batches(lg, n, Ng):
+    """The modes 0 .. n - 1 with grain classes lg[:n] in batches of at most
+    LANES modes of one class: (order, first, count), batch b being the modes
+    order[first[b] : first[b] + count[b]]."""
+    order = np.empty(n, dtype=np.int64)
+    first = np.empty(n // LANES + Ng, dtype=np.int64)
+    count = np.empty_like(first)
+    nb = 0
+    at = 0
+    for g in range(Ng - 1, -1, -1):
+        for m in range(n):
+            if lg[m] != g:
+                continue
+            if nb == 0 or count[nb - 1] == LANES or lg[order[at - 1]] != g:
+                first[nb] = at
+                count[nb] = 0
+                nb += 1
+            order[at] = m
+            at += 1
+            count[nb - 1] += 1
+    return order, first[:nb], count[:nb]
+
+
+@njit(parallel=True, cache=True)
+def _solve_batches(li, lj, lg, start, n, kx, ky, fxy_f, ops, col, work,
+                   conc_0_fft, conc_z_fft, level):
+    """Solve the modes (kx[li[m]], ky[lj[m]]) of grain classes lg[m], m < n,
+    from the levels start[m], in batches of one class (core.banded)."""
+    order, first, count = _batches(lg, n, col.n_el.size)
+    for b in prange(first.size):
+        m = order[first[b] : first[b] + count[b]]
+        banded_batch(lg[m[0]], li[m], lj[m], kx, ky, fxy_f, start[m], ops, col,
+                     work, get_thread_id(), conc_0_fft, conc_z_fft, level)
+
+
+@njit(cache=True)
+def ade_ft_refine_banded(conc_0_fft_old, conc_z_fft_old, unconv_old, kx, ky, fxy_f, ops, col, full, threads):
+    """ade_ft_refine with the banded solver (solver.banded; core.banded), ops
+    the bands of its elements (build_band_ops), col the columns
+    (band_columns) and threads the number of numba threads: the same modes in
+    the same order, axes first and then shell by shell, each list solved in parallel
+    in batches of one grain class.  A mode's result does not depend on its
+    batch, so here too copied modes are exact."""
+    Ny_old = conc_0_fft_old.shape[0]
+    half_Nx_old = conc_0_fft_old.shape[1] - 1
+    half_Ny_old = Ny_old // 2
+
+    Nx = kx.size
+    Ny = ky.size
+    half_Nx = Nx // 2
+    Ng = col.n_el.size
+    nlev = ops.N.size
+
+    conc_0_fft = np.zeros((Ny, half_Nx + 1, Ng), dtype=np.complex128)
+    conc_z_fft = np.zeros((Ny, half_Nx + 1, col.z.size, Ng), dtype=np.complex128)
+    # the lowest level used, nlev where the solve did not converge
+    level = np.zeros((Ny, half_Nx + 1, Ng), dtype=np.int64)
+    work = band_work(ops, threads)
+    capX, capY = col.capX, col.capY
+
+    ai, aj, _ = _axis_modes(Nx, Ny)
+    nI = half_Nx
+    nJ = (Ny + 1) // 2 - 1
+    size = max(ai.size, 2 * (nI + nJ)) * Ng
+    li = np.empty(size, dtype=np.int64)     # the modes to solve
+    lj = np.empty_like(li)
+    lg = np.empty_like(li)
+    start = np.zeros_like(li)
+    n = 0
+    for k in range(Ng):
+        for m in range(ai.size):
+            if (ai[m] > capX[k]) or (capY[k] < aj[m] < Ny - 1 - capY[k]):
+                continue  # beyond this grain's resolution
+            li[n] = ai[m]
+            lj[n] = aj[m]
+            lg[n] = k
+            n += 1
+    _solve_batches(li, lj, lg, start, n, kx, ky, fxy_f, ops, col, work,
+                   conc_0_fft, conc_z_fft, level)
+    unconv = level >= nlev
+
+    # fft_tol is relative to each class's mean mode
+    tol = np.empty(Ng, dtype=np.float64)
+    for k in range(Ng):
+        tol[k] = col.fft_tol * np.abs(conc_0_fft[0, 0, k])
+
+    # interior modes, in pairs (j, Ny - 1 - j) for j >= 1, shell by shell
+    window = col.fft_window
+    smax, active, run = _shell_setup(capX, capY, Nx, Ny)
+    pi = np.empty_like(li)
+    pj = np.empty_like(li)
+    pg = np.empty_like(li)
+    s = 0
+    while active.any():
+        s += 1
+        pairs = 0
+        for k in range(Ng):
+            if active[k] and s <= smax[k]:
+                pairs = _shell_modes(s, min(capX[k], nI), min(capY[k], nJ), k, pi, pj, pg, pairs)
+        n = 0
+        for m in range(pairs):
+            i = pi[m]
+            j = pj[m]
+            k = pg[m]
+            for side in range(2):
+                r = j if side == 0 else Ny - 1 - j
+                r_old = j if side == 0 else Ny_old - 1 - j
+                if side == 1 and r == j:
+                    continue
+                # copied when the old solution solved and kept the mode
+                # (ade_ft_refine)
+                if (not full) and (i < half_Nx_old) and (j < half_Ny_old):
+                    if conc_0_fft_old[r_old, i, k] != 0:
+                        conc_0_fft[r, i, k] = conc_0_fft_old[r_old, i, k]
+                        conc_z_fft[r, i, :, k] = conc_z_fft_old[r_old, i, :, k]
+                        unconv[r, i, k] = unconv_old[r_old, i, k]
+                        continue
+                li[n] = i
+                lj[n] = r
+                lg[n] = k
+                start[n] = _start_level(level, r, i, k, Ny)
+                n += 1
+        if n > 0:
+            _solve_batches(li, lj, lg, start, n, kx, ky, fxy_f, ops, col, work,
+                           conc_0_fft, conc_z_fft, level)
+            for m in range(n):
+                unconv[lj[m], li[m], lg[m]] = level[lj[m], li[m], lg[m]] >= nlev
+        _shell_update(conc_0_fft, s, capX, capY, smax, active, run, tol, window, Nx, Ny)
+
+    return conc_0_fft, conc_z_fft, unconv

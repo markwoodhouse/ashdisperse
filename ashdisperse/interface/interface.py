@@ -154,6 +154,9 @@ def print_solver_parameters(solver_params):
         )
     )
     print_text("  Number of Chebyshev iterates = {}".format(solver_params.chebIts))
+    print_text("  Vertical solver: {} (banded = {}), met_partition = {}".format(
+        "banded" if solver_params.banded else "collocation", bool(solver_params.banded),
+        solver_params.met_partition))
     print_text(
         "  Tolerance for Chebyshev series, epsilon = {}".format(solver_params.epsilon)
     )

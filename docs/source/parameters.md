@@ -12,9 +12,8 @@ Only these keys are required:
 
 Lists have one entry per grain class. Units are SI: m, s, kg.
 
-The Fortran code also reads `[met]`, `[run]` and `[[ensemble]]` sections,
-and the `[solver]` keys `banded` and `met_partition` (below). Python ignores
-them; see {doc}`fortran`. `ad.load_parameters` warns about any other section
+The Fortran code also reads `[met]`, `[run]` and `[[ensemble]]` sections.
+Python ignores them; see {doc}`fortran`. `ad.load_parameters` warns about any other section
 or key that it doesn't read, such as a misspelt key, which would otherwise
 take its default.
 
@@ -82,13 +81,15 @@ area of interest (`interest_radius`).
 | `Nx_log2`, `Ny_log2` | 8 | Fourier modes in x and y: 2^N (`resolve_load` starts here) |
 | `grain_N_log2` | `[]` | optional per-class resolution (log2), instead of `Nx_log2`, `Ny_log2` |
 | `grain_dom_log2` | `[]` | optional per-class domain doublings: a class's domain is 2^n times the one `domX`, `domY` give (`resolve_load` sets it) |
-| `minN_log2`, `maxN_log2` | 4, 8 | the vertical Chebyshev ladder: 2^min to 2^max points per element |
+| `banded` | true | how the elements are solved: true, as banded ultraspherical systems; false, by Chebyshev collocation, 19–30 times slower (the Fortran code's GPU solver always does) |
+| `minN_log2`, `maxN_log2` | 4, 9 | the vertical Chebyshev ladder: 2^min to 2^max coefficients per element. `maxN_log2` is 8 by default with `banded = false` |
 | `epsilon` | 1e-8 | tolerance of the vertical series (relative) |
 | `fft_tol` | 1e-10 | Fourier truncation: a class stops after `fft_window` shells of modes below `fft_tol` of its largest |
 | `fft_window` | 4 | see `fft_tol` |
 | `interest_radius` | 0 | radius of the area of interest (m; 0: none). Ash landing beyond 1.5 times it is not modelled, which makes fine classes far cheaper |
 | `interest_extent` | `[]` | the area of interest as a box, `[xmin, xmax, ymin, ymax]` (m from the vent), such as the rasters' extent; replaces `interest_radius`. Ash landing outside the box padded by half the distance of its furthest corner is not modelled, and `resolve_load` resolves the contour inside the box |
 | `met_fit_tol` | 0 | largest error of the met profiles (and a `Kappa_v` profile) fitted on each piece of the column; 0: automatic (100 `epsilon`, at least 1e-4 for a profile with more than 64 levels below the plume top) |
+| `met_partition` | `"auto"` | how the pieces of the met profiles are chosen: `"cost"` (the least banded solve time) or `"bisect"`; `"auto"` is `"cost"` with `banded`, else `"bisect"` |
 | `met_cheb_N` | 33 | largest interpolation size of the met profiles on an element |
 | `z_top` | 50000 | height (m) above which the met profiles are held constant; the elements above the plume top end there at the latest (at least 1.5 times the plume height) |
 | `element_factor` | 30 | thickness of the layers at the ground and the plume top, in settling-diffusion lengths |
@@ -96,19 +97,10 @@ area of interest (`interest_radius`).
 | `element_min_N_log2` | 0 | first rung of the elements' ladder (0: 32 points if `epsilon` ≤ 1e-10, else 64) |
 | `upper_map_factor` | 10 | no longer used (the domain above the plume top is elements with a decay condition at their top). Read so that older files load, with a warning if it isn't 10; no longer written |
 
-The Fortran code also reads two `[solver]` keys that Python ignores, since
-it always solves by collocation on the bisection partition:
-
-| key | default | meaning |
-|---|---|---|
-| `banded` | true | Fortran: solve the elements as banded ultraspherical systems, 8–14 times faster than by collocation; false: by collocation, as Python (the GPU solver always does) |
-| `met_partition` | `"auto"` | Fortran: how the met partition is chosen, `"bisect"` or `"cost"` (the least banded solve time); `"auto"` is `"cost"` with `banded`, else `"bisect"` |
-
-With `banded`, the Fortran code's default for `maxN_log2` is 9, not 8. A
-file that sets it keeps its value, as every file that `ad.save_parameters`
-writes does. With 8, coarse grains in tall plumes (45–50 km) can be reported
-as unconverged at `epsilon` = 1e-10, although their results are accurate:
-set 9 for them.
+A file that sets `maxN_log2` keeps its value, as every file that
+`ad.save_parameters` writes does. With `banded` and 8, coarse grains in tall
+plumes (45–50 km) can be reported as unconverged at `epsilon` = 1e-10,
+although their results are accurate: set 9 for them.
 
 See {doc}`method` for what these do.
 

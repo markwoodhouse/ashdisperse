@@ -490,7 +490,9 @@ class AshDisperseResult:
 
         p = Parameters()
         if "solver" in da.attrs:
-            p.solver = solver_from_dict(json.loads(da.attrs["solver"]))
+            # files that do not say how they were solved are from before the
+            # banded solver: by collocation
+            p.solver = solver_from_dict({"banded": False, **json.loads(da.attrs["solver"])})
         else:
             # files written before the full [solver] section was saved: only
             # the domain, resolution and tolerance were recorded
@@ -507,6 +509,7 @@ class AshDisperseResult:
                 Nx_log2=da.Nx_log2,
                 Ny_log2=da.Ny_log2,
                 epsilon=da.epsilon,
+                banded=False,
             )
         p.grains = GrainParameters()
         # TODO: do this properly
