@@ -13,18 +13,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-Parameter files: misspelt and unused keys are reported. Tidier warnings.
+The Fortran code's own `[solver]` keys, and `upper_map_factor`, in
+parameter files (beyond 0.9.7).
 
 ### Changed
-- `load_parameters` warns about a section or key of a parameter file that
-  neither this package nor the Fortran code reads. A misspelt key, such
-  as `met_fit_tolerance`, took its default without a word. Ignored
-  without a warning:
-  - the Fortran code's own sections (`[met]`, `[run]`, `[[ensemble]]`) and
-    `[solver]` keys (`banded`, `met_partition`);
-  - the removed `[solver]` options (`plateau_factor`, `upper_map`,
-    `emission_breakpoints`, `met_elements`, `h_refine`,
-    `h_refine_N_log2`).
+- `load_parameters` (which warns about unknown keys since 0.9.7) also
+  ignores the Fortran code's `[solver]` keys `banded` and `met_partition`
+  without a warning.
 - `upper_map_factor`, unused since 0.10.0:
   - `load_parameters` and `update_parameters` warn if it is set to
     anything but 10;
@@ -32,21 +27,7 @@ Parameter files: misspelt and unused keys are reported. Tidier warnings.
     code reads files without it).
 - The interactive solver summary (`set_parameters`, the command line
   without `-p`) shows `met_fit_tol` (automatic: 100 `epsilon`) and `z_top`.
-- The command line's `--threading-layer` help gives the real default: tbb
-  where numba can load it (not on Apple silicon Macs), else omp, else
-  workqueue.
 - Docs: the Fortran-only `[solver]` keys `banded` and `met_partition`.
-- Warnings are tidier:
-  - the command line shows them as `AshDisperse warning: ...`, without
-    the file, line and source line;
-  - in scripts and notebooks they name the caller's line (`result =
-    ad.solve(...)`), not the package's internals (`return _solve(...)`);
-  - `GrainResolutionWarning` reads as a sentence for one grain class, and
-    lists several as "0, 1 and 2".
-- `AshDisperseWarning`, a `UserWarning`, is the base class of every
-  warning of the package (`GrainResolutionWarning`,
-  `SolverConvergenceWarning`, `ResolutionLimitWarning`,
-  `WrapAroundWarning` and the rest), so one filter covers them all.
 
 ## [0.10.0] - 2026-12-15
 
@@ -153,6 +134,34 @@ the plume top is accurate to `epsilon`.
 - `VelocityContainer` records the tolerance in `fit_tol`.
   `profile_partition` takes the tolerance and returns whether the profiles
   fitted in `MAX_ELEMENTS` pieces; `choose_partition` loosens it.
+
+## [0.9.7] - 2026-12-15
+
+Parameter files: misspelt keys are reported. Tidier warnings.
+
+### Changed
+- `load_parameters` warns about a section or key of a parameter file that
+  neither this package nor the Fortran code reads. A misspelt key, such
+  as `met_fit_tolerance`, took its default without a word. Ignored
+  without a warning:
+  - the Fortran code's own sections (`[met]`, `[run]`, `[[ensemble]]`);
+  - the removed `[solver]` options (`plateau_factor`, `upper_map`,
+    `emission_breakpoints`, `met_elements`, `h_refine`,
+    `h_refine_N_log2`).
+- The command line's `--threading-layer` help gives the real default: tbb
+  where numba can load it (not on Apple silicon Macs), else omp, else
+  workqueue.
+- Warnings are tidier:
+  - the command line shows them as `AshDisperse warning: ...`, without
+    the file, line and source line;
+  - in scripts and notebooks they name the caller's line (`result =
+    ad.solve(...)`), not the package's internals (`return _solve(...)`);
+  - `GrainResolutionWarning` reads as a sentence for one grain class, and
+    lists several as "0, 1 and 2".
+- `AshDisperseWarning`, a `UserWarning`, is the base class of every
+  warning of the package (`GrainResolutionWarning`,
+  `SolverConvergenceWarning`, `ResolutionLimitWarning`,
+  `WrapAroundWarning` and the rest), so one filter covers them all.
 
 ## [0.9.6] - 2026-12-15
 
