@@ -21,6 +21,7 @@ import xarray as xr
 from netCDF4 import Dataset
 from siphon.catalog import TDSCatalog
 
+from ..warn import warn
 from .met_adapters import get_adapter
 
 # -------------------------------
@@ -163,8 +164,8 @@ class MetDataset:
                 dat = adapter.enrich(dat)
                 layout = adapter._kind + ("" if self.type else ", detected from its variables")
             except ValueError:
-                warnings.warn(f"{self.path}: no met layout matched its variables; "
-                              "using the raw variable names", UserWarning, stacklevel=2)
+                warn(f"{self.path}: no met layout matched its variables; "
+                     "using the raw variable names")
                 layout = "unknown layout"
 
 
@@ -203,11 +204,10 @@ class MetDataset:
                         "source_variable": geo_var,
                     })
                 except Exception as e:
-                    warnings.warn(f"{self.path}: could not derive geometric height from "
-                                  f"{geo_var}: {e}", UserWarning, stacklevel=2)
+                    warn(f"{self.path}: could not derive geometric height from "
+                         f"{geo_var}: {e}")
             else:
-                warnings.warn(f"{self.path}: no geopotential variable to derive heights from",
-                              UserWarning, stacklevel=2)
+                warn(f"{self.path}: no geopotential variable to derive heights from")
             if not _quiet(self.quiet):
                 print(f"Met data: {self.path} ({layout})")
 
@@ -423,8 +423,8 @@ class MetProfileExtractor:
             RH = RH.values * RH.metpy.units
             RH = RH.to("%")
         else:       # (older ERA5 downloads): dry air
-            warnings.warn("met data without relative humidity: the air density is "
-                          "that of dry air", UserWarning, stacklevel=2)
+            warn("met data without relative humidity: the air density is "
+                 "that of dry air")
             RH = np.zeros(np.shape(T.magnitude)) * units("percent")
 
         # --- Extract pressure ---

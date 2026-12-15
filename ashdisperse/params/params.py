@@ -10,6 +10,7 @@ from numba.experimental import jitclass
 
 from ..queryreport import is_valid_lat, is_valid_lon
 from ..utilities import latlon_point_to_utm_code
+from ..warn import warn
 from .emission_params import (EmissionParameters, EmissionParameters_type,
                               Suzuki_k_from_peak, _emission_dict)
 from .grain_params import GrainParameters, GrainParameters_type, _grains_dict
@@ -273,7 +274,7 @@ def update_parameters(
     if z_top is not None:
         A.solver.z_top = z_top
     if upper_map_factor is not None:
-        _warn_upper_map_factor(upper_map_factor, "update_parameters", stacklevel=2)
+        _warn_upper_map_factor(upper_map_factor, "update_parameters")
         A.solver.upper_map_factor = upper_map_factor
     if met_fit_tol is not None:
         A.solver.met_fit_tol = float(met_fit_tol)
@@ -547,13 +548,13 @@ _REMOVED_KEYS = {"solver": {"plateau_factor", "upper_map", "emission_breakpoints
                             "h_refine", "h_refine_N_log2"}}
 
 
-def _warn_upper_map_factor(value, where: str, stacklevel: int) -> None:
+def _warn_upper_map_factor(value, where: str) -> None:
     """upper_map_factor is no longer used: warn if it is set to anything but
     its old default."""
     if float(value) != 10.0:
-        warnings.warn(f"{where}: upper_map_factor is no longer used and is ignored (the region "
-                      "above the plume top is solved on elements with a decay condition at "
-                      "their top)", stacklevel=stacklevel + 1)
+        warn(f"{where}: upper_map_factor is no longer used and is ignored (the region "
+             "above the plume top is solved on elements with a decay condition at "
+             "their top)")
 
 
 def _check_keys(paramset: dict, file) -> None:
@@ -565,18 +566,18 @@ def _check_keys(paramset: dict, file) -> None:
         if section in _FORTRAN_SECTIONS:
             continue
         if section not in _FILE_KEYS or not isinstance(d, dict):
-            warnings.warn(f"{file}: [{section}] is not a section of an AshDisperse parameter "
-                          "file and is ignored", stacklevel=3)
+            warn(f"{file}: [{section}] is not a section of an AshDisperse parameter "
+                 "file and is ignored")
             continue
         known = (_FILE_KEYS[section] | _FORTRAN_KEYS.get(section, set())
                  | _REMOVED_KEYS.get(section, set()))
         unknown = [k for k in d if k not in known]
         if unknown:
-            warnings.warn(f"{file}: [{section}] {', '.join(unknown)}: not "
-                          f"{'a parameter' if len(unknown) == 1 else 'parameters'} of AshDisperse, "
-                          "ignored (see the parameter table in the docs)", stacklevel=3)
+            warn(f"{file}: [{section}] {', '.join(unknown)}: not "
+                 f"{'a parameter' if len(unknown) == 1 else 'parameters'} of AshDisperse, "
+                 "ignored (see the parameter table in the docs)")
     if "upper_map_factor" in paramset.get("solver", {}):
-        _warn_upper_map_factor(paramset["solver"]["upper_map_factor"], str(file), stacklevel=3)
+        _warn_upper_map_factor(paramset["solver"]["upper_map_factor"], str(file))
 
 
 def _given(d: dict, keys: dict) -> dict:

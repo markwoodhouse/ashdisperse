@@ -33,16 +33,17 @@ from .interface import (set_met, set_met_parameters, set_model_parameters,
                         set_parameters)
 from .met.diffusivity import apply_Kappa_v_model
 from .params import copy_parameters
+from .warn import AshDisperseWarning, warn
 from .solver import ade_ft_refine, source_xy_dimless
 from .spectral import grid_freq
 
 
 
-class SolverConvergenceWarning(UserWarning):
+class SolverConvergenceWarning(AshDisperseWarning):
     """Some vertical solves did not converge at the largest Chebyshev size."""
 
 
-class GrainResolutionWarning(UserWarning):
+class GrainResolutionWarning(AshDisperseWarning):
     """A grain class's grid (the full grid, or the one grain_N_log2 sets)
     cuts off its Fourier spectrum above fft_tol of its peak."""
 
@@ -71,19 +72,22 @@ def _check_grain_resolution(result):
     (grain_cutoff above fft_tol)."""
     s = result.params.solver
     edge = grain_cutoff(result)
-    lines = [f"  grain class {k}: grid {s.grain_Nx(k)} x {s.grain_Ny(k)}, "
-             f"largest |C0| on the edge {e:.2g} of its peak"
-             for k, e in enumerate(edge) if e > s.fft_tol]
-    if lines:
-        warnings.warn(
-            f"These grain classes are not resolved: their Fourier spectrum is still "
-            f"above fft_tol = {s.fft_tol:g} of its peak on the edge of the grid:\n"
-            + "\n".join(lines)
-            + "\nTheir results are accurate to about that fraction: raise Nx_log2, "
-            "Ny_log2 (or grain_N_log2) for them.",
-            GrainResolutionWarning,
-            stacklevel=3,
-        )
+    bad = [k for k, e in enumerate(edge) if e > s.fft_tol]
+    if len(bad) == 1:
+        k = bad[0]
+        warn(f"Grain class {k} is not resolved: on the edge of its grid "
+             f"({s.grain_Nx(k)} x {s.grain_Ny(k)}) its Fourier spectrum is still "
+             f"{edge[k]:.2g} of its peak, above fft_tol = {s.fft_tol:g}, and its result "
+             "is accurate to about that fraction.  Raise Nx_log2 and Ny_log2 (or "
+             "grain_N_log2) for it.", GrainResolutionWarning)
+    elif bad:
+        classes = ", ".join(str(k) for k in bad[:-1]) + f" and {bad[-1]}"
+        warn(f"Grain classes {classes} are not resolved: on the edge of their grids their "
+             f"Fourier spectra are still above fft_tol = {s.fft_tol:g} of their peaks:\n"
+             + "\n".join(f"  grain class {k}: grid {s.grain_Nx(k)} x {s.grain_Ny(k)}, "
+                         f"{edge[k]:.2g} of its peak" for k in bad)
+             + "\nTheir results are accurate to about those fractions.  Raise Nx_log2 and "
+             "Ny_log2 (or grain_N_log2) for them.", GrainResolutionWarning)
 
 
 def _check_convergence(result):
@@ -100,7 +104,7 @@ def _check_convergence(result):
             f"  grain class {k} (diameter {p.grains.diameter[k]:.3g} m): "
             f"{counts[k]} of {solved} modes"
         )
-    warnings.warn(
+    warn(
         f"The vertical solve did not converge to epsilon = {p.solver.epsilon:g} "
         f"at the largest Chebyshev size N = {Nmax} for:\n" + "\n".join(lines)
         + "\nThese modes use the N = " + str(Nmax) + " solution.  Increase "
@@ -108,7 +112,6 @@ def _check_convergence(result):
         "result.converged, result.unconverged_modes and result.unconverged "
         "(a mask over the Fourier modes) give the details.",
         SolverConvergenceWarning,
-        stacklevel=3,
     )
 
 
@@ -242,12 +245,11 @@ def _solve(parameters, met_data, old, full, timer, square_grid):
     # the result records the met fit tolerance used (met_fit_tol = 0 is
     # automatic: choose_partition)
     if velocities.fit_tol > velocities.fit_tol0:
-        warnings.warn(f"met_fit_tol: the profiles need more than {MAX_ELEMENTS} pieces at "
-                      f"{velocities.fit_tol0:.1e}; fitted to {velocities.fit_tol:.1e}", stacklevel=3)
+        warn(f"met_fit_tol: the profiles need more than {MAX_ELEMENTS} pieces at "
+             f"{velocities.fit_tol0:.1e}; fitted to {velocities.fit_tol:.1e}")
     if velocities.fit_tol_up > max(velocities.fit_tol_up0, velocities.fit_tol) * (1 + 1e-9):
-        warnings.warn(f"met_fit_tol: above the plume top the profiles need more than {MAX_UP} "
-                      f"pieces at {velocities.fit_tol_up0:.1e}; fitted to {velocities.fit_tol_up:.1e}",
-                      stacklevel=3)
+        warn(f"met_fit_tol: above the plume top the profiles need more than {MAX_UP} "
+             f"pieces at {velocities.fit_tol_up0:.1e}; fitted to {velocities.fit_tol_up:.1e}")
     parameters.solver.met_fit_tol = velocities.fit_tol
 
     Ng = parameters.grains.bins

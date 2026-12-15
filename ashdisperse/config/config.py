@@ -1,8 +1,9 @@
 import os
-import warnings
 
 import numba as nb
 import numpy as np
+
+from ..warn import warn
 
 _chunk_size = 8
 _threads_chosen = False   # set_num_threads or set_default_threads was called
@@ -127,10 +128,7 @@ def set_num_threads(n):
     _threads_chosen = True
     max_threads = get_max_threads()
     if n > max_threads:
-        warnings.warn(
-            "Request more threads than available. Setting to maximum recommended.",
-            UserWarning,
-        )
+        warn("Request more threads than available. Setting to maximum recommended.")
         nb.set_num_threads(max_threads - 1)
     else:
         nb.set_num_threads(n)

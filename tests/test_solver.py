@@ -412,8 +412,10 @@ def test_grain_N_log2_cut_off_warned(met):
     tol = 1e-10
     with pytest.warns(ad.GrainResolutionWarning):
         full = ad.solve(_params(Nx_log2=5, Ny_log2=5, grain_N_log2=[5, 5]), met)
-    with pytest.warns(ad.GrainResolutionWarning, match="grain class 1: grid 4 x 4"):
+    with pytest.warns(ad.GrainResolutionWarning, match="grain class 1: grid 4 x 4") as rec:
         cut = ad.solve(_params(Nx_log2=5, Ny_log2=5, grain_N_log2=[5, 2]), met)
+    # (attributed to the call of solve, not to the package's internals)
+    assert {w.filename for w in rec if w.category is ad.GrainResolutionWarning} == {__file__}
     e5, e2 = ad.grain_cutoff(full), ad.grain_cutoff(cut)
     assert e2[0] == e5[0] and e2[1] > tol and e2[1] > e5[1]
     with pytest.warns(ad.GrainResolutionWarning):

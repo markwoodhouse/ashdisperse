@@ -132,6 +132,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     _check(parser, args)
 
+    from ashdisperse.warn import plain_warnings
+    with plain_warnings():          # "AshDisperse warning: ...", without the source line
+        return _run(args)
+
+
+def _run(args: argparse.Namespace) -> int:
     import matplotlib
     matplotlib.use("Agg")           # files only: never block on a window
     import matplotlib.pyplot as plt

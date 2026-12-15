@@ -36,6 +36,7 @@ from ashdisperse.params import SourceParameters as _SourceParameters
 from ashdisperse.params import (copy_parameters, load_parameters,
                                 save_parameters, update_parameters)
 from ashdisperse.version import __version__
+from ashdisperse.warn import AshDisperseWarning
 
 __author__ = "Mark J. Woodhouse"
 

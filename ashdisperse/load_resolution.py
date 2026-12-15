@@ -56,6 +56,7 @@ import numpy as np
 from .ashdisperse import GrainResolutionWarning, refine, solve
 from .interest import interest_half_widths
 from .params.params import copy_parameters
+from .warn import AshDisperseWarning, warn
 
 # The shell estimate of the omitted |C0| is 0.5-1.3 times the omitted sum
 # on the Hekla case (ERA5, five classes 1 mm to 30 um, 32² to 128², against
@@ -85,13 +86,13 @@ CHECK_FRACTION = 0.1
 DECAY_RATIO = 0.5
 
 
-class WrapAroundWarning(UserWarning):
+class WrapAroundWarning(AshDisperseWarning):
     """The ground load at the edge of a grain class's (periodic) domain is
     above the error: the deposit wraps around and re-enters at the other
     side."""
 
 
-class ResolutionLimitWarning(UserWarning):
+class ResolutionLimitWarning(AshDisperseWarning):
     """A grain class needs more horizontal resolution than max_N_log2 or
     max_memory_GB allow; the contour (or load) is not resolved to the
     tolerance requested."""
@@ -549,13 +550,13 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
             if new > max_N_log2 or _memory_GB(p, new_top) > max_memory_GB:
                 why = (f"2^{new} > 2^{max_N_log2} (max_N_log2)" if new > max_N_log2 else
                        f"{_memory_GB(p, new_top):.1f} GB > max_memory_GB = {max_memory_GB:g}")
-                warnings.warn(
+                warn(
                     f"grain class {g} needs more resolution than allowed ({why}); at 2^{gN[g]} its "
                     f"predicted contour shift is {shift[g] / 1e3:.2g} km and load error {err[g]:.2g} kg/m^2 "
                     f"(totals {pred / 1e3:.2g} km against contour_tol = {tol / 1e3:.2g} km, "
                     f"{err.sum():.2g} kg/m^2 against error = {error:g} kg/m^2).  The result is that of "
                     f"the last resolution.",
-                    ResolutionLimitWarning, stacklevel=2)
+                    ResolutionLimitWarning)
                 limited = True
                 break
             prev = None
@@ -576,14 +577,14 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
     if wraps:
         lines = [f"  grain class {k}: {edge[k]:.2g} kg/m^2 (peak {peak[k]:.3g})"
                  for k in np.argsort(-edge, kind="stable") if edge[k] > 0.0]
-        warnings.warn(
+        warn(
             f"The ground load on the edge of the periodic domains sums to {edge.sum():.2g} kg/m^2, "
             f"above error = {error:g} kg/m^2"
             + (f" (and above min_load = {min_load:g}: the contour itself is cut)" if edge.sum() >= min_load else "")
             + ": the deposit wraps around and re-enters at the other side (its domain could not be "
               "doubled further).  Raise domX, domY, or max_N_log2.\n"
             + "\n".join(lines[:Ng]),
-            WrapAroundWarning, stacklevel=2)
+            WrapAroundWarning)
 
     info = LoadResolution(min_load=float(min_load), error=float(error),
                           contour_tol=float(tol) if np.isfinite(tol) else 0.0,

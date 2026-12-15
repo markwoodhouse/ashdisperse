@@ -11,6 +11,8 @@ $ ashdisperse -p hekla.toml -m gfs-archive -d "2024-05-03 12:00" -o out
 ```
 
 Without `-p` it asks for the parameters, and without `-m` for the met data.
+Problems are reported on standard error as `AshDisperse warning: ...`, for
+example a grain class that its grid does not resolve.
 
 ```{argparse}
 :module: ashdisperse.__main__
