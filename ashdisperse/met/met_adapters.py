@@ -1,12 +1,13 @@
 # =========================================
 #  met_adapters.py
 # =========================================
-import warnings
 from typing import Optional
 
 import metpy.calc as metcalc
 import numpy as np
 import xarray as xr
+
+from ..warn import warn
 
 
 def _time_dim(da: xr.DataArray) -> Optional[str]:
@@ -223,11 +224,8 @@ def get_adapter(dataset: xr.Dataset, kind: Optional[str] = None) -> type:
         if kind in ADAPTERS:
             return ADAPTERS[kind]
         else:
-            warnings.warn(
-                f"No adapter registered for dataset type '{kind}'. "
-                "Attempting automatic detection instead.",
-                UserWarning,
-            )
+            warn(f"No adapter registered for dataset type '{kind}'. "
+                 "Attempting automatic detection instead.")
 
     # ---- Case 2: Automatic detection fallback ----
     for adapter_cls in ADAPTERS.values():
@@ -235,7 +233,7 @@ def get_adapter(dataset: xr.Dataset, kind: Optional[str] = None) -> type:
             if adapter_cls.detect(dataset):
                 return adapter_cls
         except Exception as e:
-            warnings.warn(f"Adapter {adapter_cls.__name__} failed detection: {e}")
+            warn(f"Adapter {adapter_cls.__name__} failed detection: {e}")
 
     # ---- Case 3: No match ----
     raise ValueError("❌ No suitable adapter found for this dataset.")

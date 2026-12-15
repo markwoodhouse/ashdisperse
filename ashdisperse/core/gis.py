@@ -3,11 +3,11 @@ folium web map, all built on the exact fields of ashdisperse.core.fields."""
 from __future__ import annotations
 
 import os
-import warnings
 from typing import TYPE_CHECKING, Sequence
 
 import numpy as np
 
+from ..warn import warn
 from . import fields
 
 if TYPE_CHECKING:
@@ -84,7 +84,7 @@ def to_geotiff(
     if crs is not None:
         da = da.rio.reproject(crs, resampling=Resampling.bilinear, nodata=nodata)
     if os.path.isfile(filename):
-        warnings.warn(f"{filename} exists and is replaced", stacklevel=3)
+        warn(f"{filename} exists and is replaced")
     da.rio.to_raster(filename, compress=compress)
     return filename
 

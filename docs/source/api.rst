@@ -44,6 +44,7 @@ Solving
 .. autofunction:: ashdisperse.resolve_load
 .. autoclass:: ashdisperse.LoadResolution
 .. autofunction:: ashdisperse.grain_cutoff
+.. autoclass:: ashdisperse.AshDisperseWarning
 .. autoclass:: ashdisperse.GrainResolutionWarning
 .. autoclass:: ashdisperse.SolverConvergenceWarning
 .. autoclass:: ashdisperse.ResolutionLimitWarning

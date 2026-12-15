@@ -8,7 +8,6 @@ fetched the plot is drawn without it, with a warning.
 """
 from __future__ import annotations
 
-import warnings
 from typing import TYPE_CHECKING, Sequence
 
 import matplotlib.pyplot as plt
@@ -17,6 +16,7 @@ from matplotlib import ticker
 from matplotlib.colors import LogNorm, Normalize
 
 from ..utilities import log_levels, nice_round_up
+from ..warn import warn
 from . import fields
 
 if TYPE_CHECKING:
@@ -95,7 +95,7 @@ def add_basemap(ax: Axes, crs: int, zorder: int = 0) -> bool:
                         zorder=zorder, attribution_size=6)
         return True
     except Exception as exc:     # network, tile server, missing package
-        warnings.warn(f"basemap not added: {exc}", stacklevel=3)
+        warn(f"basemap not added: {exc}")
         return False
 
 

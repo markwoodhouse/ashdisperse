@@ -25,6 +25,17 @@ All notable changes to this project will be documented in this file.
 - The command line's `--threading-layer` help gives the real default: tbb
   where numba can load it (not on Apple silicon Macs), else omp, else
   workqueue.
+- Warnings are tidier:
+  - the command line shows them as `AshDisperse warning: ...`, without
+    the file, line and source line;
+  - in scripts and notebooks they name the caller's line (`result =
+    ad.solve(...)`), not the package's internals (`return _solve(...)`);
+  - `GrainResolutionWarning` reads as a sentence for one grain class, and
+    lists several as "0, 1 and 2".
+- `AshDisperseWarning`, a `UserWarning`, is the base class of every
+  warning of the package (`GrainResolutionWarning`,
+  `SolverConvergenceWarning`, `ResolutionLimitWarning`,
+  `WrapAroundWarning` and the rest), so one filter covers them all.
 
 ## [0.9.6] - 2026-12-15
 

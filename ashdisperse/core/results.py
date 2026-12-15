@@ -19,7 +19,6 @@ Quantities are "ash_load" (kg/m²), "settling_flux" (kg/m²/s),
 from __future__ import annotations
 
 import json
-import warnings
 from functools import cached_property
 from typing import Sequence
 
@@ -41,6 +40,7 @@ from ashdisperse.params.solver_params import SolverParameters, _solver_dict
 from ashdisperse.params.source_params import SourceParameters
 from ashdisperse.spectral import grid_freq
 from ashdisperse.version import __version__
+from ashdisperse.warn import warn
 
 from ..mapping import latlon_to_utm_epsg
 from . import fields as _fields
@@ -471,21 +471,21 @@ class AshDisperseResult:
 
         # files of the Fortran code have the format of this version
         if da.version != __version__ and not str(da.version).startswith("fortran-"):
-            warnings.warn(f"Loading AshDisperse results from version {da.version}. Current version is "
-                          f"{__version__}: there may be incompatibilities.", stacklevel=2)
+            warn(f"Loading AshDisperse results from version {da.version}. Current version is "
+                 f"{__version__}: there may be incompatibilities.")
 
         if da.attrs.get("source_normalisation") != SOURCE_NORMALISATION:
             factors = legacy_normalisation_factors(
                 da.emission_lower, da.emission_upper, da.emission_profile, da.PlumeHeight
             )
             if np.any(np.abs(factors - 1.0) > 1e-12):
-                warnings.warn(
+                warn(
                     f"{filename} was computed before the source profile was "
                     "normalised per unit z/H: for emission profiles with lower > 0, "
                     "upper < PlumeHeight or a uniform profile its concentrations are "
                     "too small.  Multiply grain class j by "
                     f"{np.array2string(factors, precision=6)}[j] to correct "
-                    "(legacy_normalisation_factors).", stacklevel=2
+                    "(legacy_normalisation_factors)."
                 )
 
         p = Parameters()
@@ -494,10 +494,10 @@ class AshDisperseResult:
         else:
             # files written before the full [solver] section was saved: only
             # the domain, resolution and tolerance were recorded
-            warnings.warn(
+            warn(
                 f"{filename} records only the solver's domain, resolution and "
                 "epsilon; its other solver settings (fft_tol, met_fit_tol, "
-                "element_factor, ...) are unknown and shown as the defaults.", stacklevel=2
+                "element_factor, ...) are unknown and shown as the defaults."
             )
             p.solver = SolverParameters(
                 domX=da.domX,

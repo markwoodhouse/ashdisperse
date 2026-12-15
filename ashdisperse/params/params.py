@@ -10,6 +10,7 @@ from numba.experimental import jitclass
 
 from ..queryreport import is_valid_lat, is_valid_lon
 from ..utilities import latlon_point_to_utm_code
+from ..warn import warn
 from .emission_params import (EmissionParameters, EmissionParameters_type,
                               Suzuki_k_from_peak, _emission_dict)
 from .grain_params import GrainParameters, GrainParameters_type, _grains_dict
@@ -549,15 +550,15 @@ def _check_keys(paramset: dict, file) -> None:
         if section in _FORTRAN_SECTIONS:
             continue
         if section not in _FILE_KEYS or not isinstance(d, dict):
-            warnings.warn(f"{file}: [{section}] is not a section of an AshDisperse parameter "
-                          "file and is ignored", stacklevel=3)
+            warn(f"{file}: [{section}] is not a section of an AshDisperse parameter "
+                 "file and is ignored")
             continue
         known = _FILE_KEYS[section] | _REMOVED_KEYS.get(section, set())
         unknown = [k for k in d if k not in known]
         if unknown:
-            warnings.warn(f"{file}: [{section}] {', '.join(unknown)}: not "
-                          f"{'a parameter' if len(unknown) == 1 else 'parameters'} of AshDisperse, "
-                          "ignored (see the parameter table in the docs)", stacklevel=3)
+            warn(f"{file}: [{section}] {', '.join(unknown)}: not "
+                 f"{'a parameter' if len(unknown) == 1 else 'parameters'} of AshDisperse, "
+                 "ignored (see the parameter table in the docs)")
 
 
 def _given(d: dict, keys: dict) -> dict:
