@@ -13,6 +13,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.9.6] - 2026-12-15
+
+Installing from a clone.
+
 ### Fixed
 - `pip install` from a clone failed ("Multiple top-level packages
   discovered in a flat-layout") when the clone held another folder, such

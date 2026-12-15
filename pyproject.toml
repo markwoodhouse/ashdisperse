@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ashdisperse"
-version = "0.9.5"
+version = "0.9.6"
 authors = [
     { name = "Mark J. Woodhouse", email = "mark.woodhouse@bristol.ac.uk" },
 ]
