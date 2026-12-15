@@ -13,6 +13,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.9.7] - 2026-12-15
+
+Parameter files: misspelt keys are reported. Tidier warnings.
+
 ### Changed
 - `load_parameters` warns about a section or key of a parameter file that
   neither this package nor the Fortran code reads. A misspelt key, such
