@@ -143,6 +143,27 @@ the plume top is accurate to `epsilon`.
   `profile_partition` takes the tolerance and returns whether the profiles
   fitted in `MAX_ELEMENTS` pieces; `choose_partition` loosens it.
 
+## [0.9.6] - 2026-12-15
+
+Installing from a clone.
+
+### Fixed
+- `pip install` from a clone failed ("Multiple top-level packages
+  discovered in a flat-layout") when the clone held another folder, such
+  as one of met data. Only `ashdisperse` is now packaged.
+
+## [0.9.5] - 2026-12-13
+
+GFS forecast downloads.
+
+### Fixed
+- `set_met(source="gfs")` (`met.GFSForecast`) failed now and then with
+  "No variable named 'time'": THREDDS names a subset's time axes `time`,
+  `time1`, `time2`, ... as its collection has them, and the fields can be
+  on different axes while a new GFS run is being added.  Each field's time
+  axis is now found from its coordinates, and fields on different axes are
+  joined on the times they all have.
+
 ## [0.9.4] - 2026-12-13
 
 The tests run on every clone.

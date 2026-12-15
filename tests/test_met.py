@@ -159,6 +159,33 @@ def test_gfs_files_load_and_interpolate_the_box(layout, kind, tmp_path):
     assert np.allclose(m.wind_U_data, 10.0) and np.allclose(m.wind_V_data, -3.0)
 
 
+@pytest.mark.parametrize("axes", ["time1", "split"])
+def test_gfs_forecast_time_axis_names(axes, tmp_path):
+    # THREDDS names a subset's time axes time, time1, time2, ... ("No
+    # variable named 'time'"), and its fields can be on different axes
+    from ashdisperse.met import NetcdfMet
+    box = _gfs_box("thredds")
+    if axes == "time1":
+        box = box.rename({"time": "time1"})
+        box = box.assign_coords(reftime1=("time1", box["time1"].values))
+    else:
+        # wind and humidity on time2, which has one more forecast time
+        late = box.assign_coords(time=[np.datetime64("2026-01-01T15:00")])
+        wind = xr.concat([box, late], "time").rename({"time": "time2"})
+        split = ["u-component_of_wind_isobaric", "v-component_of_wind_isobaric",
+                 "Relative_humidity_isobaric"]
+        box = xr.merge([box.drop_vars(split), wind[split]], combine_attrs="override")
+        assert box.sizes["time"] == 1 and box.sizes["time2"] == 2
+    f = tmp_path / "gfs.nc"
+    box.to_netcdf(f)
+    nc = NetcdfMet.load(str(f))
+    assert nc._dataset.type == "GFSForecast"
+    profile = nc.extract(lat=63.875, lon=-19.625, time=datetime.datetime(2026, 1, 1, 12))
+    m = M.MetProfile_to_Met(M.MetData(), profile, source="GFS")
+    assert np.allclose(m.temperature_data, _GFS_T + 1.0)
+    assert np.allclose(m.wind_U_data, 10.0) and np.allclose(m.wind_V_data, -3.0)
+
+
 def test_gfs_archive_byte_ranges_and_cycles():
     from ashdisperse.met import GFSArchive
     idx = "\n".join([

@@ -5,7 +5,50 @@ import warnings
 from typing import Optional
 
 import metpy.calc as metcalc
+import numpy as np
 import xarray as xr
+
+
+def _time_dim(da: xr.DataArray) -> Optional[str]:
+    """The dimension of da that is a forecast time (a datetime coordinate,
+    not a reference time), or None."""
+    for d in da.dims:
+        if (d in da.coords and np.issubdtype(da[d].dtype, np.datetime64)
+                and not d.startswith("reftime")):
+            return d
+    return None
+
+
+def _one_time_axis(ds: xr.Dataset, names) -> Optional[xr.Dataset]:
+    """ds with the fields `names` on one time dimension named "time".
+
+    THREDDS names the time axes of a subset time, time1, time2, ... as its
+    collection has them, and the fields of one subset can be on different
+    axes (while a new GFS run is being added to the Best dataset).  Each
+    field's axis is renamed "time"; fields on different axes are joined on
+    the times they all have.  None if a field has no time dimension.
+    """
+    fields = [n for n in names if n in ds.data_vars]
+    dims = {n: _time_dim(ds[n]) for n in fields}
+    if not fields or None in dims.values():
+        return None
+    if set(dims.values()) == {"time"}:
+        return ds
+    old = set(dims.values())
+    rest = ds.drop_vars([v for v in ds.variables
+                         if v in fields or v == "time" or set(ds[v].dims) & old])
+    parts = []
+    for n in fields:
+        da = ds[n].drop_vars([c for c in ds[n].coords if c == "time"
+                              and dims[n] != "time"])
+        parts.append(da.rename({dims[n]: "time"}) if dims[n] != "time" else da)
+    out = xr.merge([rest, *parts], join="inner", compat="override",
+                   combine_attrs="override")
+    if out.sizes.get("time", 0) == 0:
+        raise ValueError("the GFS fields have no forecast time in common "
+                         f"(time axes {sorted(old)})")
+    out.attrs = dict(ds.attrs)
+    return out
 
 
 # ----------------------------------------
@@ -97,7 +140,10 @@ class GFS_Forecast_Adapter(BaseAdapter):
 
         # --- Normalize coordinate names ---
         coord_map = {}
-        if "time" not in ds.coords:
+        one = _one_time_axis(ds, rename_map)
+        if one is not None:
+            ds = one
+        elif "time" not in ds.coords:
             # rename time if it is not in the coords
             if "validtime2" in ds.coords:
                 coord_map["validtime2"] = "time"
