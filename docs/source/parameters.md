@@ -101,8 +101,14 @@ it always solves by collocation on the bisection partition:
 
 | key | default | meaning |
 |---|---|---|
-| `banded` | false | Fortran: solve the elements as banded ultraspherical systems instead of by collocation (CPU only) |
+| `banded` | true | Fortran: solve the elements as banded ultraspherical systems, 8–14 times faster than by collocation; false: by collocation, as Python (the GPU solver always does) |
 | `met_partition` | `"auto"` | Fortran: how the met partition is chosen, `"bisect"` or `"cost"` (the least banded solve time); `"auto"` is `"cost"` with `banded`, else `"bisect"` |
+
+With `banded`, the Fortran code's default for `maxN_log2` is 9, not 8. A
+file that sets it keeps its value, as every file that `ad.save_parameters`
+writes does. With 8, coarse grains in tall plumes (45–50 km) can be reported
+as unconverged at `epsilon` = 1e-10, although their results are accurate:
+set 9 for them.
 
 See {doc}`method` for what these do.
 

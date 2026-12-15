@@ -27,7 +27,10 @@ parameter files (beyond 0.9.7).
     code reads files without it).
 - The interactive solver summary (`set_parameters`, the command line
   without `-p`) shows `met_fit_tol` (automatic: 100 `epsilon`) and `z_top`.
-- Docs: the Fortran-only `[solver]` keys `banded` and `met_partition`.
+- Docs: the Fortran-only `[solver]` keys `banded` and `met_partition`. The
+  Fortran code now solves with `banded` by default on the CPU: its default
+  `maxN_log2`, its agreement with Python (to about `epsilon`, or to
+  rounding with `banded = false`) and its solve times are updated.
 
 ## [0.10.0] - 2026-12-15
 

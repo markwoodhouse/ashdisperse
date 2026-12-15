@@ -82,6 +82,17 @@ Both codes:
 - truncate the Fourier series the same way;
 - choose the same grids in `resolve_load`.
 
+They solve the vertical elements differently. Python uses collocation, and
+so does the GPU solver. On the CPU the Fortran code uses a faster banded
+method by default (`[solver] banded`, see {doc}`parameters`), and the two
+then agree to about `epsilon`. At ε = 1e-8 and 128², the Fortran code's two
+methods differ by up to 3e-9 of each class's peak on Hekla. They differ by up
+to 7e-8 for coarse grains in 45–50 km plumes, where the error is
+collocation's; at ε = 1e-10 the difference there is 2e-11.
+
+For agreement to rounding, set `banded = false` in the parameter file. The
+figures below are for collocation in both codes.
+
 On the Hekla example (128², ε = 1e-8, each code with its own met reading),
 the Fourier coefficients agree to 6e-15 (1 mm) to 3e-13 (30 µm) of each
 class's peak. With `resolve_load`, the rasters of the total load agree to
@@ -90,15 +101,20 @@ with height), the loads agree to 2e-11.
 
 ## Performance
 
-The Hekla example at 128² takes 11 s to solve in Fortran and 14 s in
-Python. These times are on a 4-core/8-thread Xeon W-2125, with Python timed
-after the first, compiling call.
+The Hekla example at 128² takes about 1 s to solve in Fortran (11 s with
+`banded = false`) and 14 s in Python. These times are on a 4-core/8-thread
+Xeon W-2125, with Python timed after the first, compiling call, and the
+Fortran code built for the machine
+(`make build EXTRA_FLAGS="-march=native -mprefer-vector-width=512"`; about
+2 s with the default flags).
 
 For ensembles:
 
-- **Source scenarios** (`[[ensemble]]`) share the vertical factorisations,
-  and run 4 to 14 times faster than separate runs.
-- **On the GPU**, a V100 solves the slowest member of the Sunda study
+- **Source scenarios** (`[[ensemble]]`) share the vertical factorisations.
+  On Hekla at 128², 4 scenarios take 2.2 s and 16 take 6.7 s, against 17 s
+  for 16 separate runs.
+- **On the GPU** (by collocation, against collocation on the CPU), a V100
+  solves the slowest member of the Sunda study
   (Krakatau VEI 5, Kappa_v = 1 m²/s) in 123 s. The same member takes 408 s
   on 16 threads of a Xeon Gold 6126 node, and 694 s on 8 threads of the
   Xeon W-2125.
