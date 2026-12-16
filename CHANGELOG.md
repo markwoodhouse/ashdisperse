@@ -13,6 +13,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- The tests check array bounds in compiled code again. A warning filter in
+  `pyproject.toml` (since 0.9.3) made pytest import numba before
+  `tests/conftest.py` turned the checks on.
+
 ## [0.9.7] - 2026-12-15
 
 Parameter files: misspelt keys are reported. Tidier warnings.

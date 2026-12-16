@@ -15,3 +15,9 @@ if os.environ["NUMBA_BOUNDSCHECK"] == "1":
         os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".pytest_cache", "numba"),
     )
     os.environ["NUMBA_CACHE_DIR"] = os.path.join(_base, "boundscheck")
+
+
+def pytest_configure(config):
+    # Not in pyproject.toml: pytest would import numba for it before the
+    # settings above are made, and numba reads them when it is imported.
+    config.addinivalue_line("filterwarnings", "error::numba.core.errors.NumbaPendingDeprecationWarning")
