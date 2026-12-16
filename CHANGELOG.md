@@ -42,6 +42,8 @@ found again.
     | Krakatau VEI 5, 50 km | 63.7 s | 2.70 s | 116 s | 4.33 s |
 
   - `banded = false` solves by collocation, as before.
+- `ad.set_grain_distribution` sets the grain classes of a continuous grain
+  size distribution, in bins of equal width in phi (by default 1/4).
 - `[solver] met_partition` (`"auto"`, `"bisect"` or `"cost"`), as in the
   Fortran code: how the met profiles' partition is chosen. `"cost"`, the
   default with `banded`, takes the pieces that the banded solver solves in
@@ -97,6 +99,10 @@ found again.
   `epsilon`) and `z_top`.
 - Docs: how the elements are solved, the agreement with the Fortran code and
   the solve times of both.
+
+### Fixed
+- Proportions that sum to one but for rounding, such as twenty of 0.05, are
+  no longer rejected.
 
 ## [0.10.0] - 2026-12-15
 

@@ -183,7 +183,8 @@ class GrainParameters:
             if self.proportion[j]>1:
                 raise ValueError("In GrainParameters: proportion values must be <=1")
         sum_prop = np.sum(np.array(list(self.proportion), dtype=np.float64), dtype=np.float64)
-        if sum_prop > 1:
+        # (proportions that sum to one may exceed it by rounding)
+        if sum_prop > 1 + 1e-9:
             raise ValueError("In GrainParameters: the sum of the proportions for the grain classes must be <= 1")
         return 1
 

@@ -7,11 +7,15 @@ The repository's `examples/` folder holds the script, its parameter file
 
 ## Parameters
 
-A run is described by a TOML file. Its sections are `[source]` (where the
-eruption is, and how big), `[grains]` (the grain classes), `[emission]`
-(how each class is released with height), `[solver]`, `[physical]`
-(diffusivities) and `[output]` (heights for concentrations). See
-{doc}`parameters` for every key.
+A run is described by a TOML file. Its sections are:
+- `[source]` specifying the eruption source parameters, including the location of the volcano
+- `[grains]` the properties of the erupted grains
+- `[emission]` to set the emission profile with height
+- `[solver]` settings for the numerical method
+- `[physical]` values of physical parameters, including diffusivities
+- `[output]` selecting output levels.
+
+See {doc}`parameters` for every key.
 
 ```{literalinclude} ../../examples/hekla.toml
 :language: toml
@@ -25,13 +29,18 @@ import ashdisperse as ad
 params = ad.load_parameters("hekla.toml")
 ```
 
-`ad.set_parameters()` asks for the parameters interactively instead, and
-`ad.update_parameters(params, MER=2e6, Kappa_h=200.0, ...)` changes them.
+Parameters can be given interactively using
+`ad.set_parameters()`.
+
+An existing parameters object `params` can be altered using
+`params = ad.update_parameters(params, MER=2e6, Kappa_h=200.0, ...)`.
+This changes `params` itself, rather than a copy.
 
 ## Met data
 
-`set_met` gives the wind, temperature, pressure and density profiles above
-the vent:
+Meteorological data for the wind, temperature, pressure and density profiles above the vent are set using the `set_met` function.
+
+A netCDF file, stored locally, can be loaded using:
 
 ```python
 met = ad.set_met(params, source="local", met_filename="data/hekla_era5_202405.nc",

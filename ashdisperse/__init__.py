@@ -39,7 +39,8 @@ from ashdisperse.params import PhysicalParameters as _PhysicalParameters
 from ashdisperse.params import SolverParameters as _SolverParameters
 from ashdisperse.params import SourceParameters as _SourceParameters
 from ashdisperse.params import (copy_parameters, load_parameters,
-                                save_parameters, update_parameters)
+                                save_parameters, set_grain_distribution,
+                                update_parameters)
 from ashdisperse.version import __version__
 from ashdisperse.warn import AshDisperseWarning
 

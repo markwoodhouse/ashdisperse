@@ -1,6 +1,7 @@
 from .emission_params import (EmissionParameters, EmissionParameters_type,
                               Suzuki_k_from_peak, Suzuki_peak_from_k,
                               _emission_dict)
+from .grain_distribution import set_grain_distribution
 from .grain_params import GrainParameters, GrainParameters_type, _grains_dict
 from .met_params import MetParameters, MetParameters_type
 from .model_params import ModelParameters, ModelParameters_type

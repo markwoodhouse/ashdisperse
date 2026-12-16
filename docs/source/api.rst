@@ -11,6 +11,7 @@ Parameters
 .. autofunction:: ashdisperse.save_parameters
 .. autofunction:: ashdisperse.update_parameters
 .. autofunction:: ashdisperse.copy_parameters
+.. autofunction:: ashdisperse.set_grain_distribution
 .. autofunction:: ashdisperse.set_parameters
 
 Met data

@@ -13,33 +13,51 @@ Only these keys are required:
 Lists have one entry per grain class. Units are SI: m, s, kg.
 
 The Fortran code also reads `[met]`, `[run]` and `[[ensemble]]` sections.
-Python ignores them; see {doc}`fortran`. `ad.load_parameters` warns about any other section
-or key that it doesn't read, such as a misspelt key, which would otherwise
-take its default.
+Python ignores them; see {doc}`fortran`. `ad.load_parameters` warns about any other section or key that it doesn't read, such as a misspelt key, which would otherwise take its default.
 
-## `[source]`: the eruption
+## `[source]`: the eruption source parameters
 
 | key | default | meaning |
 |---|---|---|
 | `name` | `""` | a label, used in file names and titles |
-| `latitude`, `longitude` | — | the vent (degrees, WGS84) |
-| `utmcode` | from the vent | EPSG code of the UTM zone for maps |
+| `latitude`, `longitude` | — | the vent (decimal degrees, WGS84) |
+| `utmcode` | from the vent latitude and longitude | EPSG code of the UTM zone*. |
 | `radius` | 10000 | radius of the Gaussian source in the horizontal (m) |
 | `PlumeHeight` | 10000 | height of the plume top above the vent, H (m) |
 | `MER` | 1e6 | mass eruption rate (kg/s) |
 | `duration` | 18000 | duration of the eruption (s); the load is the settling flux × duration |
 
+\* The model assumes a flat Earth.  For mapping this corresponds to a single UTM zone.
+
 ## `[grains]`: the grain classes
 
 | key | default | meaning |
 |---|---|---|
-| `diameter` | — | each class's diameter (m) |
-| `density` | — | each class's density (kg/m³) |
-| `proportion` | — | each class's share of the mass; the proportions sum to 1 |
-| `settling_speed` | from the drag law | optional: given settling speeds (m/s), constant in height |
+| `diameter`       | —                 | each class's diameter (m) |
+| `density`        | —                 | each class's density (kg/m³) |
+| `proportion`     | —                 | each class's share of the mass; the proportions sum to ≤ 1 |
+| `settling_speed` | White's drag law* | optional: given settling speeds (m/s), constant in height |
 
-Settling speeds come from White's drag law in the air of the met profile,
-unless given.
+\* Settling speeds come from White's drag law in the air of the met profile, unless a value is given.
+
+### A continuous grain size distribution
+
+`ad.set_grain_distribution` replaces the classes by bins of equal width in φ = −log₂(d) where d is the diameter (in mm), each with its share of the distribution's mass:
+
+```python
+# lognormal: mean 2 φ, standard deviation 1.5 φ, from 2 mm (-1 φ) to 8 µm (7 φ)
+ad.set_grain_distribution(params, (2.0, 1.5), phi_min=-1, phi_max=7, spacing=0.25)
+```
+
+The distribution can also be any function of φ, and so can the `density`.
+Every class takes the emission profile of `params`.
+
+The solve time is proportional to the number of classes. If the bins are too
+wide, each class leaves a separate lobe in the deposit.
+
+The default, `spacing=0.25` (i.e. 1/4 φ) suits most cases.
+
+Narrower sources need narrower bins.
 
 ## `[emission]`: the source profile of each class
 
@@ -52,28 +70,27 @@ unless given.
 `ashdisperse.params.Suzuki_k_from_peak` and `Suzuki_peak_from_k` convert between k and
 the height of the profile's peak.
 
-## `[physical]`
+## `[physical]`: physical parameters
 
 | key | default | meaning |
 |---|---|---|
 | `Kappa_h` | 100 | horizontal diffusivity (m²/s) |
 | `Kappa_v` | 10 | vertical diffusivity (m²/s): a number, or a list of values at the heights `Kappa_v_z` |
 | `Kappa_v_z` | — | heights (m) of a `Kappa_v` profile, strictly increasing; linear between them and constant beyond |
-| `Kappa_v_model` | `"none"` | add a turbulent part from the met data: `"boundary-layer"`, `"local"` or `"boundary-layer+local"` |
-| `blh`, `u_star`, `heat_flux` | — | boundary-layer height (m), friction velocity (m/s) and upward surface sensible heat flux (W/m²), for `"boundary-layer"` |
-| `mixing_length` | — | asymptotic mixing length (m) for `"local"` |
+| `Kappa_v_model` | `"none"` | add a turbulent part from the met data*: `"boundary-layer"`, `"local"` or `"boundary-layer+local"` |
+| `blh`, `u_star`, `heat_flux` | — | boundary-layer height (m), friction velocity (m/s) and upward surface sensible heat flux (W/m²), for `Kappa_v_model = "boundary-layer"` |
+| `mixing_length` | — | asymptotic mixing length (m) for `Kappa_v_model = "local"` |
 | `g` | 9.81 | gravity (m/s²) |
 | `mu` | 1.85e-5 | air viscosity (Pa s) |
 
-With `Kappa_v_model`, the vertical diffusivity is `Kappa_v` (the
+\* When `Kappa_v_model` is not `none`, the vertical diffusivity is `Kappa_v` (the
 background) plus the model's K(z), which the solver evaluates directly.
+
 See {doc}`meteorology`.
 
-## `[solver]`
+## `[solver]`: settings for the numerical solver
 
-The defaults suit most cases. The settings that matter most are the
-horizontal resolution (`Nx_log2`, `Ny_log2`, or `resolve_load`) and the
-area of interest (`interest_radius`).
+The defaults suit most cases. The settings that matter most are the horizontal resolution (`Nx_log2`, `Ny_log2`, or `resolve_load`) and the area of interest (`interest_radius`).
 
 | key | default | meaning |
 |---|---|---|
@@ -81,7 +98,7 @@ area of interest (`interest_radius`).
 | `Nx_log2`, `Ny_log2` | 8 | Fourier modes in x and y: 2^N (`resolve_load` starts here) |
 | `grain_N_log2` | `[]` | optional per-class resolution (log2), instead of `Nx_log2`, `Ny_log2` |
 | `grain_dom_log2` | `[]` | optional per-class domain doublings: a class's domain is 2^n times the one `domX`, `domY` give (`resolve_load` sets it) |
-| `banded` | true | how the elements are solved: true, as banded ultraspherical systems; false, by Chebyshev collocation, 19–30 times slower (the Fortran code's GPU solver always does) |
+| `banded` | true* | use banded ultraspherical method (if true) or dense Chebyshev collocation (if false) which is ~20–30 times slower |
 | `minN_log2`, `maxN_log2` | 4, 9 | the vertical Chebyshev ladder: 2^min to 2^max coefficients per element. `maxN_log2` is 8 by default with `banded = false` |
 | `epsilon` | 1e-8 | tolerance of the vertical series (relative) |
 | `fft_tol` | 1e-10 | Fourier truncation: a class stops after `fft_window` shells of modes below `fft_tol` of its largest |
@@ -92,19 +109,24 @@ area of interest (`interest_radius`).
 | `met_partition` | `"auto"` | how the pieces of the met profiles are chosen: `"cost"` (the least banded solve time) or `"bisect"`; `"auto"` is `"cost"` with `banded`, else `"bisect"` |
 | `met_cheb_N` | 33 | largest interpolation size of the met profiles on an element |
 | `z_top` | 50000 | height (m) above which the met profiles are held constant; the elements above the plume top end there at the latest (at least 1.5 times the plume height) |
-| `element_factor` | 30 | thickness of the layers at the ground and the plume top, in settling-diffusion lengths |
-| `element_split` | 5000 | longest lower element, in settling-diffusion lengths (0: no split) |
+| `element_factor` | 30 | thickness of the element layers at the ground and the plume top, as a multiple of the settling-diffusion length** κ_v/W_s (dimensionless); at most a third of the plume height |
+| `element_split` | 5000 | longest element below the plume top, as a multiple of the settling-diffusion length κ_v/W_s (dimensionless; 0: no limit). Longer elements are split into equal parts. Matters only for coarse grains at small `Kappa_v` |
 | `element_min_N_log2` | 0 | first rung of the elements' ladder (0: 32 points if `epsilon` ≤ 1e-10, else 64) |
-| `upper_map_factor` | 10 | no longer used (the domain above the plume top is elements with a decay condition at their top). Read so that older files load, with a warning if it isn't 10; no longer written |
 
-A file that sets `maxN_log2` keeps its value, as every file that
-`ad.save_parameters` writes does. With `banded` and 8, coarse grains in tall
-plumes (45–50 km) can be reported as unconverged at `epsilon` = 1e-10,
-although their results are accurate: set 9 for them.
+\* the Fortran code's GPU solver always has `banded = false`
+
+\*\* The settling-diffusion length κ_v/W_s (m) is the ratio of the vertical diffusivity to the settling speed, both at the plume top, for each grain class.
+
+A file that sets `maxN_log2` keeps its value, as every file that `ad.save_parameters` writes does. With `banded` and `maxN_log2 = 8`, coarse grains in tall plumes (45–50 km) can be reported as unconverged at `epsilon` = 1e-10, although their results are accurate: set `maxN_log2 = 9` for them.
+
+### Deprecated settings, read so that older files load:
+| deprecated key | default | meaning |
+|---|---|---|
+| `upper_map_factor` | 10 | the domain above the plume top is elements with a decay condition at their top. A warning is issued if it isn't 10; no longer written |
 
 See {doc}`method` for what these do.
 
-## `[output]`
+## `[output]`: settings for the model output
 
 | key | default | meaning |
 |---|---|---|
