@@ -7,7 +7,7 @@ from numba import float64, njit
 
 
 # @utilities_cc.export('interp_ex', 'float64[:](float64[:], float64[:], float64[:])')
-@njit(float64[:](float64[:], float64[:], float64[:]))
+@njit(float64[:](float64[:], float64[:], float64[:]), cache=True)
 def interp_ex_array(x, xp, fp):
     i = np.zeros(np.shape(x), dtype=np.int64)
     i[x < xp[0]] = -1
@@ -19,7 +19,7 @@ def interp_ex_array(x, xp, fp):
     return y
 
 
-@njit(float64(float64, float64[:], float64[:]))
+@njit(float64(float64, float64[:], float64[:]), cache=True)
 def interp_ex_value(x, xp, fp):
     if x < xp[0]:
         y = fp[0] + (x - xp[0]) * (fp[1] - fp[0]) / (xp[1] - xp[0])
@@ -32,7 +32,7 @@ def interp_ex_value(x, xp, fp):
 
 # Standard atmosphere functions
 # @utilities_cc.export('SA_Temperature', 'float64[::1](float64[::1], float64, float64, float64, float64, float64)')
-@njit(float64[::1](float64[::1], float64, float64, float64, float64, float64))
+@njit(float64[::1](float64[::1], float64, float64, float64, float64, float64), cache=True)
 def SA_Temperature_array(z, Ta0, mu, omega, Ht, Hs):
     Ta = np.empty_like(z, dtype=np.float64)
     Ta[z <= Ht] = Ta0 - mu * z[z <= Ht]
@@ -41,7 +41,7 @@ def SA_Temperature_array(z, Ta0, mu, omega, Ht, Hs):
     return Ta
 
 
-@njit(float64(float64, float64, float64, float64, float64, float64))
+@njit(float64(float64, float64, float64, float64, float64, float64), cache=True)
 def SA_Temperature_value(z, Ta0, mu, omega, Ht, Hs):
     if z <= Ht:
         Ta = Ta0 - mu * z
@@ -64,7 +64,8 @@ def SA_Temperature_value(z, Ta0, mu, omega, Ht, Hs):
         float64,
         float64,
         float64,
-    )
+    ),
+    cache=True,
 )
 def SA_Pressure_array(z, Ta0, Pa0, mu, omega, Ht, Hs, g, Ra):
     P0 = Pa0 / np.power(Ta0, g / Ra / mu)
@@ -100,7 +101,8 @@ def SA_Pressure_array(z, Ta0, Pa0, mu, omega, Ht, Hs, g, Ra):
         float64,
         float64,
         float64,
-    )
+    ),
+    cache=True,
 )
 def SA_Pressure_value(z, Ta0, Pa0, mu, omega, Ht, Hs, g, Ra):
     P0 = Pa0 / np.power(Ta0, g / Ra / mu)
@@ -139,7 +141,8 @@ def SA_Pressure_value(z, Ta0, Pa0, mu, omega, Ht, Hs, g, Ra):
         float64,
         float64,
         float64,
-    )
+    ),
+    cache=True,
 )
 def SA_Density_array(z, Ta0, Pa0, mu, omega, Ht, Hs, g, Ra):
 
@@ -183,7 +186,8 @@ def SA_Density_array(z, Ta0, Pa0, mu, omega, Ht, Hs, g, Ra):
         float64,
         float64,
         float64,
-    )
+    ),
+    cache=True,
 )
 def SA_Density_value(z, Ta0, Pa0, mu, omega, Ht, Hs, g, Ra):
 

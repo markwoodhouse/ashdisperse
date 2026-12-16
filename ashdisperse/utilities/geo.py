@@ -4,7 +4,7 @@ from numba import njit
 webmerc = {'init': 'epsg:3857'}
 wgs84 = {'init': 'epsg:4326'}
 
-@njit
+@njit(cache=True)
 def latlon_point_to_utm_code(lat, lon):
     """EPSG code of the UTM zone of (lat, lon): zone 1 + floor((lon + 180) / 6)
     (mod 60), north (326xx) for lat >= 0, south (327xx) below."""
