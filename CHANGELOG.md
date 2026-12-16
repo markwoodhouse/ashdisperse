@@ -47,6 +47,8 @@ A banded solver of the vertical equations, the Fortran code's, makes solves
   the least time.
 
 ### Changed
+- The volcano list is read when it is first needed, not on import, and in
+  0.02 s instead of 8 s.
 - `maxN_log2` is 9 by default with `banded`, and 8 without. Its convergence
   test is at a tenth of `epsilon`, and coarse grains in plumes of 45-50 km
   need N = 512 at `epsilon` = 1e-10. A file that sets `maxN_log2` keeps its

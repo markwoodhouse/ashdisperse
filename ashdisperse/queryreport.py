@@ -39,8 +39,6 @@ style = Style.from_dict(
     }
 )
 
-gvp_list = get_gvp_list()
-
 def print_title(title_text: str) -> None:
     if __ISNOTEBOOK:
         print(title_text)
@@ -372,6 +370,7 @@ def has_comma(text):
 
 
 def get_latlon_from_gvp_name(name: str) -> tuple[str | None, float | None, float | None]:
+    gvp_list = get_gvp_list()
     this_volc = gvp_list.loc[gvp_list.Search_Name == name]
     indx = this_volc['Primary_indx']
 
@@ -414,7 +413,7 @@ class NameLatLonValidator(Validator):
                     cursor_position=len(text),
                 )
         else:
-            if text not in gvp_list.Search_Name.values:
+            if text not in get_gvp_list().Search_Name.values:
                 raise ValidationError(
                     message="Specify location as volcano name"
                     + " or as latitude and longitude "
@@ -437,7 +436,7 @@ def query_latlon() -> tuple[str | None, float | None, float | None]:
                 name = None
                 break
 
-            if latlon_input in gvp_list.Search_Name.values:
+            if latlon_input in get_gvp_list().Search_Name.values:
                 name, lat, lon = get_latlon_from_gvp_name(latlon_input)
                 break
 
@@ -451,7 +450,7 @@ def query_latlon() -> tuple[str | None, float | None, float | None]:
             )
     else:
         latlon_query = HTML("<query> {} </query>".format(latlon_query_text))
-        name_cmplter = WordCompleter(gvp_list.Search_Name.unique().tolist())
+        name_cmplter = WordCompleter(get_gvp_list().Search_Name.unique().tolist())
         latlon_input = prompt(
             latlon_query,
             completer=name_cmplter,
