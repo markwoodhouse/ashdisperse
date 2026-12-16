@@ -69,8 +69,8 @@ include = ["ashdisperse*"]
 
 
 [tool.pytest.ini_options]
-# deprecations that will become errors: fail the tests on them now
+# deprecations that will become errors: fail the tests on them now (numba's:
+# tests/conftest.py, as naming its class here imports numba too early)
 filterwarnings = [
-    "error::numba.core.errors.NumbaPendingDeprecationWarning",
     "error:Conversion of an array with ndim > 0 to a scalar:DeprecationWarning",
 ]

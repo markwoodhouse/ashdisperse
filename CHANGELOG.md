@@ -69,6 +69,11 @@ A banded solver of the vertical equations, the Fortran code's, makes solves
 - Docs: how the elements are solved, the agreement with the Fortran code and
   the solve times of both.
 
+### Fixed
+- The tests check array bounds in compiled code again. A warning filter in
+  `pyproject.toml` (since 0.9.3) made pytest import numba before
+  `tests/conftest.py` turned the checks on.
+
 ## [0.10.0] - 2026-12-15
 
 The met profiles follow the data, and a `Kappa_v_model` the model, to the
