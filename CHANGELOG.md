@@ -14,6 +14,11 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- The interactive met set-up (`set_met(params)`, the command line without
+  `-m`) no longer says that a source west of Greenwich is outside a local
+  file with longitudes 0 to 360, as downloaded files have. Answering yes to
+  the question that followed took the met data at the middle of the file's
+  longitudes instead of at the source.
 - The tests check array bounds in compiled code again. A warning filter in
   `pyproject.toml` (since 0.9.3) made pytest import numba before
   `tests/conftest.py` turned the checks on.

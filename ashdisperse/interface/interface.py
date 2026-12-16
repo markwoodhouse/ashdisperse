@@ -7,6 +7,7 @@ from tkinter.filedialog import askopenfilename
 import numpy as np
 
 from ..met import ERA5, GFSArchive, GFSForecast, NetcdfMet, load_met, met, save_met
+from ..met.met_netcdf import dataset_lon
 from ..params import (EmissionParameters, GrainParameters, MetParameters,
                       ModelParameters, OutputParameters, Parameters,
                       PhysicalParameters, SolverParameters, SourceParameters,
@@ -840,7 +841,9 @@ def _set_met_interface(params_set, gui=False):
             raise RuntimeError(f"Met data file {met_file} does not contain recognized latitude coordinates")
 
         if met_nc.longitudes is not None:
-            if (params_set.source.longitude > met_nc.longitudes.max()) or (params_set.source.longitude < met_nc.longitudes.min()):
+            # the file's longitudes may be 0..360 (the downloads of this package) or -180..180
+            source_lon = dataset_lon(met_nc.longitudes, params_set.source.longitude)
+            if (source_lon > met_nc.longitudes.max()) or (source_lon < met_nc.longitudes.min()):
                 print_warning(f"Source longitude not in extent of Met data {met_file}")
                 use_midpoint = query_yes_no("Should I use the mid-point of the longitudes in met data?")
                 if use_midpoint:
