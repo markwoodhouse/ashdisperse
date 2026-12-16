@@ -305,6 +305,37 @@ def test_settling_reynolds_number_to_rounding():
     assert _settling_reynolds(1e-4, g, 1.0, 1.2, mu)[0] == 0.0   # lighter than air
 
 
+@pytest.mark.parametrize("file_360", [False, True])
+@pytest.mark.parametrize("source_360", [False, True])
+def test_interactive_local_file_longitudes(tmp_path, monkeypatch, file_360, source_360):
+    # The prompts took a source west of Greenwich to be outside a file with
+    # longitudes 0..360, as the downloads have, and offered the file's middle.
+    from ashdisperse.interface import interface
+    f = tmp_path / "era5.nc"
+    with xr.open_dataset(ERA5_HEKLA) as ds:
+        ds = ds.sel(valid_time=[np.datetime64(ERA5_TIME.replace(" ", "T"))])
+        if file_360:
+            ds = ds.assign_coords(longitude=ds.longitude % 360.0)
+        ds.to_netcdf(f)
+    asked = []
+    monkeypatch.setattr(interface, "query_choices", lambda *args, **kwargs: "0")
+    monkeypatch.setattr(interface, "query_met_file", lambda: str(f))
+    monkeypatch.setattr(interface, "query_yes_no", lambda q: asked.append(q))    # "no"
+
+    p = _hekla()
+    if source_360:
+        p.source.longitude = p.source.longitude % 360.0
+    m = set_met(p)
+    assert asked == []
+    local = set_met(_hekla(), source="local", met_filename=ERA5_HEKLA, datetime=ERA5_TIME)
+    z = np.linspace(0.0, 20e3, 41)
+    for name in ("wind_U_array", "wind_V_array", "temperature_array"):
+        assert np.allclose(getattr(m, name)(z), getattr(local, name)(z), rtol=1e-12, atol=1e-12)
+
+    p.source.longitude = 14.993      # Etna: not in the file
+    assert set_met(p) is None and len(asked) == 1 and "longitudes" in asked[0]
+
+
 def test_older_era5_files_load(tmp_path):
     # the CDS's older netCDF: "level" and "time", no humidity (was a KeyError)
     from ashdisperse.met import NetcdfMet

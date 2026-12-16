@@ -98,11 +98,6 @@ found again.
 - Docs: how the elements are solved, the agreement with the Fortran code and
   the solve times of both.
 
-### Fixed
-- The tests check array bounds in compiled code again. A warning filter in
-  `pyproject.toml` (since 0.9.3) made pytest import numba before
-  `tests/conftest.py` turned the checks on.
-
 ## [0.10.0] - 2026-12-15
 
 The met profiles follow the data, and a `Kappa_v_model` the model, to the
@@ -208,6 +203,20 @@ the plume top is accurate to `epsilon`.
 - `VelocityContainer` records the tolerance in `fit_tol`.
   `profile_partition` takes the tolerance and returns whether the profiles
   fitted in `MAX_ELEMENTS` pieces; `choose_partition` loosens it.
+
+## [0.9.8] - 2026-12-16
+
+Local met files with longitudes 0 to 360 work in the interactive set-up.
+
+### Fixed
+- The interactive met set-up (`set_met(params)`, the command line without
+  `-m`) no longer says that a source west of Greenwich is outside a local
+  file with longitudes 0 to 360, as downloaded files have. Answering yes to
+  the question that followed took the met data at the middle of the file's
+  longitudes instead of at the source.
+- The tests check array bounds in compiled code again. A warning filter in
+  `pyproject.toml` (since 0.9.3) made pytest import numba before
+  `tests/conftest.py` turned the checks on.
 
 ## [0.9.7] - 2026-12-15
 
