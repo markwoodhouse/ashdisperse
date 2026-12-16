@@ -13,6 +13,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.9.8] - 2026-12-16
+
+Local met files with longitudes 0 to 360 work in the interactive set-up.
+
 ### Fixed
 - The interactive met set-up (`set_met(params)`, the command line without
   `-m`) no longer says that a source west of Greenwich is outside a local
