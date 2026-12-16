@@ -2,8 +2,10 @@
 run compiles cleanly (``ashdisperse_clean``, or ``python -m
 ashdisperse.scripts.clean``):
 
-- the ``__pycache__`` folders of the package (.pyc, and numba's .nbi and
-  .nbc files);
+- the compiled code (``ashdisperse.numba_cache``), in the user's cache
+  folder or ``$NUMBA_CACHE_DIR``;
+- the ``__pycache__`` folders of the package (.pyc, and the .nbi and .nbc
+  files that versions up to 0.10.0 stored there);
 - in a source checkout, those of ``tests/`` and the tests' bounds-checked
   numba cache (``.pytest_cache/numba``);
 - numba's cache files (.nbi, .nbc) in ``$NUMBA_CACHE_DIR``, if it is set.
@@ -14,6 +16,8 @@ import os
 import pathlib
 import shutil
 import sys
+
+from ..numba_cache import cache_folders
 
 CACHE_SUFFIXES = (".pyc", ".pyo", ".nbi", ".nbc")
 
@@ -56,15 +60,28 @@ def clean_dirs(dirs) -> tuple[int, list[str]]:
     return removed, failed
 
 
+def clean_folders(folders) -> tuple[int, list[str]]:
+    """Remove whole folders of compiled code (numba_cache.cache_folders)."""
+    removed, failed = 0, []
+    for d in folders:
+        try:
+            shutil.rmtree(d)
+            removed += 1
+        except OSError as e:
+            failed.append(f"{d}: {e}")
+    return removed, failed
+
+
 def clean() -> int:
+    folders = cache_folders()
     dirs = cache_dirs()
-    removed, failed = clean_dirs(dirs)
-    for d in dirs:
+    removed, failed = (a + b for a, b in zip(clean_folders(folders), clean_dirs(dirs)))
+    for d in folders + dirs:
         print(f"  cleaned {d}")
     for f in failed:
         print(f"  could not remove {f}", file=sys.stderr)
     print(f"Removed {removed} cache folders and files; the next import of ashdisperse "
-          "recompiles (a minute or two).")
+          "recompiles (about a minute).")
     return 1 if failed else 0
 
 

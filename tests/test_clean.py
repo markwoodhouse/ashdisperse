@@ -2,7 +2,8 @@
 folder only: the real caches are left alone."""
 import os
 
-from ashdisperse.scripts.clean import cache_dirs, clean_dirs
+from ashdisperse.numba_cache import cache_folders
+from ashdisperse.scripts.clean import cache_dirs, clean_dirs, clean_folders
 
 
 def test_clean_removes_only_caches(tmp_path, monkeypatch):
@@ -19,3 +20,12 @@ def test_clean_removes_only_caches(tmp_path, monkeypatch):
     assert left == ["numba/keep.txt", "pkg/m.py"]
     monkeypatch.setenv("NUMBA_CACHE_DIR", str(shared))
     assert shared in cache_dirs()
+
+
+def test_clean_removes_compiled_code_folders(tmp_path):
+    for d in ("ashdisperse-0123456789abcdef", "ashdisperse-fedcba9876543210"):
+        (tmp_path / d / "core").mkdir(parents=True)
+        (tmp_path / d / "core" / "f.nbi").write_text("")
+    (tmp_path / "kernels-2745740bcc98b627.cubin").write_text("")        # the Fortran code's
+    assert clean_folders(cache_folders(tmp_path)) == (2, [])
+    assert os.listdir(tmp_path) == ["kernels-2745740bcc98b627.cubin"]

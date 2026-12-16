@@ -49,11 +49,18 @@ count as a change:
 
 AshDisperse uses [Numba](https://numba.pydata.org/) to compile its solver to
 machine code. The first solve in a new environment compiles it, which takes
-a minute or two. The compiled code is cached, so later sessions start
-quickly. `ashdisperse.initialize()` runs a small case to compile ahead of
-time. `ashdisperse_clean` removes the compiled code (and `$NUMBA_CACHE_DIR`'s
-cache files), if it is ever stale after an update; restart any notebook
-kernel afterwards.
+a minute or two. The compiled code is stored, so later sessions start in a
+few seconds. `ashdisperse.initialize()` runs a small case to compile ahead of
+time.
+
+The compiled code is stored in the user's cache folder
+(`~/.cache/ashdisperse` on Linux, `~/Library/Caches/ashdisperse` on macOS,
+`%LOCALAPPDATA%\ashdisperse` on Windows), or in `$NUMBA_CACHE_DIR` if it is
+set. There is one folder, of about 25 MB, for each version of AshDisperse's
+compiled source, of Python and of numba, so after an update the code is
+compiled again by itself. The four last used are kept. `ashdisperse_clean`
+removes them all, with the files that earlier versions (0.10.0 and before)
+stored next to the package's modules.
 
 The number of threads is set with `ashdisperse.config.set_num_threads(n)`,
 or with `--threads` on the command line. By default every CPU is used.

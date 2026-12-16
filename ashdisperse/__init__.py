@@ -10,6 +10,11 @@ _os.environ.setdefault("OMP_SCHEDULE", "dynamic")
 
 from importlib import resources
 
+from ashdisperse import numba_cache as _numba_cache
+
+# before any module with compiled functions is imported
+_numba_cache.install()
+
 from ashdisperse.ashdisperse import (GrainResolutionWarning,
                                      SolverConvergenceWarning, grain_cutoff,
                                      load_result,

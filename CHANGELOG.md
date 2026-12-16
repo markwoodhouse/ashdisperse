@@ -60,6 +60,18 @@ found again.
     for one again, and compiled it in every process.
   - Their lists (grain diameters, emission altitudes, ...) are Python lists,
     not numba typed lists, and they can be copied and pickled.
+- **The compiled code has its own folder, of limited size**
+  (`ashdisperse.numba_cache`): `~/.cache/ashdisperse` on Linux,
+  `~/Library/Caches/ashdisperse` on macOS, `%LOCALAPPDATA%\ashdisperse` on
+  Windows, or `$NUMBA_CACHE_DIR` if it is set.
+  - Each version of the compiled source, Python and numba has a folder of
+    about 25 MB, and the four last used are kept. Before, every process added
+    files next to the package's modules that were never removed.
+  - A change to any module with compiled functions compiles the code again.
+    Before, numba looked only at the file of the function called, and could
+    run old versions of the functions it uses from other files.
+  - `ashdisperse_clean` removes these folders too. Run it once after updating
+    to remove the files that earlier versions left next to the modules.
 - The volcano list is read when it is first needed, not on import, and in
   0.02 s instead of 8 s.
 - numba stores the compiled standard-atmosphere, interpolation and UTM zone
