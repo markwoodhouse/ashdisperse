@@ -1,21 +1,19 @@
 # -*- coding: utf-8 -*-
 """cheb.py
 
-This module defines a container for Chebyshev polynomials, stored as a numba
-jitclass.
+This module defines a container for Chebyshev polynomials, which the compiled
+functions can take (records.record).
 """
-
-from collections import OrderedDict
 
 import numpy as np
 from numba import float64, int64
-from numba.experimental import jitclass
 
+from ..records import record
 from ..spectral.cheb import cheb
 
 # pylint: disable=C0103
 
-Cheb_spec = OrderedDict()
+Cheb_spec = {}
 Cheb_spec['N'] = int64[::1]       # degrees of sets of the polynomial
 Cheb_spec['x'] = float64[:, ::1]  # collocation points as arrays
 # Chebyshev polynomials
@@ -26,9 +24,7 @@ Cheb_spec['dTn'] = float64[:, :, ::1]   # first derivative
 Cheb_spec['d2Tn'] = float64[:, :, ::1]  # second derivatives
 
 
-
-
-@jitclass(Cheb_spec)
+@record(Cheb_spec)
 class ChebContainer():
     """A container for chebyshev matrices.
 
@@ -62,7 +58,7 @@ class ChebContainer():
         minN_log2 = parameters.solver.minN_log2
         for k in range(0, chebIts):
             N = 2**(k+minN_log2)
-            self.N[k] = np.int64(N)
+            self.N[k] = N
             x, T, dT, d2T = cheb(N)
             self.x[:N, k] = x
             self.Tn[k, :N, :N] = T
@@ -93,5 +89,4 @@ class ChebContainer():
 
 
 # pylint: disable=E1101
-ChebContainer_type = ChebContainer.class_type.instance_type
-ChebContainer_type = ChebContainer.class_type.instance_type
+ChebContainer_type = ChebContainer._numba_type_

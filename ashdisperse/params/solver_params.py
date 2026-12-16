@@ -1,12 +1,11 @@
 
-from collections import OrderedDict
-
 import numpy as np
 from numba import boolean, float64, int64
-from numba.experimental import jitclass
 from numba.types import unicode_type
 
-solver_spec = OrderedDict()
+from ..records import record
+
+solver_spec = {}
 solver_spec["domX"] = float64  # dimensionless domain length in x
 solver_spec["domY"] = float64  # dimensionless domain length in y
 solver_spec["minN_log2"] = int64  # log2 minimum number of Chebyshev points
@@ -33,7 +32,7 @@ solver_spec["grain_N_log2"] = int64[::1]  # optional per-grain horizontal resolu
 solver_spec["grain_dom_log2"] = int64[::1]  # per-grain domain doublings (log2 of the factor); empty = none
 
 
-@jitclass(solver_spec)
+@record(solver_spec)
 class SolverParameters:
     def __init__(
         self,
@@ -219,13 +218,13 @@ class SolverParameters:
         """Number of Fourier modes in x used for grain class grain_i."""
         if self.grain_N_log2.size == 0:
             return 2**self.Nx_log2
-        return 2 ** min(self.grain_N_log2[grain_i], self.Nx_log2)
+        return 2 ** min(int(self.grain_N_log2[grain_i]), self.Nx_log2)
 
     def grain_Ny(self, grain_i):
         """Number of Fourier modes in y used for grain class grain_i."""
         if self.grain_N_log2.size == 0:
             return 2**self.Ny_log2
-        return 2 ** min(self.grain_N_log2[grain_i], self.Ny_log2)
+        return 2 ** min(int(self.grain_N_log2[grain_i]), self.Ny_log2)
 
     def validate(self):
         if self.domX < 0:
@@ -361,7 +360,7 @@ class SolverParameters:
 
 
 # pylint: disable=E1101
-SolverParameters_type = SolverParameters.class_type.instance_type
+SolverParameters_type = SolverParameters._numba_type_
 
 def _solver_dict(p):
     return {

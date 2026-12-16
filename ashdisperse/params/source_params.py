@@ -1,12 +1,10 @@
-from collections import OrderedDict
-
 import numpy as np
 from numba import float64, int64
-from numba.experimental import jitclass
 from numba.types import unicode_type
 
+from ..records import record
 
-source_spec = OrderedDict()
+source_spec = {}
 source_spec["latitude"] = float64  # latitude of source
 source_spec["longitude"] = float64  # longitude of source
 source_spec["utmcode"] = int64  # EPSG utm code of source
@@ -17,7 +15,7 @@ source_spec["duration"] = float64  # duration of eruption
 source_spec["name"] = unicode_type  # name of source
 
 
-@jitclass(source_spec)
+@record(source_spec)
 class SourceParameters:
     def __init__(self,
                  latitude: np.float64 = np.float64(np.nan),
@@ -97,7 +95,7 @@ class SourceParameters:
         print("********************")
 
 # pylint: disable=E1101
-SourceParameters_type = SourceParameters.class_type.instance_type
+SourceParameters_type = SourceParameters._numba_type_
 
 def _source_dict(p: SourceParameters):
     return {

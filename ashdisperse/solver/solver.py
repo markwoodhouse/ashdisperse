@@ -5,9 +5,7 @@ from numba.types import Tuple
 
 import ashdisperse.core.core as core
 import ashdisperse.spectral.cheb as cheb
-from ashdisperse.containers import ChebContainer_type, VelocityContainer_type
 from ashdisperse.core.banded import band_work, banded_batch
-from ashdisperse.params import Parameters_type
 from ashdisperse.spectral.simd import LANES
 
 @njit(complex128(complex128[::1], float64), cache=True)
@@ -22,14 +20,7 @@ def _cheb_val(c, x):
     return x * b1 - b2 + c[0]
 
 
-@njit(
-    Tuple((complex128, complex128[::1], int64, int64))(
-        int64, float64, float64, complex128,
-        ChebContainer_type, Parameters_type, VelocityContainer_type,
-        int64, int64,
-    ),
-    cache=True,
-)
+@njit(cache=True)
 def ade_mode_solve_grain_from(grain_i, kx, ky, fxy_ij, cheby, parameters, vel, k_lower, k_upper):
     """Solve one Fourier mode for one grain class on the elements of its
     column (core.LowerElements), with the decay condition at the top of the
@@ -89,10 +80,7 @@ def _start_level(lev, j, i, k, Ny):
     return s
 
 
-@njit(
-    Tuple((int64[::1], int64[::1]))(Parameters_type, int64),
-    cache=True,
-)
+@njit(cache=True)
 def _grain_caps(params, Ng):
     """Largest mode indices solved for each grain class.
 

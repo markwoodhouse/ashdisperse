@@ -1,50 +1,47 @@
-from collections import OrderedDict
 from math import ceil
 
 import numpy as np
 from numba import float64
-from numba.experimental import jitclass
-from numba.typed import List
-from numba.types import ListType
 
-model_spec = OrderedDict()
+from ..records import FloatList, record
+
+model_spec = {}
 # Scales and dimensionless parameters as arrays, one for each grain size
-model_spec["SettlingScale"] = ListType(float64)  # Settling speed
-model_spec["Velocity_ratio"] = ListType(float64)  # wind speed/settling speed
-# model_spec["xyScale"] =ListType(t64[::1)]  # Horizontal scale
-model_spec["xScale"] = ListType(float64)  # Easting scale
-model_spec["yScale"] = ListType(float64)  # Northing scale
-model_spec["Lx"] = ListType(float64)  # Dimensionless extent in x
-model_spec["Ly"] = ListType(float64)  # Dimensionless extent in y
-model_spec["cScale"] = ListType(float64)  # Concentration
-model_spec["QScale"] = ListType(float64)  # Source term
+model_spec["SettlingScale"] = FloatList  # Settling speed
+model_spec["Velocity_ratio"] = FloatList  # wind speed/settling speed
+model_spec["xScale"] = FloatList  # Easting scale
+model_spec["yScale"] = FloatList  # Northing scale
+model_spec["Lx"] = FloatList  # Dimensionless extent in x
+model_spec["Ly"] = FloatList  # Dimensionless extent in y
+model_spec["cScale"] = FloatList  # Concentration
+model_spec["QScale"] = FloatList  # Source term
 model_spec["Peclet_number"] = float64 # Peclet number
 model_spec["Diffusion_ratio"] = float64 # Kappa_h/Kappa_v
-model_spec["sigma_hat"] = ListType(float64)  # source radius/xyScale
-model_spec["sigma_hat_scale"] = ListType(float64)  # sigma_hat scaled to -pi->pi
+model_spec["sigma_hat"] = FloatList  # source radius/xyScale
+model_spec["sigma_hat_scale"] = FloatList  # sigma_hat scaled to -pi->pi
 model_spec["emission_cut"] = float64[::1]  # height (m) above which each class's emission is dropped; empty = none
 model_spec["emission_gaps"] = float64[:, :, ::1]  # (class, gap, (bottom, top)) m: release bands below the cut also dropped
 
 
-@jitclass(model_spec)
+@record(model_spec)
 class ModelParameters:
 
     # pylint: disable=too-many-instance-attributes
     # These attributes are all needed in ModelParameters
 
     def __init__(self):
-        self.SettlingScale = List.empty_list(np.float64)
-        self.Velocity_ratio = List.empty_list(np.float64)
-        self.xScale = List.empty_list(np.float64)
-        self.yScale = List.empty_list(np.float64)
-        self.Lx = List.empty_list(np.float64)
-        self.Ly = List.empty_list(np.float64)
-        self.cScale = List.empty_list(np.float64)
-        self.QScale = List.empty_list(np.float64)
+        self.SettlingScale = []
+        self.Velocity_ratio = []
+        self.xScale = []
+        self.yScale = []
+        self.Lx = []
+        self.Ly = []
+        self.cScale = []
+        self.QScale = []
         self.Peclet_number = np.nan
         self.Diffusion_ratio = np.nan
-        self.sigma_hat = List.empty_list(np.float64)
-        self.sigma_hat_scale = List.empty_list(np.float64)
+        self.sigma_hat = []
+        self.sigma_hat_scale = []
         self.emission_cut = np.zeros(0, dtype=np.float64)
         self.emission_gaps = np.zeros((0, 0, 2), dtype=np.float64)
 
@@ -130,32 +127,20 @@ class ModelParameters:
         self._empty_lists(N)
 
         for j in range(N):
-            SettlingScale = met_params.Ws_scale[j]
-            sigma_hat = source_params.radius / np.maximum(xScale[j], yScale[j])
+            SettlingScale = float(met_params.Ws_scale[j])
+            xS, yS = float(xScale[j]), float(yScale[j])
+            sigma_hat = source_params.radius / max(xS, yS)
             self.SettlingScale[j] = SettlingScale
             self.Velocity_ratio[j] = met_params.U_scale / SettlingScale
-            self.xScale[j] = xScale[j]
-            self.yScale[j] = yScale[j]
-            dom = solver_params.grain_dom_factor(j)
-            self.Lx[j] = ceil(3 * source_params.radius / xScale[j]) * solver_params.domX * dom
-            self.Ly[j] = ceil(3 * source_params.radius / yScale[j]) * solver_params.domY * dom
+            self.xScale[j] = xS
+            self.yScale[j] = yS
+            dom = float(solver_params.grain_dom_factor(j))
+            self.Lx[j] = ceil(3 * source_params.radius / xS) * solver_params.domX * dom
+            self.Ly[j] = ceil(3 * source_params.radius / yS) * solver_params.domY * dom
             self.cScale[j] = grain_params.proportion[j] * source_params.MER / source_params.radius**2 / SettlingScale
             self.QScale[j] = grain_params.proportion[j] * source_params.MER
             self.sigma_hat[j] = sigma_hat
-            self.sigma_hat_scale[j] = np.pi * sigma_hat / np.sqrt(solver_params.domX * solver_params.domY)
-
-            # self._add_to_list(
-            #     SettlingScale,
-            #     met_params.U_scale / SettlingScale,
-            #     xScale[j],
-            #     yScale[j],
-            #     ceil(3 * source_params.radius / xScale[j]) * solver_params.domX,
-            #     ceil(3 * source_params.radius / yScale[j]) * solver_params.domY,
-            #     grain_params.proportion[j] * source_params.MER / source_params.radius**2 / SettlingScale,
-            #     grain_params.proportion[j] * source_params.MER,
-            #     sigma_hat,
-            #     np.pi * sigma_hat / np.sqrt(solver_params.domX * solver_params.domY)
-            # )
+            self.sigma_hat_scale[j] = float(np.pi * sigma_hat / np.sqrt(solver_params.domX * solver_params.domY))
 
     def from_values(
         self,
@@ -234,42 +219,28 @@ class ModelParameters:
         sigma_hat,
         sigma_hat_scale,
     ):
-        self.SettlingScale.append(np.float64(SettlingScale))
-        self.Velocity_ratio.append(np.float64(Velocity_ratio))
-        self.xScale.append(np.float64(xScale))
-        self.yScale.append(np.float64(yScale))
-        self.Lx.append(np.float64(Lx))
-        self.Ly.append(np.float64(Ly))
-        self.cScale.append(np.float64(cScale))
-        self.QScale.append(np.float64(QScale))
-        self.sigma_hat.append(np.float64(sigma_hat))
-        self.sigma_hat_scale.append(np.float64(sigma_hat_scale))
+        self.SettlingScale.append(float(SettlingScale))
+        self.Velocity_ratio.append(float(Velocity_ratio))
+        self.xScale.append(float(xScale))
+        self.yScale.append(float(yScale))
+        self.Lx.append(float(Lx))
+        self.Ly.append(float(Ly))
+        self.cScale.append(float(cScale))
+        self.QScale.append(float(QScale))
+        self.sigma_hat.append(float(sigma_hat))
+        self.sigma_hat_scale.append(float(sigma_hat_scale))
 
-    def _empty_lists(self,
-        N
-    ):
-        self.SettlingScale = List.empty_list(np.float64)
-        self.Velocity_ratio = List.empty_list(np.float64)
-        self.xScale = List.empty_list(np.float64)
-        self.yScale = List.empty_list(np.float64)
-        self.Lx = List.empty_list(np.float64)
-        self.Ly = List.empty_list(np.float64)
-        self.cScale = List.empty_list(np.float64)
-        self.QScale = List.empty_list(np.float64)
-        self.sigma_hat = List.empty_list(np.float64)
-        self.sigma_hat_scale = List.empty_list(np.float64)
-        for j in range(N):
-            self.SettlingScale.append(np.float64(-1.0))
-            self.Velocity_ratio.append(np.float64(-1.0))
-            self.xScale.append(np.float64(-1.0))
-            self.yScale.append(np.float64(-1.0))
-            self.Lx.append(np.float64(-1.0))
-            self.Ly.append(np.float64(-1.0))
-            self.cScale.append(np.float64(-1.0))
-            self.QScale.append(np.float64(-1.0))
-            self.sigma_hat.append(np.float64(-1.0))
-            self.sigma_hat_scale.append(np.float64(-1.0))
-    
+    def _empty_lists(self, N):
+        self.SettlingScale = [-1.0] * N
+        self.Velocity_ratio = [-1.0] * N
+        self.xScale = [-1.0] * N
+        self.yScale = [-1.0] * N
+        self.Lx = [-1.0] * N
+        self.Ly = [-1.0] * N
+        self.cScale = [-1.0] * N
+        self.QScale = [-1.0] * N
+        self.sigma_hat = [-1.0] * N
+        self.sigma_hat_scale = [-1.0] * N
 
     def describe(self):
         print("Model parameters for AshDisperse")
@@ -288,4 +259,4 @@ class ModelParameters:
 
 
 # pylint: disable=E1101
-ModelParameters_type = ModelParameters.class_type.instance_type
+ModelParameters_type = ModelParameters._numba_type_

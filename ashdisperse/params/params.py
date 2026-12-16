@@ -1,36 +1,33 @@
 import os
 import warnings
-from collections import OrderedDict
 from typing import Optional
 
 import numpy as np
 import toml
-from numba import optional
-from numba.experimental import jitclass
 
 from ..queryreport import is_valid_lat, is_valid_lon
+from ..records import optional_record, record
 from ..utilities import latlon_point_to_utm_code
 from ..warn import warn
-from .emission_params import (EmissionParameters, EmissionParameters_type,
+from .emission_params import (EmissionParameters,
                               Suzuki_k_from_peak, _emission_dict)
-from .grain_params import GrainParameters, GrainParameters_type, _grains_dict
-from .met_params import MetParameters, MetParameters_type
-from .model_params import ModelParameters, ModelParameters_type
-from .output_params import (OutputParameters, OutputParameters_type,
+from .grain_params import GrainParameters, _grains_dict
+from .met_params import MetParameters
+from .model_params import ModelParameters
+from .output_params import (OutputParameters,
                             _output_dict)
-from .physical_params import (PhysicalParameters, PhysicalParameters_type, set_Kappa_v,
+from .physical_params import (PhysicalParameters, set_Kappa_v,
                               _physical_dict)
-from .solver_params import (SolverParameters, SolverParameters_type,
+from .solver_params import (SolverParameters,
                             _solver_dict)
-from .source_params import (SourceParameters, SourceParameters_type,
+from .source_params import (SourceParameters,
                             _source_dict)
 
 
 
 def _f64(values) -> np.ndarray:
     """values (a list, from a parameter file or the caller) as a float64
-    array for the compiled from_lists methods: numba is deprecating
-    "reflected" Python lists as arguments."""
+    array."""
     return np.asarray(values, dtype=np.float64).ravel()
 
 
@@ -38,18 +35,18 @@ def _i64(values) -> np.ndarray:
     return np.asarray(values, dtype=np.int64).ravel()
 
 
-param_spec = OrderedDict()
-param_spec["solver"] = optional(SolverParameters_type)
-param_spec["grains"] = optional(GrainParameters_type)
-param_spec["emission"] = optional(EmissionParameters_type)
-param_spec["source"] = optional(SourceParameters_type)
-param_spec["physical"] = optional(PhysicalParameters_type)
-param_spec["met"] = optional(MetParameters_type)
-param_spec["model"] = optional(ModelParameters_type)
-param_spec["output"] = optional(OutputParameters_type)
+param_spec = {}
+param_spec["solver"] = optional_record(SolverParameters)
+param_spec["grains"] = optional_record(GrainParameters)
+param_spec["emission"] = optional_record(EmissionParameters)
+param_spec["source"] = optional_record(SourceParameters)
+param_spec["physical"] = optional_record(PhysicalParameters)
+param_spec["met"] = optional_record(MetParameters)
+param_spec["model"] = optional_record(ModelParameters)
+param_spec["output"] = optional_record(OutputParameters)
 
 
-@jitclass(param_spec)
+@record(param_spec)
 class Parameters:
     source: SourceParameters | None
     grains: GrainParameters | None
@@ -110,7 +107,7 @@ class Parameters:
 
 
 # pylint: disable=E1101
-Parameters_type = Parameters.class_type.instance_type
+Parameters_type = Parameters._numba_type_
 
 
 def copy_parameters(A):

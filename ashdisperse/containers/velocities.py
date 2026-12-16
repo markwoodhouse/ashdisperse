@@ -1,22 +1,20 @@
 # -*- coding: utf-8 -*-
 """velocities.py
 
-This module defines a container for velocities used in AshDisperse,
-stored as a numba jitclass.
+This module defines a container for velocities used in AshDisperse, which the
+compiled functions can take (records.record).
 """
-
-from collections import OrderedDict
 
 import numpy as np
 from numba import float64, int64, njit
-from numba.experimental import jitclass
 
+from ..records import record
 from ..spectral.cheb import cheb_deriv, cheb_eval, cheb_fit, cheb_lobatto
 
 # pylint: disable=C0103
 
 
-Vel_spec = OrderedDict()
+Vel_spec = {}
 Vel_spec["N"] = int64[::1]
 # Spectral elements of the column: n_el below the plume top
 # (element_breakpoints), nup above it (upper_elements)
@@ -41,6 +39,7 @@ Vel_spec["el_Ws"] = float64[:, :, :, ::1]
 Vel_spec["el_dWs"] = float64[:, :, :, ::1]  # d Ws / d(z/H)
 Vel_spec["el_Kf"] = float64[:, :, :, ::1]
 Vel_spec["el_dKf"] = float64[:, :, :, ::1]  # d Kf / d(z/H)
+_NODE_FIELDS = ("el_z", "el_U", "el_V", "el_Ws", "el_dWs", "el_Kf", "el_dKf")
 # Profile partition (profile_partition) and the fits on its pieces, in the
 # piece coordinate: winds, settling speeds per grain, Kappa_v
 Vel_spec["part"] = float64[::1]
@@ -859,7 +858,144 @@ def _piece_fits(parameters, Met, H, M, part, sizes):
     return cU, cV, cW, cK
 
 
-@jitclass(Vel_spec)
+@njit(cache=True)
+def _velocities(parameters, Met, margin):
+    """The attributes of VelocityContainer but N and the coefficients at the
+    nodes (_node_coefficients), in the order of Vel_spec."""
+    bins = parameters.grains.bins
+    Ws_scale = parameters.met.Ws_scale
+    H = parameters.source.PlumeHeight
+    tiny_gap = 1e-6
+
+    # The met data are piecewise linear in z; used directly as ODE
+    # coefficients they limit Chebyshev convergence to an algebraic
+    # rate.  They are interpolated by Chebyshev polynomials instead, on
+    # the pieces of the profile partitions below and above the plume
+    # top.
+    M = parameters.solver.met_cheb_N
+    has_K = parameters.physical.has_Kappa_v_profile()
+    K_H = parameters.physical.Kappa_v_shape(np.array([H]))[0] if has_K else 1.0
+
+    # The concentration changes over the settling-diffusion length
+    # kappa_v / Ws next to the ground and the plume top; the element
+    # layers have that thickness (with the diffusivity at z = H).
+    Ws_H = Met.settling_speed_array(parameters, np.array([H]), Ws_scale)[0, :] / K_H
+    delta = settling_lengths(parameters, Ws_H)
+
+    # Lower domain: the profile partition and the fits of the met
+    # profiles and the Kappa_v shape on each piece
+    part, M_p, fit_tol, fit_tol0 = choose_partition(parameters, Met, H, M)
+    cU_p, cV_p, cW_p, cK_p = _piece_fits(parameters, Met, H, M, part, M_p)
+
+    # Above the plume top: the column tops, the upper partition (to the
+    # highest top) and its fits
+    zt, z5 = decay_heights(parameters, Met, H, margin)
+    part_up, M_pu, fit_tol_up, fit_tol_up0 = choose_upper_partition(
+        parameters, Met, H, M, np.max(zt), fit_tol)
+    cU_pu, cV_pu, cW_pu, cK_pu = _piece_fits(parameters, Met, H, M, part_up, M_pu)
+
+    # The elements: below the plume top, then above it, to zt, with a
+    # break at z5
+    n_el, bps_low = element_breakpoints(parameters, delta, part)
+    nup = np.zeros(bins, dtype=np.int64)
+    top_U = np.zeros(bins, dtype=np.float64)
+    top_V = np.zeros(bins, dtype=np.float64)
+    top_W = np.zeros(bins, dtype=np.float64)
+    top_K = np.ones(bins, dtype=np.float64)
+    tmp = np.zeros((bins, MAX_ELEMENTS + MAX_UP + 1), dtype=np.float64)
+    for ig in range(bins):
+        inner = part_up[(part_up > 1.0 + tiny_gap) & (part_up < zt[ig] - tiny_gap)]
+        extra = 0
+        if z5[ig] > 1.0 + tiny_gap and z5[ig] < zt[ig] - tiny_gap:
+            if np.min(np.abs(part_up - z5[ig])) > tiny_gap:
+                extra = 1
+        pts = np.empty(inner.size + 2 + extra, dtype=np.float64)
+        pts[0] = 1.0
+        pts[1 : inner.size + 1] = inner
+        pts[inner.size + 1] = zt[ig]
+        if extra:
+            pts[inner.size + 2] = z5[ig]
+        pts = np.sort(pts)
+        n = pts.size - 1
+        if n > MAX_UP:
+            raise ValueError("too many elements above the plume top")
+        nup[ig] = n
+        ne = n_el[ig]
+        tmp[ig, : ne + 1] = bps_low[ig, : ne + 1]
+        tmp[ig, ne : ne + n + 1] = pts
+        # the profiles at the top
+        q = piece_of(part_up, pts[n - 1], pts[n])
+        pa = part_up[q]
+        pb = part_up[q + 1]
+        xp = np.array([2.0 * (zt[ig] - pa) / (pb - pa) - 1.0])
+        top_U[ig] = cheb_eval(np.ascontiguousarray(cU_pu[q, :]), xp)[0]
+        top_V[ig] = cheb_eval(np.ascontiguousarray(cV_pu[q, :]), xp)[0]
+        top_W[ig] = cheb_eval(np.ascontiguousarray(cW_pu[ig, q, :]), xp)[0]
+        if has_K:
+            top_K[ig] = cheb_eval(np.ascontiguousarray(cK_pu[q, :]), xp)[0]
+    n_max = np.max(n_el + nup)
+    bps = np.ascontiguousarray(tmp[:, : n_max + 1])
+    return (n_el, nup, bps, top_U, top_V, top_W, top_K, part, M_p, cU_p, cV_p, cW_p, cK_p,
+            fit_tol, fit_tol0, part_up, M_pu, cU_pu, cV_pu, cW_pu, cK_pu, fit_tol_up, fit_tol_up0)
+
+
+@njit(cache=True)
+def _node_coefficients(vel, x, has_K):
+    """The coefficients at the nodes x[:N, k] of the levels (ChebContainer.x)
+    of every element of vel: (el_z, el_U, el_V, el_Ws, el_dWs, el_Kf,
+    el_dKf)."""
+    chebIts = vel.N.size
+    maxN = x.shape[0]
+    bins = vel.n_el.size
+    n_max = np.max(vel.n_el + vel.nup)
+    el_z = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
+    el_U = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
+    el_V = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
+    el_Ws = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
+    el_dWs = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
+    el_Kf = np.ones((maxN, n_max, chebIts, bins), dtype=np.float64)
+    el_dKf = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
+    for ig in range(bins):
+        for e in range(vel.n_el[ig] + vel.nup[ig]):
+            za = vel.bps[ig, e]
+            zb = vel.bps[ig, e + 1]
+            # the piece of the partition (below or above the plume top)
+            # that holds the element
+            if e < vel.n_el[ig]:
+                part = vel.part
+                q = piece_of(part, za, zb)
+                cK_e = np.ascontiguousarray(vel.cK_p[q, :])
+                cU_e = np.ascontiguousarray(vel.cU_p[q, :])
+                cV_e = np.ascontiguousarray(vel.cV_p[q, :])
+                cW_e = np.ascontiguousarray(vel.cW_p[ig, q, :])
+            else:
+                part = vel.part_up
+                q = piece_of(part, za, zb)
+                cK_e = np.ascontiguousarray(vel.cK_pu[q, :])
+                cU_e = np.ascontiguousarray(vel.cU_pu[q, :])
+                cV_e = np.ascontiguousarray(vel.cV_pu[q, :])
+                cW_e = np.ascontiguousarray(vel.cW_pu[ig, q, :])
+            pa = part[q]
+            pb = part[q + 1]
+            cdK_e = cheb_deriv(cK_e)
+            cdW_e = cheb_deriv(cW_e)
+            for k in range(chebIts):
+                N = vel.N[k]
+                xe = np.ascontiguousarray(x[:N, k])
+                zt_e = za + 0.5 * (zb - za) * (xe + 1)
+                xp = np.ascontiguousarray(2.0 * (zt_e - pa) / (pb - pa) - 1.0)  # piece coordinate
+                el_z[:N, e, k, ig] = zt_e
+                el_U[:N, e, k, ig] = cheb_eval(cU_e, xp)
+                el_V[:N, e, k, ig] = cheb_eval(cV_e, xp)
+                el_Ws[:N, e, k, ig] = cheb_eval(cW_e, xp)
+                el_dWs[:N, e, k, ig] = 2.0 / (pb - pa) * cheb_eval(cdW_e, xp)
+                if has_K:
+                    el_Kf[:N, e, k, ig] = cheb_eval(cK_e, xp)
+                    el_dKf[:N, e, k, ig] = 2.0 / (pb - pa) * cheb_eval(cdK_e, xp)
+    return el_z, el_U, el_V, el_Ws, el_dWs, el_Kf, el_dKf
+
+
+@record(Vel_spec)
 class VelocityContainer:
     """Met coefficients of the vertical ODEs at the Chebyshev collocation
     points of every level of the ladder, on the spectral elements of each
@@ -878,139 +1014,18 @@ class VelocityContainer:
     """
 
     def __init__(self, parameters, Met, x, margin=UPPER_MARGIN):
-        chebIts = parameters.solver.chebIts
-        maxN = parameters.solver.maxN
-        bins = parameters.grains.bins
-        self.N = np.zeros((chebIts), dtype=np.int64)
-
-        minN_log2 = parameters.solver.minN_log2
-        Ws_scale = parameters.met.Ws_scale
-        H = parameters.source.PlumeHeight
-        tiny_gap = 1e-6
-
-        # The met data are piecewise linear in z; used directly as ODE
-        # coefficients they limit Chebyshev convergence to an algebraic
-        # rate.  They are interpolated by Chebyshev polynomials instead, on
-        # the pieces of the profile partitions below and above the plume
-        # top.
-        M = parameters.solver.met_cheb_N
-        has_K = parameters.physical.has_Kappa_v_profile()
-        K_H = parameters.physical.Kappa_v_shape(np.array([H]))[0] if has_K else 1.0
-
-        # The concentration changes over the settling-diffusion length
-        # kappa_v / Ws next to the ground and the plume top; the element
-        # layers have that thickness (with the diffusivity at z = H).
-        Ws_H = Met.settling_speed_array(parameters, np.array([H]), Ws_scale)[0, :] / K_H
-        delta = settling_lengths(parameters, Ws_H)
-
-        # Lower domain: the profile partition and the fits of the met
-        # profiles and the Kappa_v shape on each piece
-        self.part, self.M_p, self.fit_tol, self.fit_tol0 = choose_partition(parameters, Met, H, M)
-        self.cU_p, self.cV_p, self.cW_p, self.cK_p = _piece_fits(parameters, Met, H, M, self.part, self.M_p)
-
-        # Above the plume top: the column tops, the upper partition (to the
-        # highest top) and its fits
-        zt, z5 = decay_heights(parameters, Met, H, margin)
-        self.part_up, self.M_pu, self.fit_tol_up, self.fit_tol_up0 = choose_upper_partition(
-            parameters, Met, H, M, np.max(zt), self.fit_tol)
-        self.cU_pu, self.cV_pu, self.cW_pu, self.cK_pu = _piece_fits(parameters, Met, H, M,
-                                                                     self.part_up, self.M_pu)
-
-        # The elements: below the plume top, then above it, to zt, with a
-        # break at z5
-        self.n_el, bps_low = element_breakpoints(parameters, delta, self.part)
-        self.nup = np.zeros(bins, dtype=np.int64)
-        self.top_U = np.zeros(bins, dtype=np.float64)
-        self.top_V = np.zeros(bins, dtype=np.float64)
-        self.top_W = np.zeros(bins, dtype=np.float64)
-        self.top_K = np.ones(bins, dtype=np.float64)
-        tmp = np.zeros((bins, MAX_ELEMENTS + MAX_UP + 1), dtype=np.float64)
-        for ig in range(bins):
-            inner = self.part_up[(self.part_up > 1.0 + tiny_gap) & (self.part_up < zt[ig] - tiny_gap)]
-            extra = 0
-            if z5[ig] > 1.0 + tiny_gap and z5[ig] < zt[ig] - tiny_gap:
-                if np.min(np.abs(self.part_up - z5[ig])) > tiny_gap:
-                    extra = 1
-            pts = np.empty(inner.size + 2 + extra, dtype=np.float64)
-            pts[0] = 1.0
-            pts[1 : inner.size + 1] = inner
-            pts[inner.size + 1] = zt[ig]
-            if extra:
-                pts[inner.size + 2] = z5[ig]
-            pts = np.sort(pts)
-            n = pts.size - 1
-            if n > MAX_UP:
-                raise ValueError("too many elements above the plume top")
-            self.nup[ig] = n
-            ne = self.n_el[ig]
-            tmp[ig, : ne + 1] = bps_low[ig, : ne + 1]
-            tmp[ig, ne : ne + n + 1] = pts
-            # the profiles at the top
-            q = piece_of(self.part_up, pts[n - 1], pts[n])
-            pa = self.part_up[q]
-            pb = self.part_up[q + 1]
-            xp = np.array([2.0 * (zt[ig] - pa) / (pb - pa) - 1.0])
-            self.top_U[ig] = cheb_eval(np.ascontiguousarray(self.cU_pu[q, :]), xp)[0]
-            self.top_V[ig] = cheb_eval(np.ascontiguousarray(self.cV_pu[q, :]), xp)[0]
-            self.top_W[ig] = cheb_eval(np.ascontiguousarray(self.cW_pu[ig, q, :]), xp)[0]
-            if has_K:
-                self.top_K[ig] = cheb_eval(np.ascontiguousarray(self.cK_pu[q, :]), xp)[0]
-        n_max = np.max(self.n_el + self.nup)
-        self.bps = np.ascontiguousarray(tmp[:, : n_max + 1])
-
-        for k in range(0, chebIts):
-            self.N[k] = np.int64(2 ** (k + minN_log2))
-
-        # coefficients at the element nodes
-        if x.size == 0:
-            maxN = 0
-        self.el_z = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
-        self.el_U = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
-        self.el_V = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
-        self.el_Ws = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
-        self.el_dWs = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
-        self.el_Kf = np.ones((maxN, n_max, chebIts, bins), dtype=np.float64)
-        self.el_dKf = np.zeros((maxN, n_max, chebIts, bins), dtype=np.float64)
-        for ig in range(bins):
-            if x.size == 0:
-                break
-            for e in range(self.n_el[ig] + self.nup[ig]):
-                za = self.bps[ig, e]
-                zb = self.bps[ig, e + 1]
-                # the piece of the partition (below or above the plume top)
-                # that holds the element
-                if e < self.n_el[ig]:
-                    part = self.part
-                    q = piece_of(part, za, zb)
-                    cK_e = np.ascontiguousarray(self.cK_p[q, :])
-                    cU_e = np.ascontiguousarray(self.cU_p[q, :])
-                    cV_e = np.ascontiguousarray(self.cV_p[q, :])
-                    cW_e = np.ascontiguousarray(self.cW_p[ig, q, :])
-                else:
-                    part = self.part_up
-                    q = piece_of(part, za, zb)
-                    cK_e = np.ascontiguousarray(self.cK_pu[q, :])
-                    cU_e = np.ascontiguousarray(self.cU_pu[q, :])
-                    cV_e = np.ascontiguousarray(self.cV_pu[q, :])
-                    cW_e = np.ascontiguousarray(self.cW_pu[ig, q, :])
-                pa = part[q]
-                pb = part[q + 1]
-                cdK_e = cheb_deriv(cK_e)
-                cdW_e = cheb_deriv(cW_e)
-                for k in range(chebIts):
-                    N = 2 ** (k + minN_log2)
-                    xe = np.ascontiguousarray(x[:N, k])
-                    zt_e = za + 0.5 * (zb - za) * (xe + 1)
-                    xp = np.ascontiguousarray(2.0 * (zt_e - pa) / (pb - pa) - 1.0)  # piece coordinate
-                    self.el_z[:N, e, k, ig] = zt_e
-                    self.el_U[:N, e, k, ig] = cheb_eval(cU_e, xp)
-                    self.el_V[:N, e, k, ig] = cheb_eval(cV_e, xp)
-                    self.el_Ws[:N, e, k, ig] = cheb_eval(cW_e, xp)
-                    self.el_dWs[:N, e, k, ig] = 2.0 / (pb - pa) * cheb_eval(cdW_e, xp)
-                    if has_K:
-                        self.el_Kf[:N, e, k, ig] = cheb_eval(cK_e, xp)
-                        self.el_dKf[:N, e, k, ig] = 2.0 / (pb - pa) * cheb_eval(cdK_e, xp)
+        solver = parameters.solver
+        self.N = 2 ** np.arange(solver.minN_log2, solver.maxN_log2 + 1, dtype=np.int64)
+        for name in _NODE_FIELDS:
+            setattr(self, name, np.zeros((0, 0, 0, 0)))
+        fields = [name for name in Vel_spec if name != "N" and name not in _NODE_FIELDS]
+        for name, value in zip(fields, _velocities(parameters, Met, float(margin))):
+            setattr(self, name, value)
+        if x.size > 0:
+            has_K = parameters.physical.has_Kappa_v_profile()
+            for name, value in zip(_NODE_FIELDS, _node_coefficients(self, x, has_K)):
+                setattr(self, name, value)
 
 
 # pylint: disable=E1101
-VelocityContainer_type = VelocityContainer.class_type.instance_type
+VelocityContainer_type = VelocityContainer._numba_type_

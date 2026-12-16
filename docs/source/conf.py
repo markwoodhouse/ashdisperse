@@ -33,7 +33,7 @@ source_suffix = {".rst": "restructuredtext", ".md": "markdown"}
 autodoc_member_order = "bysource"
 autodoc_typehints = "description"
 autodoc_default_options = {"members": True, "undoc-members": False}
-# numba compiles the package's jit classes and functions on import, which
+# numba compiles some of the package's functions on import, which
 # autodoc tolerates; plotting needs no display
 os.environ.setdefault("MPLBACKEND", "Agg")
 

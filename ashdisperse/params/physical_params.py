@@ -1,11 +1,10 @@
-from collections import OrderedDict
-
 import numpy as np
 from numba import float64, njit
 from numba.types import unicode_type
-from numba.experimental import jitclass
 
-phys_spec = OrderedDict()
+from ..records import record
+
+phys_spec = {}
 phys_spec["Kappa_h"] = float64  # Horizontal diffusion coefficient
 phys_spec["Kappa_v"] = float64  # Vertical diffusion coefficient (the value, or the reference scale of a profile)
 phys_spec["g"] = float64  # Gravitational acceleration
@@ -67,7 +66,7 @@ def K_profile(z, blh, u_star, B):
     return K
 
 
-@jitclass(phys_spec)
+@record(phys_spec)
 class PhysicalParameters:
     def __init__(self, Kappa_h=100, Kappa_v=10, g=9.81, mu=18.5e-6):
         self.Kappa_h = np.float64(Kappa_h)
@@ -232,7 +231,7 @@ class PhysicalParameters:
 
 
 # pylint: disable=E1101
-PhysicalParameters_type = PhysicalParameters.class_type.instance_type
+PhysicalParameters_type = PhysicalParameters._numba_type_
 
 def _physical_dict(self):
         return {

@@ -13,25 +13,16 @@ Example:
     print_emission_parameters(emission)
 """
 
-from collections import OrderedDict
+from ..records import FloatList, IntList, record
 
-import numpy as np
-from numba import float64, int64
-from numba.experimental import jitclass
-from numba.typed import List
-from numba.types import ListType
+emission_spec = {}
+emission_spec["lower"] = FloatList  # Minimum altitude for release
+emission_spec["upper"] = FloatList  # Maximum altitude for release
+emission_spec["profile"] = IntList  # profile type enumerator: =0 for suzuki, =1 for uniform
+emission_spec["Suzuki_k"] = FloatList  # Suzuki_k parameter
+"""dict: EmissionParameters attribute type specification (records.record)."""
 
-emission_spec = OrderedDict()
-emission_spec["lower"] = ListType(float64)  # Minimum altitude for release
-emission_spec["upper"] = ListType(float64)  # Maximum altitude for release
-emission_spec["profile"] = ListType(int64)  # profile type enumerator: =0 for suzuki, =1 for uniform
-emission_spec["Suzuki_k"] = ListType(float64)  # Suzuki_k parameter
-"""OrderedDict: EmissionParameters attribute type specification.
-
-This specification is required for numba jitting.
-"""
-
-@jitclass(emission_spec)
+@record(emission_spec)
 class EmissionParameters:
     """Emission profile parameters required for AshDisperse.
 
@@ -48,10 +39,10 @@ class EmissionParameters:
 
         Use add_profile to add profile for grain class.
         """
-        self.lower = List.empty_list(np.float64)
-        self.upper = List.empty_list(np.float64)
-        self.profile = List.empty_list(np.int64)
-        self.Suzuki_k = List.empty_list(np.float64)
+        self.lower = []
+        self.upper = []
+        self.profile = []
+        self.Suzuki_k = []
     
     def len(self):
         return len(self.lower)
@@ -110,10 +101,10 @@ class EmissionParameters:
         return
     
     def clear(self):
-        self.lower = List.empty_list(np.float64)
-        self.upper = List.empty_list(np.float64)
-        self.profile = List.empty_list(np.int64)
-        self.Suzuki_k = List.empty_list(np.float64)
+        self.lower = []
+        self.upper = []
+        self.profile = []
+        self.Suzuki_k = []
 
     def add_profile(self, lower: float, upper: float, profile: int, Suzuki_k: float):
         """Add a emission class to the EmissionParameters object.
@@ -140,10 +131,10 @@ class EmissionParameters:
             raise ValueError("Emission profile must have profile type of either 0 or 1")
         if Suzuki_k < 0:
             raise ValueError("Emission profile Suzukik parameter must be positive")
-        self.lower.append(np.float64(lower))
-        self.upper.append(np.float64(upper))
-        self.profile.append(np.int64(profile))
-        self.Suzuki_k.append(np.float64(Suzuki_k))
+        self.lower.append(float(lower))
+        self.upper.append(float(upper))
+        self.profile.append(int(profile))
+        self.Suzuki_k.append(float(Suzuki_k))
 
     def remove_profile(self, profile_i):
         """Remove a emission profile from the EmissionParameters object.
@@ -180,7 +171,7 @@ class EmissionParameters:
         print("********************")
 
 # pylint: disable=E1101
-EmissionParameters_type = EmissionParameters.class_type.instance_type
+EmissionParameters_type = EmissionParameters._numba_type_
 
 def Suzuki_k_from_peak(Suzuki_peak, lower, upper):
     Suzuki_k = (upper-lower)/(upper-Suzuki_peak)

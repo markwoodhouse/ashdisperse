@@ -1,15 +1,14 @@
-from collections import OrderedDict
-
 import numpy as np
 from numba import float64
-from numba.experimental import jitclass
 
-met_spec = OrderedDict()
+from ..records import record
+
+met_spec = {}
 met_spec['U_scale'] = float64      # scale for wind velocity
-met_spec['Ws_scale'] = float64[:]  # settling scale for each grain class
+met_spec['Ws_scale'] = float64[::1]  # settling scale for each grain class
 
 
-@jitclass(met_spec)
+@record(met_spec)
 class MetParameters():
     def __init__(self, U_scale, Ws_scale):
         self.U_scale = U_scale
@@ -28,4 +27,4 @@ class MetParameters():
 
 
 # pylint: disable=E1101
-MetParameters_type = MetParameters.class_type.instance_type
+MetParameters_type = MetParameters._numba_type_

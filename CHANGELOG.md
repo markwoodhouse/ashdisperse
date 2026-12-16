@@ -14,7 +14,8 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 A banded solver of the vertical equations, the Fortran code's, makes solves
-19 to 30 times faster.
+19 to 30 times faster. Sessions start in seconds: the compiled code is now
+found again.
 
 ### Added
 - **The banded solver** (`[solver] banded`, default true;
@@ -47,6 +48,18 @@ A banded solver of the vertical equations, the Fortran code's, makes solves
   the least time.
 
 ### Changed
+- **Sessions start quickly.** In a new process with the code already
+  compiled, importing the package and solving the Hekla example takes 3.5 s
+  instead of 81 s, and nothing is compiled. The first time of all takes 80 s
+  instead of 105 s (Xeon W-2125, numba 0.62). Results are the same, bit for
+  bit.
+  - The parameter classes, `MetData`, `ChebContainer` and
+    `VelocityContainer` are ordinary Python classes
+    (`ashdisperse.records`), no longer numba `jitclass`es. numba names a
+    `jitclass` by its address in memory, so it never found the code compiled
+    for one again, and compiled it in every process.
+  - Their lists (grain diameters, emission altitudes, ...) are Python lists,
+    not numba typed lists, and they can be copied and pickled.
 - The volcano list is read when it is first needed, not on import, and in
   0.02 s instead of 8 s.
 - numba stores the compiled standard-atmosphere, interpolation and UTM zone

@@ -12,29 +12,23 @@ Example:
     print_grain_parameters(grains)
 """
 
-from collections import OrderedDict
-
 import numpy as np
 from numba import float64, int64
-from numba.experimental import jitclass
-from numba.typed import List
-from numba.types import ListType
 
-grain_spec = OrderedDict()
+from ..records import FloatList, record
+
+grain_spec = {}
 grain_spec["bins"] = int64  # Number of grain classes
-grain_spec["diameter"] = ListType(float64)  # Grain sizes
-grain_spec["density"] = ListType(float64)  # Grain densities
-grain_spec["proportion"] = ListType(float64)  # Grain proportions
+grain_spec["diameter"] = FloatList  # Grain sizes
+grain_spec["density"] = FloatList  # Grain densities
+grain_spec["proportion"] = FloatList  # Grain proportions
 # Optional settling speeds (m/s), one per class, constant in height; empty:
 # from the diameter, density and air density (drag law).
 grain_spec["settling_speed"] = float64[::1]
-"""OrderedDict: GrainParameters attribute type specification.
-
-This specification is required for numba jitting.
-"""
+"""dict: GrainParameters attribute type specification (records.record)."""
 
 
-@jitclass(grain_spec)
+@record(grain_spec)
 class GrainParameters:
     """Grain parameters required for AshDisperse.
 
@@ -58,9 +52,9 @@ class GrainParameters:
         Use add_grain to add grains.
         """
         self.bins = 0
-        self.diameter = List.empty_list(np.float64)
-        self.density = List.empty_list(np.float64)
-        self.proportion = List.empty_list(np.float64)
+        self.diameter = []
+        self.density = []
+        self.proportion = []
         self.settling_speed = np.zeros(0, dtype=np.float64)
 
     def len(self):
@@ -88,9 +82,9 @@ class GrainParameters:
         return
     
     def clear(self):
-        self.diameter = List.empty_list(np.float64)
-        self.density = List.empty_list(np.float64)
-        self.proportion = List.empty_list(np.float64)
+        self.diameter = []
+        self.density = []
+        self.proportion = []
         self.settling_speed = np.zeros(0, dtype=np.float64)
         self.bins = 0
 
@@ -127,9 +121,9 @@ class GrainParameters:
             raise ValueError("Grain proportion must be in [0,1]")
         if proportion > 1:
             raise ValueError("Grain proportion must be in [0,1]")
-        self.diameter.append(np.float64(diameter))
-        self.density.append(np.float64(density))
-        self.proportion.append(np.float64(proportion))
+        self.diameter.append(float(diameter))
+        self.density.append(float(density))
+        self.proportion.append(float(proportion))
         self.bins += 1
 
     def remove_grain(self, grain_i):
@@ -207,7 +201,7 @@ class GrainParameters:
         print("********************")
 
 # pylint: disable=E1101
-GrainParameters_type = GrainParameters.class_type.instance_type
+GrainParameters_type = GrainParameters._numba_type_
 
 def _grains_dict(p):
     return {

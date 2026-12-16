@@ -1,20 +1,12 @@
 import numpy as np
 from numba import boolean, complex128, float64, int64, jit
-# from numba.pycc import CC
-from numba.types import Tuple
 
-from ..containers.cheb import ChebContainer_type
-from ..containers.velocities import VelocityContainer_type
-from ..params.params import Parameters_type
 from ..spectral.cheb import cheb_dif_m1, cheb_dif_p1, standard_chop
 from ..spectral.lapack import solve_inplace
 from .getters import Source_z_dimless
 
 
 # pylint: disable=C0103, E501
-
-# cc = CC('core')
-# cc.verbose = True
 
 
 @jit(
@@ -43,11 +35,7 @@ def assemble_operator(c2, c1, c0, Tn, dTn, d2Tn):
     return L
 
 
-@jit(
-    Tuple((float64, float64))(Parameters_type, int64),
-    nopython=True,
-    cache=True,
-)
+@jit(nopython=True, cache=True)
 def ode_extent(parameters, grain_i):
     """Half-widths of the horizontal domain in the length unit of the ODE.
 
@@ -84,11 +72,7 @@ def decay_root(kxL, kyL, a_h, a_v, U, V, W, K):
     return -(W + np.sqrt(complex(W * W) - 4.0 * d2 * q)) / (2.0 * d2)
 
 
-@jit(
-    complex128(float64, float64, int64, Parameters_type, VelocityContainer_type),
-    nopython=True,
-    cache=True,
-)
+@jit(nopython=True, cache=True)
 def top_decay(kx, ky, grain_i, parameters, velocities):
     """The condition C' = lam C (d/d(z/H)) at the top of the column of
     grain class grain_i for the mode (kx, ky): above it the profiles are
@@ -117,22 +101,7 @@ def _upper_resolved(c, eps, scale):
     return standard_chop(a, tol) < c.size
 
 
-@jit(
-    Tuple((complex128[:, ::1], int64[::1], complex128[::1], int64))(
-        float64,
-        float64,
-        complex128,
-        int64,
-        ChebContainer_type,
-        Parameters_type,
-        VelocityContainer_type,
-        int64,
-        complex128,
-    ),
-    nopython=True,
-    cache=True,
-    fastmath=False,
-)
+@jit(nopython=True, cache=True, fastmath=False)
 def LowerElements(kx, ky, fxy_ij, grain_i, cheby, parameters, velocities, k_start, upper_flux):
     """Solve of the column on spectral elements by static condensation.
 

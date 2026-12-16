@@ -1,6 +1,5 @@
 import linecache
 import os
-from collections import OrderedDict
 
 import matplotlib.pyplot as plt
 import metpy.calc as metcalc
@@ -9,19 +8,19 @@ import numpy as np
 import pandas as pd
 from matplotlib import ticker
 from matplotlib.colors import Normalize
-from numba import float64
-from numba.experimental import jitclass
+from numba import float64, njit
 from numba.types import unicode_type
 
 from ashdisperse.met.met_netcdf import NetcdfMet
 
+from ..records import record
 from ..utilities.utilities import (SA_Density_array, SA_Density_value,
                                    SA_Pressure_array, SA_Pressure_value,
                                    SA_Temperature_array, SA_Temperature_value,
                                    interp_ex_array, interp_ex_value)
 from .met_netcdf import MetProfile
 
-MetData_spec = OrderedDict()
+MetData_spec = {}
 MetData_spec["z_data"] = float64[::1]
 MetData_spec["temperature_data"] = float64[::1]
 MetData_spec["pressure_data"] = float64[::1]
@@ -39,7 +38,61 @@ MetData_spec["Ra"] = float64  # gas constant of dry air
 MetData_spec["g"] = float64  # gravitational acceleration
 
 
-@jitclass(MetData_spec)
+@njit(cache=True)
+def _settling_reynolds(diam, g, rho_p, rho_a, mu, max_iter=50):
+    """Particle Reynolds number Re from White's drag law,
+
+        Cd Re^2 = K,  Cd = 0.25 + 24/Re + 6/(1 + sqrt(Re)),
+        K = 4/3 g' d^3 (rho_a/mu)^2,  g' = (rho_p - rho_a) g / rho_a.
+
+    With s = sqrt(Re), and multiplying by 1 + s, this is the quintic
+
+        P(s) = 0.25 s^5 + 6.25 s^4 + 24 s^3 + 24 s^2 - K s - K = 0,
+
+    which is convex for s > 0 with P(0) = -K < 0, so it has one positive
+    root and Newton's method from any s above it decreases monotonically
+    to it.  It starts from Re = min(K/24, 2 sqrt(K)) (Cd Re^2 >= 24 Re and
+    >= Re^2/4), and stops when an iterate no longer decreases: Re to
+    rounding (~1e-16), smooth in rho_a, for any Re, in 4-9 iterations.
+    The Fortran code (settling_reynolds) does the same operations in the
+    same order.  Returns (Re, iterations); iterations > max_iter if it
+    did not stop.  Re = 0 when rho_p <= rho_a."""
+    gp = (rho_p - rho_a) * g / rho_a
+    r = rho_a / mu
+    K = 4.0 / 3.0 * gp * (diam * diam * diam) * (r * r)
+    if not K > 0.0:
+        return 0.0, 0
+    s = np.sqrt(min(K / 24.0, 2.0 * np.sqrt(K)))
+    steps_taken = 0
+    while True:
+        if steps_taken >= max_iter:
+            return s * s, max_iter + 1
+        P = (((0.25 * s + 6.25) * s + 24.0) * s + 24.0) * s * s - K * s - K
+        dP = (((1.25 * s + 25.0) * s + 72.0) * s + 48.0) * s - K
+        t = s - P / dP
+        steps_taken += 1
+        if not t < s:
+            break
+        s = t
+    return s * s, steps_taken
+
+
+@njit(cache=True)
+def _drag_law_speeds(diameter, density, g, mu, rho_a):
+    """Settling speeds (m/s), (heights, grain classes), of grains of the
+    diameters (m) and densities (kg/m^3) in air of the densities rho_a
+    (kg/m^3, one per height) and viscosity mu (_settling_reynolds)."""
+    ws = np.empty((rho_a.size, diameter.size), dtype=np.float64)
+    for iz in range(rho_a.size):
+        for j in range(diameter.size):
+            Re, steps_taken = _settling_reynolds(diameter[j], g, density[j], rho_a[iz], mu)
+            if steps_taken > 50:
+                raise RuntimeError("In MetData: _settling_reynolds failed to converge")
+            ws[iz, j] = mu * Re / rho_a[iz] / diameter[j]
+    return ws
+
+
+@record(MetData_spec)
 class MetData:
     def __init__(
         self,
@@ -260,147 +313,49 @@ class MetData:
         else:
             return Ws / scale
 
-    @staticmethod
-    def _solve_settling_function(diam, g, rho_p, rho_a, mu, max_iter=50):
-        """Particle Reynolds number Re from White's drag law,
-
-            Cd Re^2 = K,  Cd = 0.25 + 24/Re + 6/(1 + sqrt(Re)),
-            K = 4/3 g' d^3 (rho_a/mu)^2,  g' = (rho_p - rho_a) g / rho_a.
-
-        With s = sqrt(Re), and multiplying by 1 + s, this is the quintic
-
-            P(s) = 0.25 s^5 + 6.25 s^4 + 24 s^3 + 24 s^2 - K s - K = 0,
-
-        which is convex for s > 0 with P(0) = -K < 0, so it has one positive
-        root and Newton's method from any s above it decreases monotonically
-        to it.  It starts from Re = min(K/24, 2 sqrt(K)) (Cd Re^2 >= 24 Re and
-        >= Re^2/4), and stops when an iterate no longer decreases: Re to
-        rounding (~1e-16), smooth in rho_a, for any Re, in 4-9 iterations.
-        The Fortran code (settling_reynolds) does the same operations in the
-        same order.  Returns (Re, iterations); iterations > max_iter if it
-        did not stop.  Re = 0 when rho_p <= rho_a."""
-        gp = (rho_p - rho_a) * g / rho_a
-        r = rho_a / mu
-        K = 4.0 / 3.0 * gp * (diam * diam * diam) * (r * r)
-        if not K > 0.0:
-            return 0.0, 0
-        s = np.sqrt(min(K / 24.0, 2.0 * np.sqrt(K)))
-        steps_taken = 0
-        while True:
-            if steps_taken >= max_iter:
-                return s * s, max_iter + 1
-            P = (((0.25 * s + 6.25) * s + 24.0) * s + 24.0) * s * s - K * s - K
-            dP = (((1.25 * s + 25.0) * s + 72.0) * s + 48.0) * s - K
-            t = s - P / dP
-            steps_taken += 1
-            if not t < s:
-                break
-            s = t
-        return s * s, steps_taken
-
     def calculate_settling_speed_array(self, params, z):
-
-        ws = np.empty((z.size, params.grains.bins), dtype=np.float64)
-        if params.grains.settling_speed.size > 0:   # given, constant in height
-            for j in range(params.grains.bins):
-                ws[:, j] = params.grains.settling_speed[j]
+        """Settling speeds (m/s), (z.size, grain classes), at the heights z."""
+        grains = params.grains
+        if grains.settling_speed.size > 0:   # given, constant in height
+            ws = np.empty((z.size, grains.settling_speed.size), dtype=np.float64)
+            ws[:, :] = grains.settling_speed
             return ws
-
-        rho_a = np.empty((z.size, 1), dtype=np.float64)
-        rho_a = self.density_array(z)
-
-        for iz, rho_az in enumerate(rho_a):
-
-            for j, (d, rho_p) in enumerate(
-                zip(params.grains.diameter, params.grains.density)
-            ):
-
-                Re, steps_taken = self._solve_settling_function(
-                    d, params.physical.g, rho_p, rho_az, params.physical.mu
-                )
-                if steps_taken > 50:
-                    raise RuntimeError(
-                        "In MetData: _solve_settling_function" + " failed to converge"
-                    )
-                ws[iz, j] = params.physical.mu * Re / rho_az / d
-
-        return ws
+        return _drag_law_speeds(np.asarray(grains.diameter), np.asarray(grains.density),
+                                params.physical.g, params.physical.mu, self.density_array(z))
 
     def calculate_settling_speed_value(self, params, z):
-
-        ws = np.empty((params.grains.bins), dtype=np.float64)
-        if params.grains.settling_speed.size > 0:   # given, constant in height
-            for j in range(params.grains.bins):
-                ws[j] = params.grains.settling_speed[j]
-            return ws
-
-        rho_a = self.density_value(z)
-
-        for j, (d, rho_p) in enumerate(
-            zip(params.grains.diameter, params.grains.density)
-        ):
-
-            Re, steps_taken = self._solve_settling_function(
-                d, params.physical.g, rho_p, rho_a, params.physical.mu
-            )
-            if steps_taken > 50:
-                raise RuntimeError(
-                    "In MetData: _solve_settling_function" + " failed to converge"
-                )
-            ws[j] = params.physical.mu * Re / rho_a / d
-
-        return ws
+        """Settling speeds (m/s) of the grain classes at the height z."""
+        grains = params.grains
+        if grains.settling_speed.size > 0:   # given, constant in height
+            return grains.settling_speed.copy()
+        return _drag_law_speeds(np.asarray(grains.diameter), np.asarray(grains.density),
+                                params.physical.g, params.physical.mu,
+                                np.array([self.density_value(z)]))[0, :]
 
     def calculate_settling_speed_for_grain_class_array(self, params, grain_i, z):
-
-        ws = np.empty((z.size, 1), dtype=np.float64)
-        if params.grains.settling_speed.size > 0:   # given, constant in height
-            ws[:, 0] = params.grains.settling_speed[grain_i]
-            return ws
-
-        rho_a = np.empty((z.size, 1), dtype=np.float64)
-        rho_a = self.density_array(z)
-
-        for iz, rho_az in enumerate(rho_a):
-
-            d = params.grains.diameter[grain_i]
-            rho_p = params.grains.density[grain_i]
-
-            Re, steps_taken = self._solve_settling_function(
-                d, params.physical.g, rho_p, rho_az, params.physical.mu
-            )
-            if steps_taken > 50:
-                raise RuntimeError(
-                    "In MetData: _solve_settling_function" + " failed to converge"
-                )
-            ws[iz, 0] = params.physical.mu * Re / rho_az / d
-
-        return ws
+        """Settling speeds (m/s), (z.size, 1), of class grain_i at the heights z."""
+        grains = params.grains
+        if grains.settling_speed.size > 0:   # given, constant in height
+            return np.full((z.size, 1), grains.settling_speed[grain_i])
+        return _drag_law_speeds(np.array([grains.diameter[grain_i]]), np.array([grains.density[grain_i]]),
+                                params.physical.g, params.physical.mu, self.density_array(z))
 
     def calculate_settling_speed_for_grain_class_value(self, params, grain_i, z):
-
-        if params.grains.settling_speed.size > 0:   # given, constant in height
-            return params.grains.settling_speed[grain_i]
-
+        """Settling speed (m/s) of class grain_i at the height z."""
+        grains = params.grains
+        if grains.settling_speed.size > 0:   # given, constant in height
+            return grains.settling_speed[grain_i]
         rho_a = self.density_value(z)
-
-        d = params.grains.diameter[grain_i]
-        rho_p = params.grains.density[grain_i]
-
-        Re, steps_taken = self._solve_settling_function(
-            d, params.physical.g, rho_p, rho_a, params.physical.mu
-        )
+        d = grains.diameter[grain_i]
+        Re, steps_taken = _settling_reynolds(d, params.physical.g, grains.density[grain_i],
+                                             rho_a, params.physical.mu)
         if steps_taken > 50:
-            raise RuntimeError(
-                "In MetData: _solve_settling_function" + " failed to converge"
-            )
-        ws = params.physical.mu * Re / rho_a / d
-
-        return ws
+            raise RuntimeError("In MetData: _settling_reynolds failed to converge")
+        return params.physical.mu * Re / rho_a / d
 
 
 # pylint: disable=E1101
-MetData_type = MetData.class_type.instance_type
+MetData_type = MetData._numba_type_
 
 
 R_DRY_AIR = 287.047   # J/kg/K, gas constant of dry air (density = p / (R T))

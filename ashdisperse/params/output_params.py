@@ -1,11 +1,9 @@
-from collections import OrderedDict
-
 import numpy as np
 from numba import float64, int64
-from numba.experimental import jitclass
 
+from ..records import record
 
-output_spec = OrderedDict()
+output_spec = {}
 output_spec["start"] = float64  # start altitude
 output_spec["stop"] = float64  # stop altitude
 output_spec["step"] = float64  # step altitude
@@ -13,7 +11,7 @@ output_spec["altitudes"] = float64[::1]  # Output altitudes
 output_spec["Nz"] = int64  # number of output altitudes
 
 
-@jitclass(output_spec)
+@record(output_spec)
 class OutputParameters:
     def __init__(self, start=0, stop=40e3, step=1e3):
 
@@ -51,7 +49,7 @@ class OutputParameters:
 
 
 # pylint: disable=E1101
-OutputParameters_type = OutputParameters.class_type.instance_type
+OutputParameters_type = OutputParameters._numba_type_
 
 def _output_dict(p):
         return {
