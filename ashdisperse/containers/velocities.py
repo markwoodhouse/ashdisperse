@@ -10,6 +10,7 @@ from numba import float64, int64, njit
 
 from ..records import record
 from ..spectral.cheb import cheb_deriv, cheb_eval, cheb_fit, cheb_lobatto
+from ..utilities.geo import grid_north
 
 # pylint: disable=C0103
 
@@ -261,6 +262,18 @@ def _signed_mean(wq, e):
 
 
 @njit(cache=True)
+def grid_winds(parameters, Met, z):
+    """The winds at the heights z (m), relative to U_scale, along x and y:
+    those of the met data, to true east and north, on the UTM grid."""
+    U_scale = parameters.met.U_scale
+    src = parameters.source
+    c, s = grid_north(src.latitude, src.longitude, src.utmcode)
+    U = Met.wind_U_array(z, U_scale)
+    V = Met.wind_V_array(z, U_scale)
+    return np.ascontiguousarray(c * U - s * V), np.ascontiguousarray(s * U + c * V)
+
+
+@njit(cache=True)
 def _met_fit_error(parameters, Met, za, zb, H, M):
     """Largest error of the winds (relative to U_scale) and of every grain's
     settling speed (relative to itself) interpolated on M Lobatto points of
@@ -274,7 +287,6 @@ def _met_fit_errors(parameters, Met, za, zb, H, M):
     """(error, bias): the error of _met_fit_error, and the largest mean of
     these errors over the piece, with their signs (trapezoidal rule on the
     points), of the winds and settling speeds (MET_FIT_BIAS)."""
-    U_scale = parameters.met.U_scale
     Ws_scale = parameters.met.Ws_scale
     xm = cheb_lobatto(M)
     zm = (za + 0.5 * (zb - za) * (xm + 1)) * H
@@ -294,12 +306,12 @@ def _met_fit_errors(parameters, Met, za, zb, H, M):
     xs = np.ascontiguousarray(2.0 * (zs - za) / (zb - za) - 1.0)
     zsH = zs * H
     wq = _mean_weights(zs)
-    c = cheb_fit(np.ascontiguousarray(Met.wind_U_array(zm, U_scale)))
-    e = cheb_eval(c, xs) - Met.wind_U_array(zsH, U_scale)
+    Um, Vm = grid_winds(parameters, Met, zm)
+    Us, Vs = grid_winds(parameters, Met, zsH)
+    e = cheb_eval(cheb_fit(Um), xs) - Us
     err = np.max(np.abs(e))
     bias = _signed_mean(wq, e)
-    c = cheb_fit(np.ascontiguousarray(Met.wind_V_array(zm, U_scale)))
-    e = cheb_eval(c, xs) - Met.wind_V_array(zsH, U_scale)
+    e = cheb_eval(cheb_fit(Vm), xs) - Vs
     err = max(err, np.max(np.abs(e)))
     bias = max(bias, _signed_mean(wq, e))
     wm = Met.settling_speed_array(parameters, zm, Ws_scale)
@@ -835,7 +847,6 @@ def _piece_fits(parameters, Met, H, M, part, sizes):
     in the piece coordinate, with sizes[q] points: (cU, cV, cW, cK), cW per
     grain."""
     bins = parameters.grains.bins
-    U_scale = parameters.met.U_scale
     Ws_scale = parameters.met.Ws_scale
     has_K = parameters.physical.has_Kappa_v_profile()
     n_p = part.size - 1
@@ -848,8 +859,9 @@ def _piece_fits(parameters, Met, H, M, part, sizes):
         pb = part[q + 1]
         mq = sizes[q]
         zm = (pa + 0.5 * (pb - pa) * (cheb_lobatto(mq) + 1)) * H
-        cU[q, :mq] = cheb_fit(np.ascontiguousarray(Met.wind_U_array(zm, U_scale)))
-        cV[q, :mq] = cheb_fit(np.ascontiguousarray(Met.wind_V_array(zm, U_scale)))
+        Um, Vm = grid_winds(parameters, Met, zm)
+        cU[q, :mq] = cheb_fit(Um)
+        cV[q, :mq] = cheb_fit(Vm)
         Ws_m = Met.settling_speed_array(parameters, zm, Ws_scale)
         for ig in range(bins):
             cW[ig, q, :mq] = cheb_fit(np.ascontiguousarray(Ws_m[:, ig]))

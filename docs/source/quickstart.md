@@ -75,7 +75,7 @@ result.plot(places={"Akureyri": (65.68, -18.09)}, save="hekla_load.pdf")
 result.to_geotiff("hekla_load.tif", threshold=0.1)
 result.to_geopackage("hekla_load.gpkg", [0.1, 1, 10])   # contours, for QGIS
 result.to_netcdf("hekla_result.nc")           # ad.load_result reads it again
-result.values_at((65.68, -18.09))             # the load at Akureyri: 0.47 kg/m²
+result.values_at((65.68, -18.09))             # the load at Akureyri: 0.70 kg/m²
 ras = ad.raster(result, resolution=1000.0)    # the total load on a 1 km grid
 ad.write_raster("hekla_load_raster.nc", ras)
 ```

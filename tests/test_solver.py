@@ -1494,7 +1494,8 @@ def test_deposit_moments_match_exact():
     # T = H / (2 w) + Kappa_v / w^2, whatever Kappa_h.  This checks the
     # horizontal scaling of the ODE against the physical grid (a mismatch
     # scaled the deposit's distance from the source by xScale / (V H) in x and
-    # yScale / (V H) in y: 0.40 crosswind here).
+    # yScale / (V H) in y: 0.40 crosswind here).  The wind is to true north
+    # and the deposit is on the UTM grid, 1.2 degrees off.
     u, v, Kv, H = 8.0, 3.0, 10.0, 10000.0
     z = np.linspace(0.0, 60e3, 121)
     m = MetData()
@@ -1509,6 +1510,10 @@ def test_deposit_moments_match_exact():
         physical=dict(Kappa_h=100.0, Kappa_v=Kv),
         output=dict(start=0.0, stop=0.0, step=0.0)))
     r = ad.solve(p, m)
+    from pyproj import Proj
+    a = np.radians(Proj(32627).get_factors(-19.67, 63.98).meridian_convergence)
+    assert r.grid_north == pytest.approx(np.degrees(a), abs=1e-5) and a > 0.02
+    u, v = u * np.cos(a) - v * np.sin(a), u * np.sin(a) + v * np.cos(a)
     for g, w in enumerate(ws):
         T = 0.5 * H / w + Kv / w**2
         F = r.SettlingFlux[:, :, g]
@@ -1517,6 +1522,63 @@ def test_deposit_moments_match_exact():
         ym = (F * r.y[:, None, g]).sum() / F.sum()
         assert abs(xm - u * T) < 1e-5 * u * T, (g, xm, u * T)
         assert abs(ym - v * T) < 1e-5 * v * T, (g, ym, v * T)
+
+
+def test_grid_north():
+    # the angle against PROJ's meridian convergence, which is on the ellipsoid
+    # (the Fortran test has the same places)
+    from pyproj import Proj
+
+    from ashdisperse.utilities import grid_north, latlon_point_to_utm_code
+    for lat, lon in [(63.98, -19.67), (-39.28, 175.57), (-6.1009, 105.4233), (64.0, -18.001), (0.0, 10.0), (-20.55, 180.0), (80.0, -177.0)]:
+        code = latlon_point_to_utm_code(lat, lon)
+        c, s = grid_north(lat, lon, code)
+        assert np.degrees(np.arctan2(s, c)) == pytest.approx(
+            Proj(code).get_factors(lon, lat).meridian_convergence, abs=2e-5)
+        assert np.hypot(c, s) == pytest.approx(1.0, abs=1e-15)
+        assert grid_north(lat, lon) == (c, s)
+    assert grid_north(np.nan, np.nan) == (1.0, 0.0)
+
+
+@pytest.mark.parametrize("u, v", [(0.0, 8.0), (8.0, 0.0)])
+def test_ash_goes_where_the_wind_blows(u, v):
+    # from Ruapehu, in a wind to true north the deposit is on the vent's
+    # meridian, and in one to true east it starts along its parallel
+    from pyproj import Geod, Transformer
+    z = np.linspace(0.0, 40e3, 81)
+    m = MetData()
+    m.set_zuv_data(z, u + 0 * z, v + 0 * z)
+    p = _params(6, 6)
+    ad.update_parameters(p, latitude=-39.28, longitude=175.57)
+    r = ad.solve(p, m)
+    da = r.field(grain=1, resolution=1000.0)
+    F = da.values * (da.values > 0.01 * da.values.max())
+    x, y = (F.sum(0) * da.x.values).sum() / F.sum(), (F.sum(1) * da.y.values).sum() / F.sum()
+    lon, lat = Transformer.from_crs(r.crs, 4326, always_xy=True).transform(x, y)
+    az, _, d = Geod(ellps="WGS84").inv(175.57, -39.28, lon, lat)
+    assert d > 50e3
+    assert az == pytest.approx(0.0 if v else 90.0, abs=0.05)
+    # the files of a result keep the angle, and refine does not mix angles
+    assert r.grid_north == pytest.approx(0.9054, abs=1e-3)
+
+
+def test_refine_does_not_mix_grid_norths(met, tmp_path):
+    set_num_threads(2)
+    p = _params(5, 5)
+    r = ad.solve(p, met)
+    assert r.change_MER(2e6).grid_north == r.grid_north
+    r.to_netcdf(str(tmp_path / "r.nc"))
+    old = ad.load_result(str(tmp_path / "r.nc"))
+    assert old.grid_north == r.grid_north
+    q = _params(6, 6)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*grid north")
+        ad.refine(q, met, old)
+    old.grid_north = 0.0                       # as a file of an older version
+    old.C0_FT = old.C0_FT * 2.0                # (and these must not be used)
+    with pytest.warns(ad.AshDisperseWarning, match="grid north"):
+        new = ad.refine(q, met, old)
+    assert np.array_equal(new.C0_FT, ad.solve(q, met).C0_FT)
 
 
 # ------------------------------------------------------------ resolve_load

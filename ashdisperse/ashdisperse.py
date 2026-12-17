@@ -37,6 +37,7 @@ from .params import copy_parameters
 from .warn import AshDisperseWarning, warn
 from .solver import ade_ft_refine, ade_ft_refine_banded, source_xy_dimless
 from .spectral import grid_freq
+from .utilities.geo import grid_north
 
 
 
@@ -240,6 +241,13 @@ def _solve(parameters, met_data, old, full, timer, square_grid):
     parameters = set_met_parameters(parameters, met_data)
     parameters = set_model_parameters(parameters, met_data, square=square_grid)
     parameters.update()
+    src = parameters.source
+    c, s = grid_north(src.latitude, src.longitude, src.utmcode)
+    angle = float(np.degrees(np.arctan2(s, c)))
+    if old is not None and not full and abs(old.grid_north - angle) > 1e-9:
+        warn(f"the previous result's winds were turned by {old.grid_north:.3g} degrees to grid north, not "
+             f"{angle:.3g} (it is of an older version, or another place): all its modes are solved again")
+        full = True
 
     banded = parameters.solver.banded
     if banded:
@@ -299,6 +307,7 @@ def _solve(parameters, met_data, old, full, timer, square_grid):
         print("Total solve time : ", timer_end - timer_start)
 
     result = AshDisperseResult(parameters, conc_0_FT, conc_z_FT, unconverged)
+    result.grid_north = angle
     _check_convergence(result)
     _check_grain_resolution(result)
     return result

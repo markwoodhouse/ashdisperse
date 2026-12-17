@@ -145,6 +145,13 @@ found again.
   the solve times of both.
 
 ### Fixed
+- **The winds are turned from true north to the grid north of the vent's UTM
+  zone.** Before, the deposit was turned about the vent by the angle between
+  them: 0.9° for Ruapehu, 1.2° for Hekla, at most 3°. Its shape does not
+  change, but the load at a place near the edge of a narrow deposit can: at
+  Akureyri, in the Hekla example, from 0.47 to 0.70 kg/m². Results keep the
+  angle (`result.grid_north`), and `refine` solves all the modes of an older
+  result again. The Fortran code has the same change.
 - Proportions that sum to one but for rounding, such as twenty of 0.05, are
   no longer rejected.
 - `update_parameters`:

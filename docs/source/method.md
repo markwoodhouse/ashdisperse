@@ -26,6 +26,26 @@ is that flux times the duration.
 The model assumes horizontally uniform, steady winds over flat ground. It
 is suited to proximal and medial deposits, not to long-range transport.
 
+### Grid north
+
+x and y are along the axes of the vent's UTM zone. Met data give winds to
+true east and true north. On the central meridian of the zone the two norths
+are the same; elsewhere they differ by the angle a, with
+
+$$\tan a = \tan(\lambda - \lambda_0) \sin\phi,$$
+
+where λ and φ are the vent's longitude and latitude and λ₀ is the central
+meridian. This is 0.9° at Ruapehu, 1.2° at Hekla, and at most 3°. The solver
+turns the winds by this angle, to
+
+$$(u \cos a - v \sin a,\; u \sin a + v \cos a).$$
+
+The met data themselves are not changed. `result.grid_north` is the angle, in
+degrees; it is 0 for results of older versions, which did not turn the winds.
+
+The model is on a flat plane, so places more than about 1000 km from the vent
+are still some kilometres out.
+
 ## Horizontal: Fourier modes
 
 Each class is solved on its own periodic domain. The domain is sized from

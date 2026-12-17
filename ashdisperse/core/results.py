@@ -114,6 +114,9 @@ class AshDisperseResult:
         #: the smallest total load (kg/m²) that the grids are known to resolve
         #: the contour of: resolve_load's min_load; None if not known
         self.resolved_load: float | None = None
+        #: the angle (degrees clockwise) from true north to grid north by which
+        #: the solve turned the winds; 0 for files of versions that did not
+        self.grid_north: float = 0.0
 
     # ------------------------------------------------------------------
     # solve status and geometry
@@ -205,10 +208,12 @@ class AshDisperseResult:
     # ------------------------------------------------------------------
     # derived results
 
-    def _as_resolved(self, other: AshDisperseResult, scale: float = 1.0) -> AshDisperseResult:
-        """other, this result with its load scaled, resolved for the same contour."""
-        if self.resolved_load is not None:
+    def _like_this(self, other: AshDisperseResult, scale: float | None = 1.0) -> AshDisperseResult:
+        """other, this result with its load scaled (None: not by one factor),
+        resolved for the same contour, on the same grid north."""
+        if self.resolved_load is not None and scale is not None:
             other.resolved_load = self.resolved_load * scale
+        other.grid_north = self.grid_north
         return other
 
     def change_MER(self, MER: float) -> AshDisperseResult:
@@ -219,7 +224,7 @@ class AshDisperseResult:
         params = copy_parameters(self.params)
         params.source.MER = MER
         params.model.from_params(params, params.model.xScale, params.model.yScale)
-        return self._as_resolved(type(self)(params, self.C0_FT, self.Cz_FT, self.unconverged),
+        return self._like_this(type(self)(params, self.C0_FT, self.Cz_FT, self.unconverged),
                                  MER / self.params.source.MER)
 
     def change_duration(self, duration: float) -> AshDisperseResult:
@@ -229,7 +234,7 @@ class AshDisperseResult:
             raise ValueError(f"duration must be positive, received {duration}")
         params = copy_parameters(self.params)
         params.source.duration = duration
-        return self._as_resolved(type(self)(params, self.C0_FT, self.Cz_FT, self.unconverged),
+        return self._like_this(type(self)(params, self.C0_FT, self.Cz_FT, self.unconverged),
                                  duration / self.params.source.duration)
 
     def change_grain_proportions(self, props: Sequence[float]) -> AshDisperseResult:
@@ -243,7 +248,7 @@ class AshDisperseResult:
                 raise ValueError(f"proportion must be in [0, 1], received {p}")
             params.grains.proportion[j] = np.float64(p)
         params.model.from_params(params, params.model.xScale, params.model.yScale)
-        return type(self)(params, self.C0_FT, self.Cz_FT, self.unconverged)
+        return self._like_this(type(self)(params, self.C0_FT, self.Cz_FT, self.unconverged), None)
 
     def resample(self, Nx_log2: int, Ny_log2: int) -> AshDisperseResult:
         """A new result on a finer (or the same) 2^Nx_log2 x 2^Ny_log2 grid
@@ -277,7 +282,7 @@ class AshDisperseResult:
         params.solver.Nx_log2 = Nx_log2
         params.solver.Ny_log2 = Ny_log2
         unconverged = None if self.unconverged is None else pad(self.unconverged, flags=True)
-        return self._as_resolved(type(self)(params, pad(self.C0_FT), pad(self.Cz_FT), unconverged))
+        return self._like_this(type(self)(params, pad(self.C0_FT), pad(self.Cz_FT), unconverged))
 
     # ------------------------------------------------------------------
     # exact fields
@@ -642,6 +647,7 @@ class AshDisperseResult:
         result = cls(p, C0_FT, Cz_FT, unconverged)
         if "resolved_load" in da.attrs:
             result.resolved_load = float(da.resolved_load)
+        result.grid_north = float(da.attrs.get("grid_north", 0.0))
         return result
 
     
@@ -746,6 +752,7 @@ class AshDisperseResult:
                 version=__version__,
                 source_normalisation=SOURCE_NORMALISATION,
                 **({} if self.resolved_load is None else dict(resolved_load=float(self.resolved_load))),
+                grid_north=float(self.grid_north),
                 solver=json.dumps(_solver_dict(self.params.solver)),
                 domX=self.params.solver.domX,
                 domY=self.params.solver.domY,

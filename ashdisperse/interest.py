@@ -7,6 +7,8 @@ model.emission_cut and emission_gaps) and how far the modelled ash travels
 import numpy as np
 from numba import njit
 
+from .utilities.geo import grid_north
+
 
 #: with an area of interest, each grain class's emission is cut where its
 #: ash lands outside interest_region: beyond this multiple of
@@ -31,6 +33,7 @@ def _settling_trajectory(params, met, grain_i, H):
         dx/dz = -U(z)/ws(z),  dy/dz = -V(z)/ws(z),  dt/dz = -1/ws(z),
         x(H) = y(H) = t(H) = 0,
 
+    with x and y, and so the winds U and V, along the UTM grid (grid_north),
     by classical RK4 with ceil(H/10) equal steps (at most 10 m).  The right
     side does not depend on (x, y, t), so this is Simpson's rule.  The
     Fortran code (dispersal_distance) uses the same steps and the same
@@ -48,17 +51,21 @@ def _settling_trajectory(params, met, grain_i, H):
     x = 0.0
     y = 0.0
     t = 0.0
+    c, sn = grid_north(params.source.latitude, params.source.longitude, params.source.utmcode)
     for s in range(n):
         z = H + s * h
         w1 = met.settling_speed_for_grain_class_value(params, grain_i, z)
         w2 = met.settling_speed_for_grain_class_value(params, grain_i, z + 0.5 * h)
         w4 = met.settling_speed_for_grain_class_value(params, grain_i, z + h)
-        u1 = -met.wind_U_value(z) / w1
-        u2 = -met.wind_U_value(z + 0.5 * h) / w2
-        u4 = -met.wind_U_value(z + h) / w4
-        v1 = -met.wind_V_value(z) / w1
-        v2 = -met.wind_V_value(z + 0.5 * h) / w2
-        v4 = -met.wind_V_value(z + h) / w4
+        U, V = met.wind_U_value(z), met.wind_V_value(z)
+        u1 = -(c * U - sn * V) / w1
+        v1 = -(sn * U + c * V) / w1
+        U, V = met.wind_U_value(z + 0.5 * h), met.wind_V_value(z + 0.5 * h)
+        u2 = -(c * U - sn * V) / w2
+        v2 = -(sn * U + c * V) / w2
+        U, V = met.wind_U_value(z + h), met.wind_V_value(z + h)
+        u4 = -(c * U - sn * V) / w4
+        v4 = -(sn * U + c * V) / w4
         x = x + h / 6.0 * (u1 + 2.0 * u2 + 2.0 * u2 + u4)
         y = y + h / 6.0 * (v1 + 2.0 * v2 + 2.0 * v2 + v4)
         t = t + h / 6.0 * (-1.0 / w1 + 2.0 * (-1.0 / w2) + 2.0 * (-1.0 / w2) + (-1.0 / w4))

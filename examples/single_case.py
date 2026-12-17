@@ -47,6 +47,6 @@ result.to_netcdf(str(OUT / "hekla_result.nc"))                                  
 ras = ad.raster(result, resolution=1000.0)
 ad.write_raster(str(OUT / "hekla_load_raster.nc"), ras)
 
-# the load at places (latitude, longitude): Reykjavik and Vik
+# the load at places (latitude, longitude): Akureyri and Reykjavik
 for name, latlon in (("Akureyri", (65.68, -18.09)), ("Reykjavik", (64.146, -21.942))):
     print(f"ash load at {name}: {result.values_at(latlon):.3g} kg/m^2")
