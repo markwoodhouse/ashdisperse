@@ -109,6 +109,8 @@ found again.
     `dataframe` property, which was never set, are removed.
 - `windrose` is an optional dependency, for `plot_windroses`:
   `pip install "ashdisperse[windrose]"`.
+- The type stubs of the parameter classes (`params/*.pyi`) are removed. Editors
+  read the classes themselves, now that they are ordinary Python classes.
 - Docs: how the elements are solved, the agreement with the Fortran code and
   the solve times of both.
 
