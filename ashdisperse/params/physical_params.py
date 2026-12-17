@@ -253,22 +253,6 @@ def _physical_dict(self):
         }
 
 
-def _physical_params_equal(p1: PhysicalParameters, p2: PhysicalParameters) -> bool:
-    test = (
-        (p1.Kappa_h == p2.Kappa_h) and
-        (p1.Kappa_v == p2.Kappa_v) and
-        (p1.g == p2.g) and
-        (p1.mu == p2.mu) and
-        (list(p1.Kappa_v_z) == list(p2.Kappa_v_z)) and
-        (list(p1.Kappa_v_values) == list(p2.Kappa_v_values)) and
-        (p1.Kappa_v_model == p2.Kappa_v_model) and
-        (p1.blh == p2.blh) and
-        (p1.u_star == p2.u_star) and
-        (p1.heat_flux == p2.heat_flux) and
-        (p1.mixing_length == p2.mixing_length)
-    )
-    return test
-
 def set_Kappa_v(physical, Kappa_v, Kappa_v_z=None):
     """Set physical's (PhysicalParameters) vertical diffusivity from Kappa_v,
     a number (constant) or a list of values (m^2/s) at the heights Kappa_v_z

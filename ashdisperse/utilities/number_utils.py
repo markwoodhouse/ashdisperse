@@ -46,21 +46,3 @@ def log_levels(vmin, vmax):
     levels = np.asarray(levels).flatten()
 
     return levels[(levels >= vmin) & (levels <= vmax)]
-
-def log_steps(vmin, vmax, step=10, include_max=True):
-    if vmin<=0:
-        raise ValueError('vmin must be positive, received {}'.format(vmin))
-    levels = []
-    this_level = vmin
-    while this_level<vmax:
-        levels.append(this_level)
-        this_level *= step
-    
-    if include_max:
-        if vmax not in levels:
-            levels.append(vmax)
-
-    return levels
-
-def lin_levels(vmin, vmax, num=10):
-    return np.linspace(vmin, vmax, num)

@@ -65,10 +65,6 @@ def legacy_normalisation_factors(lower, upper, profile, PlumeHeight):
     return np.where(profile == 0, H / (upper - lower), H)
 
 
-def compat_warning(message: str, category: type[Warning], filename: str, lineno, file=None, line=None) -> str:
-    return f"{str(category.__name__)}: {message}"
-
-
 def _readonly(a: NDArray) -> NDArray:
     a.setflags(write=False)
     return a
@@ -728,7 +724,7 @@ class AshDisperseResult:
         --------
         >>> result.to_netcdf("outputs/ashdisperse_run.nc")
         >>> result.to_netcdf("outputs/run_compressed.nc", compress=True, complevel=9)
-        >>> result.to_netcdf("outputs/run_uncompressed.nc    >>> result.to_netcdf("outputs/run_uncompressed.nc", compress=False)
+        >>> result.to_netcdf("outputs/run_uncompressed.nc", compress=False)
         """
         Nx = self.params.solver.Nx
         da = xa.Dataset(

@@ -188,38 +188,6 @@ def standard_chop(a_abs, tol):
     return max(best, 1)
 
 
-# @cc.export('ChebMat', complex128[:, ::1](int64, float64[::1]))
-@jit(complex128[:, ::1](int64, float64[::1]), nopython=True, cache=True)
-def ChebMat(N, x):
-    """Evaluation at +1 of a function defined by Chebyshev coefficients.
-
-    Args:
-        coeffs: the Chebyshev coefficients as an array of complex numbers.
-
-    Returns:
-        The function evaluated at +1.
-    """
-    T = np.zeros((x.size, N), dtype=complex128)
-    acos = np.arccos(x)
-    for k in range(0, N):
-        T[:, k] = np.cos(k * acos)
-    return T
-
-
-# @cc.export('cheb_val_p1', complex128(complex128[::1]))
-@jit(complex128(complex128[::1]), nopython=True, cache=True)
-def cheb_val_p1(coeffs):
-    """Evaluates at +1 of a function defined by Chebyshev coefficients.
-
-    Args:
-        coeffs: the Chebyshev coefficients as an array of complex numbers.
-
-    Returns:
-        The function evaluated at +1.
-    """
-    return np.sum(coeffs)
-
-
 # @cc.export('cheb_dif_p1', complex128(complex128[::1]))
 @jit(complex128(complex128[::1]), nopython=True, cache=True)
 def cheb_dif_p1(coeffs):

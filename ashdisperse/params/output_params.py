@@ -64,11 +64,3 @@ def _output_dict(p):
             "stop": float(p.stop),
             "step": float(p.step),
         }
-
-def _output_params_equal(p1: OutputParameters, p2: OutputParameters) -> bool:
-    test = (
-        (p1.start == p2.start) and
-        (p1.stop == p2.stop) and
-        (p1.step == p2.step)
-    )
-    return test

@@ -26,7 +26,6 @@ dependencies = [
     "matplotlib",
     "netCDF4",
     "h5netcdf[h5py]",  # h5netcdf 1.8 installs no backend by itself
-    "utm",
     "rasterio",
     "scikit-image",
     "pandas",
@@ -42,7 +41,6 @@ dependencies = [
     "folium",
     "notebook",
     "metpy",
-    "seaborn",
 ]
 
 [project.optional-dependencies]

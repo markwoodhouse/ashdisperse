@@ -188,18 +188,3 @@ def _emission_dict(p):
         'profile': list(p.profile),
         'Suzuki_k': list(p.Suzuki_k),
     }
-
-def _emission_params_equal(p1: EmissionParameters, p2: EmissionParameters) -> bool:
-    n = len(p1.lower)
-    if not (n == len(p2.lower)):
-        return False
-    for i in range(n):
-        if (p1.lower[i] != p2.lower[i]):
-            return False
-        if (p1.upper[i] != p2.upper[i]):
-            return False
-        if (p1.profile[i] != p2.profile[i]):
-            return False
-        if (p1.Suzuki_k[i] != p2.Suzuki_k[i]):
-            return False
-    return True

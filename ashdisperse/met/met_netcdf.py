@@ -253,40 +253,6 @@ class MetDataset:
             self.latitude.max(),
         ]
 
-    def get_point(self, lat: float, lon: float, time: datetime) -> xr.Dataset:
-        """
-        Interpolate dataset to a specific latitude, longitude, and time.
-
-        Args:
-            lat (float): Latitude in degrees.
-            lon (float): Longitude in degrees.
-            time (datetime): Target time for interpolation.
-
-        Returns:
-            xr.Dataset: Interpolated dataset at the given point.
-        """
-        ds = self.ds
-
-        # Ensure ascending latitude for interpolation
-        if ds.latitude.values[0] > ds.latitude.values[-1]:
-            ds = ds.reindex(latitude=list(reversed(ds.latitude)))
-
-        # Clamp coordinates to valid ranges
-        lon = dataset_lon(ds.longitude.values, lon)
-        lat = np.clip(lat, ds.latitude.min().item(), ds.latitude.max().item())
-        lon = np.clip(lon, ds.longitude.min().item(), ds.longitude.max().item())
-
-        coord = "valid_time" if "valid_time" in ds.coords else "time"
-        nearest_time = ds[coord].sel({coord: np.datetime64(time)}, method="nearest")
-
-        return (
-            ds.sel({coord: nearest_time})
-            .interp(latitude=lat, longitude=lon, method="linear")
-            .metpy.quantify()
-        )
-
-
-
 # -------------------------------
 # Scientific extraction
 # -------------------------------
@@ -770,37 +736,6 @@ class GFSForecast(NetcdfMet):
     """
 
     _kind = "GFSForecast"
-    
-    @staticmethod
-    def _get_available_times(dataset) -> list[datetime]:
-        """
-        Retrieve available forecast times from a THREDDS dataset.
-
-        Args:
-            dataset: THREDDS dataset object with NCSS metadata.
-
-        Returns:
-            list[datetime]: List of available forecast times.
-
-        Raises:
-            KeyError: If required metadata attributes are missing.
-        """
-
-        ncss = dataset.subset()
-
-        # Reference time (udunits)
-        udunits = ncss.metadata.axes['time']['attributes'][3]['udunits']  # "Hour since 2025-08-28T12:00:00Z"
-        ref_time_str = udunits.split("since")[1].strip()
-        ref_time = pd.to_datetime(ref_time_str)
-
-        # Forecast hour offsets (from attribute 5)
-        offsets = [float(v) for v in ncss.metadata.axes['time']['attributes'][5]['values']]
-
-        # Available forecast times
-        available_times = ref_time + pd.to_timedelta(offsets, unit='h')
-
-        return available_times
-    
 
     def _download_custom(
         self,

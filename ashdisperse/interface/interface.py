@@ -17,10 +17,7 @@ from ..queryreport import (print_text, print_title, print_warning,
                            query_change_value, query_choices, query_datetime,
                            query_latlon, query_met_file, query_set_value,
                            query_yes_no)
-from ..interest import (EMISSION_BAND_MIN, INTEREST_MARGIN, MAX_EMISSION_GAPS,  # noqa: F401
-                        advected_settling_trajectories, cut_fraction, distal_fraction,
-                        emission_bands, estimate_dispersal_distance, interest_half_widths,
-                        interest_region)
+from ..interest import cut_fraction, emission_bands, estimate_dispersal_distance, interest_region
 from ..utilities import latlon_point_to_utm_code, string_to_datetime
 
 
@@ -84,34 +81,6 @@ def print_emission_parameters(emission_params):
             print_text(f"    Suzuki peak = {Suzuki_peak_from_k(Suzuki_k, lower, upper)}")
         else:
             print_text("    Profile type = 1 (Uniform)")
-    print_text("********************")
-
-
-def print_model_parameters(model_params):
-    """Prints the model parameters in the ModelParameters object.
-
-    This function prints a nicely formatted description of a ModelsParameters
-    object.
-
-    Args:
-        model_params: a ModelParameters instance.
-
-    Raises:
-        ValueError: if grain_params in not a GrainParameters instance.
-    """
-
-    print_title("Model parameters for AshDisperse")
-    print_text("  Settling speed scale = {} ".format(model_params.SettlingScale))
-    print_text("  Velocity ratio = {} ".format(model_params.Velocity_ratio))
-    # print_text("  x and y scale = {} ".format(model_params.xyScale))
-    print_text("  x scale = {} ".format(model_params.xScale))
-    print_text("  y scale = {} ".format(model_params.yScale))
-    print_text("  Lx = {} ".format(model_params.Lx))
-    print_text("  Ly = {} ".format(model_params.Ly))
-    print_text("  concentration scale = {} ".format(model_params.cScale))
-    print_text("  source flux scale = {} ".format(model_params.QScale))
-    print_text("  Peclet number = {} ".format(model_params.Peclet_number))
-    print_text("  Diffusion ratio = {} ".format(model_params.Diffusion_ratio))
     print_text("********************")
 
 
@@ -186,29 +155,6 @@ def print_solver_parameters(solver_params):
     print_text(
         "  Met profiles held constant above z_top = {} m".format(solver_params.z_top)
     )
-    print_text("********************")
-
-
-def print_source_parameters(source_params):
-    """Print source parameters.
-
-    Args:
-        source_params (SourceParameters): A SourceParameters object
-    """
-    if not isinstance(source_params, SourceParameters):
-        raise ValueError(
-            "input to print_source_parameters must be a 'SourceParameters'"
-            + " instance"
-        )
-    print_title("Source parameters for AshDisperse")
-    print_text("  Mass eruption rate MER = {} kg/s".format(source_params.MER))
-    print_text(
-        "  Eruption duration = {} ".format(
-            str(datetime.timedelta(seconds=source_params.MER))
-        )
-    )
-    print_text("  Plume height H = {} m".format(source_params.PlumeHeight))
-    print_text("  Gaussian source radius = {} m".format(source_params.radius))
     print_text("********************")
 
 
@@ -911,9 +857,6 @@ def _get_local_netcdf_met(met_file, quiet=None):
     nc_data = NetcdfMet.load(met_file, quiet=quiet)
     return nc_data
 
-def _get_local_netcdf_met_validtimes(nc_data: NetcdfMet) -> np.ndarray[np.datetime64]:
-    return nc_data.dataset.valid_time.values
-
 
 def _extract_local_netcdf_met(nc_data, latitude, longitude, met_datetime):
     profile = nc_data.extract(lat=latitude, lon=longitude, time=met_datetime)
@@ -962,5 +905,4 @@ def load_inputs(filename):
     params = load_parameters(f"{filename}.params.txt")
     met = load_met(f"{filename}.met.npz")
 
-    return params, met
     return params, met

@@ -108,18 +108,3 @@ def _source_dict(p: SourceParameters):
         "MER": p.MER,
         "duration": p.duration,
     }
-
-
-def _source_params_equal(p1: SourceParameters, p2: SourceParameters) -> bool:
-
-    test = (
-        (p1.name == p2.name) and
-        (p1.latitude == p2.latitude) and
-        (p1.longitude == p2.longitude) and
-        (p1.utmcode == p2.utmcode) and
-        (p1.radius == p2.radius) and
-        (p1.PlumeHeight == p2.PlumeHeight) and
-        (p1.MER == p2.MER) and
-        (p1.duration == p2.duration)
-    )
-    return test

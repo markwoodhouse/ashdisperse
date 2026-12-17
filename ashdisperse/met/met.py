@@ -488,11 +488,6 @@ def read_wyoming_radiosonde(fname: str) -> MetData:
                          met_data["wind_v"], met_data["temperature"], met_data["pressure"],
                          met_data["density"])
 
-def netCDF_to_Met(met: MetData, netcdf_data: NetcdfMet) -> MetData:
-    return _set_profiles(met, "netCDF", netcdf_data.altitude, netcdf_data.wind_U,
-                         netcdf_data.wind_V, netcdf_data.temperature, netcdf_data.pressure,
-                         netcdf_data.density)
-
 
 def MetProfile_to_Met(met: MetData, profile: MetProfile, source: str = "netCDF") -> MetData:
     """Set met's profiles from a MetProfile (a NetcdfMet extraction),
@@ -599,4 +594,3 @@ def wind_plot(met, z, show=True, savename=None):
         plt.close()
 
     return
-

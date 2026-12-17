@@ -133,6 +133,13 @@ found again.
   `to_geotiff`, `to_geopackage` and `webmap` stop at its box by default; give
   `extent` for more. Outside it the ash is not all modelled, and some of what
   they showed was from the next period of the domain.
+- Functions that nothing called are removed, and the dependencies on `seaborn`
+  and `utm`. Those without a leading underscore were
+  `NetcdfMet.get_point` (use `extract`), `print_model_parameters`,
+  `print_source_parameters`, `get_gvp_primary_list`, `netCDF_to_Met` (use
+  `MetProfile_to_Met`), `compat_warning`, `ChebMat`, `cheb_val_p1`,
+  `source_xy_dimless_flat`, and in `ashdisperse.utilities` `log_steps`,
+  `lin_levels`, `plot_rowscols`, `pad_window`, `webmerc` and `wgs84`.
 - The helpers of `ashdisperse.mapping` that nothing used (basemaps, scale bar,
   north arrow, OpenStreetMap roads and buildings, places) are removed, and
   with them the dependency on `osmnx`: `ad.plot_map` has what they were for.

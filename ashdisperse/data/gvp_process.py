@@ -24,7 +24,3 @@ def get_gvp_list() -> pd.DataFrame:
     gvp_list['Primary_indx'] = indx.astype(int).astype(object)
     gvp_list['Primary_Volcano'] = primary
     return gvp_list
-
-
-def get_gvp_primary_list() -> pd.DataFrame:
-    return get_gvp_list().dropna(subset=['Latitude', 'Longitude'])

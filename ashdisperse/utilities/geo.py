@@ -1,8 +1,6 @@
 import math
 from numba import njit
 
-webmerc = {'init': 'epsg:3857'}
-wgs84 = {'init': 'epsg:4326'}
 
 @njit(cache=True)
 def latlon_point_to_utm_code(lat, lon):

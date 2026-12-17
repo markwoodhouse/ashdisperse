@@ -134,12 +134,6 @@ def set_num_threads(n):
     else:
         nb.set_num_threads(n)
 
-    try:
-        np.mkl.set_num_threads_local(1)
-    except:
-        pass
-    return
-
 
 def get_available_cpus() -> int:
     """

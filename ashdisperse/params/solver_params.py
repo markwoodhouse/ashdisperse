@@ -386,30 +386,3 @@ def _solver_dict(p):
         'interest_radius': float(p.interest_radius),
         'interest_extent': [float(e) for e in p.interest_extent],
     }
-
-def _solver_params_equal(p1: SolverParameters, p2: SolverParameters) -> bool:
-    test = (
-        (p1.domX == p2.domX) and
-        (p1.domY == p2.domY) and
-        (p1.minN_log2 == p2.minN_log2) and
-        (p1.maxN_log2 == p2.maxN_log2) and
-        (p1.Nx_log2 == p2.Nx_log2) and
-        (p1.Ny_log2 == p2.Ny_log2) and
-        (p1.epsilon == p2.epsilon) and
-        (p1.fft_tol == p2.fft_tol) and
-        (p1.fft_window == p2.fft_window) and
-        (p1.met_cheb_N == p2.met_cheb_N) and
-        (p1.z_top == p2.z_top) and
-        (p1.element_factor == p2.element_factor) and
-        (p1.element_split == p2.element_split) and
-        (p1.emission_breakpoints == p2.emission_breakpoints) and
-        (p1.met_fit_tol == p2.met_fit_tol) and
-        (p1.element_min_N_log2 == p2.element_min_N_log2) and
-        (p1.banded == p2.banded) and
-        (p1.met_partition == p2.met_partition) and
-        (p1.interest_radius == p2.interest_radius) and
-        (list(p1.interest_extent) == list(p2.interest_extent)) and
-        (list(p1.grain_N_log2) == list(p2.grain_N_log2)) and
-        (list(p1.grain_dom_log2) == list(p2.grain_dom_log2))
-    )
-    return test

@@ -213,17 +213,3 @@ def _grains_dict(p):
         **({} if p.settling_speed.size == 0 else {
             'settling_speed': [float(v) for v in p.settling_speed]}),
     }
-
-def _grain_params_equal(p1: GrainParameters, p2: GrainParameters) -> bool:
-    if not (p1.bins == p2.bins):
-        return False
-    for i in range(p1.bins):
-        if (p1.diameter[i] != p2.diameter[i]):
-            return False
-        if (p1.density[i] != p2.density[i]):
-            return False
-        if (p1.proportion[i] != p2.proportion[i]):
-            return False
-    if list(p1.settling_speed) != list(p2.settling_speed):
-        return False
-    return True
