@@ -21,7 +21,7 @@ Python ignores them; see {doc}`fortran`. `ad.load_parameters` warns about any ot
 |---|---|---|
 | `name` | `""` | a label, used in file names and titles |
 | `latitude`, `longitude` | — | the vent (decimal degrees, WGS84) |
-| `utmcode` | from the vent latitude and longitude | EPSG code of the UTM zone*. |
+| `utmcode` | from the vent latitude and longitude | EPSG code of the UTM zone*. Always the vent's: `ad.load_parameters` warns if a file gives another. |
 | `radius` | 10000 | radius of the Gaussian source in the horizontal (m) |
 | `PlumeHeight` | 10000 | height of the plume top above the vent, H (m) |
 | `MER` | 1e6 | mass eruption rate (kg/s) |
@@ -130,7 +130,7 @@ See {doc}`method` for what these do.
 
 | key | default | meaning |
 |---|---|---|
-| `start`, `stop`, `step` | 0, 40000, 1000 | heights (m) at which concentrations are kept |
+| `start`, `stop`, `step` | 0, 40000, 1000 | heights (m) at which concentrations are kept: `start`, `start` + `step`, ... and then `stop`, whether or not it is a whole number of steps away. `stop` = `start` keeps that height alone |
 
 ## In Python
 
@@ -141,6 +141,9 @@ params = ad.load_parameters("hekla.toml")
 ad.update_parameters(params, MER=2e6, Kappa_h=200.0, Nx_log2=9, interest_radius=3e5)
 ad.save_parameters(params, "hekla_2.toml")
 ```
+
+Changing `PlumeHeight` also moves the top of any emission profile that reaches
+the plume top; the other profiles stay where they are.
 
 `ad.set_parameters()` asks for the parameters interactively.
 `ad.copy_parameters(params)` makes an independent copy, for ensembles.

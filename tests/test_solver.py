@@ -1393,6 +1393,83 @@ def test_parameter_file_defaults(tmp_path):
         load_parameters(str(f))
 
 
+def test_update_emission_profile_and_plume_height():
+    from ashdisperse.params.params import parameters_from_dict
+    d = dict(source=dict(latitude=63.98, longitude=-19.67, PlumeHeight=10e3),
+             grains=dict(diameter=[1e-3, 1e-4], density=[1400.0] * 2, proportion=[0.5] * 2),
+             emission=dict(lower=[0.0, 0.0], upper=[10e3, 6e3], Suzuki_k=[10.0, 10.0]))
+    grains = [{"class": j, "diameter": 1e-3, "density": 1400.0, "proportion": 0.5} for j in (0, 1)]
+    emissions = [{"class": 0, "lower": 0.0, "upper": 8e3, "Suzuki_k": 10.0},
+                 {"class": 1, "lower": 0.0, "upper": 8e3, "Suzuki_k": 10.0, "profile": 1}]
+
+    # emission up to the plume top follows it, up or down; the rest stays
+    for H in (15e3, 8e3):
+        p = ad.update_parameters(parameters_from_dict(d), PlumeHeight=H)
+        assert list(p.emission.upper) == [H, 6e3]
+        p.met = ad.params.MetParameters(1.0, np.ones(2))
+        p.update()
+    # the profile was ignored (always Suzuki); given tops are kept
+    p = ad.update_parameters(parameters_from_dict(d), grains=grains, emissions=emissions,
+                             PlumeHeight=12e3)
+    assert list(p.emission.profile) == [0, 1]
+    assert list(p.emission.upper) == [8e3, 8e3]
+
+
+def test_output_heights():
+    # start, start + step, ... and then stop, never past it (the Fortran
+    # code's test has the same cases)
+    from ashdisperse.params import OutputParameters
+    for (start, stop, step), expected in (
+            ((0, 2000, 1000), [0, 1000, 2000]),
+            ((0, 2500, 1000), [0, 1000, 2000, 2500]),      # went on to 3000
+            ((500, 2000, 1000), [500, 1500, 2000]),
+            ((0, 500, 1000), [0, 500]),
+            ((5000, 5000, 1000), [5000]),                  # was the ground
+            ((0, 0, 0), [0]),
+            # a whole number of steps but for rounding: 0.3/0.1 < 3, (0.4 - 0.1)/0.1 > 3
+            ((0.0, 0.3, 0.1), [0.0, 0.1, 0.2, 0.3]),
+            ((0.1, 0.4, 0.1), [0.1, 0.2, 0.3, 0.4])):
+        o = OutputParameters(start, stop, step)
+        assert o.Nz == len(expected) and np.allclose(o.altitudes, expected, rtol=1e-12, atol=0)
+        assert o.altitudes[-1] == stop
+    with pytest.raises(ValueError, match="step must be > 0"):
+        OutputParameters(0, 2000, 0)
+    o = OutputParameters(0, 0, 0)
+    o.stop = 2000.0
+    with pytest.raises(ValueError, match="step must be > 0"):
+        o.validate()
+
+
+def test_utmcode_of_another_zone_warns(tmp_path):
+    # the zone is always the vent's, in both codes
+    import warnings
+    from ashdisperse.params import load_parameters
+    f = tmp_path / "p.toml"
+    text = ("[source]\nlatitude = 63.98\nlongitude = -19.67\nutmcode = {}\n"
+            "[grains]\ndiameter = [1e-3]\ndensity = [1400.0]\nproportion = [1.0]\n"
+            "[emission]\nlower = [0.0]\nupper = [10000.0]\nSuzuki_k = [10.0]\n")
+    f.write_text(text.format(3057))
+    with pytest.warns(UserWarning, match="utmcode = 3057 is ignored.*32627"):
+        assert load_parameters(str(f)).source.utmcode == 32627
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for code in (0, 32627):
+            f.write_text(text.format(code))
+            assert load_parameters(str(f)).source.utmcode == 32627
+
+
+def test_initialize_raises_if_it_fails(monkeypatch, capsys):
+    def fail(*args):
+        raise ValueError("broken")
+    monkeypatch.setattr(ad, "solve", fail)
+    with pytest.raises(RuntimeError, match="failed to solve: ValueError: broken"):
+        ad.initialize(verbose=True)
+    assert "Success\n" not in capsys.readouterr().out
+    monkeypatch.undo()
+    ad.initialize(verbose=True)
+    assert "Initialization Success" in capsys.readouterr().out
+
+
 def test_element_floor_follows_epsilon(met):
     # The lower elements start at N = 32 when epsilon <= 1e-10 and at N = 64
     # otherwise, unless element_min_N_log2 is set (as the Fortran code's); at

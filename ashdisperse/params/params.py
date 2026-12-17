@@ -357,7 +357,7 @@ def update_parameters(
             upper_list = []
             Suzuki_k_list = []
             for this_emission in emissions:
-                profile = 0
+                profile = this_emission.get("profile", 0)   # 0: Suzuki, 1: uniform
                 lower = this_emission["lower"]
                 upper = this_emission["upper"]
                 if "Suzuki_peak" in this_emission:
@@ -424,6 +424,13 @@ def update_parameters(
     if PlumeHeight is not None:
         if PlumeHeight < 0:
             raise ValueError("In update_parameters, PlumeHeight must be positive")
+        # emission up to the plume top stays up to the plume top (unless the
+        # emissions are given in this call)
+        if not isinstance(emissions, list):
+            H = A.source.PlumeHeight
+            for j in range(A.emission.len()):
+                if abs(A.emission.upper[j] - H) <= 1e-12 * H:
+                    A.emission.upper[j] = float(PlumeHeight)
         A.source.PlumeHeight = np.float64(PlumeHeight)
 
     if MER is not None:
@@ -507,6 +514,7 @@ def load_parameters(file):
 
     _check_keys(paramset, file)
     params = parameters_from_dict(paramset)
+    _warn_utmcode(params.source, file)
 
     # windSpeed = met.max_wind_speed(params.source.PlumeHeight)
     # ws = met.settling_speed(params, np.atleast_1d(0.0))[0]
@@ -558,6 +566,16 @@ def _warn_upper_map_factor(value, where: str) -> None:
         warn(f"{where}: upper_map_factor is no longer used and is ignored (the region "
              "above the plume top is solved on elements with a decay condition at "
              "their top)")
+
+
+def _warn_utmcode(source: SourceParameters, file) -> None:
+    """The UTM zone is always the vent's (Parameters.update, and the Fortran
+    code): warn if a parameter file gives another."""
+    given = int(source.utmcode)
+    source.utm_from_latlon()
+    if given not in (0, source.utmcode):
+        warn(f"{file}: [source] utmcode = {given} is ignored: the UTM zone is always that "
+             f"of the vent, {source.utmcode}")
 
 
 def _check_keys(paramset: dict, file) -> None:

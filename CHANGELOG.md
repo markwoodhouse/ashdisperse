@@ -103,6 +103,35 @@ found again.
 ### Fixed
 - Proportions that sum to one but for rounding, such as twenty of 0.05, are
   no longer rejected.
+- `update_parameters`:
+  - `emissions=[{..., "profile": 1}]` gives a uniform profile; `profile` was
+    ignored, and every profile was a Suzuki one;
+  - `PlumeHeight` also moves the top of the emission profiles that reach the
+    plume top. They kept the old height: a higher plume had no emission at
+    its top, without a word, and a lower one could not be solved.
+- `[output]`:
+  - the heights end at `stop`. When it was not a whole number of steps from
+    `start` they went past it: 0 to 10,500 m every 1,000 m ended at 11,000 m,
+    and now ends at 10,000 and 10,500 m;
+  - `start` = `stop` keeps that height; it kept the ground;
+  - `step` = 0 with `stop` > `start` gives a clear error, not a
+    `ZeroDivisionError`.
+
+  The Fortran code has the same heights. Result files written before keep
+  the heights that they were solved at.
+- `load_parameters` warns if `[source] utmcode` is not the vent's UTM zone. It
+  was replaced by the vent's zone without a word, as in the Fortran code.
+- `config.set_num_threads` with more threads than there are uses all of them,
+  not all but one, and respects `NUMBA_NUM_THREADS`.
+- The standard atmosphere of the met prompts asks for a uniform wind; it had
+  none, and could not be solved. Met data without a wind give a clear error.
+- `load_met_from_repodf` takes the profile with the given index label; it
+  took the one at that position.
+- `initialize` raises an error if a step fails. It printed a message and then
+  reported success.
+- `--raster` with a path, such as `rasters/load.nc`, writes there. The folder
+  was dropped. A bare file name is written in the `--out` directory, as
+  before.
 
 ## [0.10.0] - 2026-12-15
 

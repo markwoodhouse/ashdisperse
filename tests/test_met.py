@@ -82,6 +82,12 @@ def test_profiles_are_used_whatever_the_source():
     assert r.source == "repository" and r.has_profiles()
     assert r.density_value(0.0) == 0.5 and r.temperature_value(1000.0) == 250.0
     assert np.all(r.pressure_array(np.array([0.0, 5e3])) == 5e4)
+    # the row is the one with the index label, not the one at that position
+    two = pd.concat([rep, rep], ignore_index=True)
+    two.at[1, "wind_u"] = 9 + 0 * _Z
+    assert M.load_met_from_repodf(two.iloc[::-1], 1).wind_U_value(0.0) == 9.0
+    with pytest.raises(ValueError, match="index"):
+        M.load_met_from_repodf(two.iloc[1:], 0)
     # without profiles: the standard atmosphere, for any label (was 0.0)
     u = M.MetData(source="something else")
     u.set_zuv_data(_Z, 5 + 0 * _Z, 0 * _Z)
@@ -334,6 +340,22 @@ def test_interactive_local_file_longitudes(tmp_path, monkeypatch, file_360, sour
 
     p.source.longitude = 14.993      # Etna: not in the file
     assert set_met(p) is None and len(asked) == 1 and "longitudes" in asked[0]
+
+
+def test_interactive_standard_atmosphere_has_a_wind(monkeypatch):
+    # (it had none, and could not be solved)
+    from ashdisperse.interface import interface
+    answers = iter([0.0, 10.0, 90.0])       # a speed of 0 is asked for again; towards the east
+    monkeypatch.setattr(interface, "query_choices", lambda *args, **kwargs: "2")
+    monkeypatch.setattr(interface, "query_set_value", lambda *args, **kwargs: next(answers))
+    m = set_met(_hekla())
+    z = np.linspace(0.0, 60e3, 7)
+    assert np.allclose(m.wind_U_array(z), 10.0) and np.allclose(m.wind_V_array(z), 0.0, atol=1e-12)
+    assert not m.has_profiles() and m.density_value(0.0) > 1.0
+
+    import ashdisperse as ad
+    with pytest.raises(ValueError, match="no wind"):
+        ad.solve(_hekla(), M.MetData())
 
 
 def test_older_era5_files_load(tmp_path):

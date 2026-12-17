@@ -111,7 +111,7 @@ def get_num_threads() -> int:
 def set_num_threads(n):
     """
     Set the number of threads to be used for computation, ensuring it does not exceed the maximum recommended threads.
-    Issues warnings if the requested number of threads is greater than or equal to the maximum, and adjusts accordingly.
+    If more threads are requested than there are, all of them are used, with a warning.
     
     Also attempts to set MKL threads locally to 1 for compatibility.
 
@@ -126,10 +126,11 @@ def set_num_threads(n):
     """
     global _threads_chosen
     _threads_chosen = True
-    max_threads = get_max_threads()
+    # numba starts at most NUMBA_NUM_THREADS threads
+    max_threads = min(get_max_threads(), nb.config.NUMBA_NUM_THREADS)
     if n > max_threads:
-        warn("Request more threads than available. Setting to maximum recommended.")
-        nb.set_num_threads(max_threads - 1)
+        warn(f"{n} threads requested but only {max_threads} available: using {max_threads}.")
+        nb.set_num_threads(max_threads)
     else:
         nb.set_num_threads(n)
 

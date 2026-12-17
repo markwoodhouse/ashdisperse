@@ -63,8 +63,11 @@ def test_run_writes_the_outputs(tmp_path, capsys):
     out = tmp_path / "out"
     rc = main(["-p", str(pfile), "-m", "local", "-f", ERA5_HEKLA, "-d", ERA5_TIME,
                "-o", str(out), "--name", "run", "--geotiff", "--threshold", "1e-3",
-               "--save-result", "--threads", "2", "--no-timer", "--interest-radius", "300000"])
+               "--save-result", "--threads", "2", "--no-timer", "--interest-radius", "300000",
+               "--raster", str(tmp_path / "rasters" / "load.nc"), "--raster-resolution", "20000"])
     assert rc == 0
+    # a path is kept (its folder was dropped)
+    assert ad.load_raster(tmp_path / "rasters" / "load.nc").ash_load.max() > 0
     names = sorted(f.name for f in out.iterdir())
     assert names == ["run.nc", "run_load.png", "run_load.tif", "run_load_grain0.png"]
     back = ad.load_result(str(out / "run.nc"))

@@ -564,7 +564,10 @@ class AshDisperseResult:
 
         p.met = MetParameters(da.U_scale, np.atleast_1d(da.Ws_scale))
 
-        p.output = OutputParameters(start=da.start, stop=da.stop, step=da.step)
+        # the heights of the file's own fields: in older files they can go
+        # past stop, and are the ground for any start = stop
+        p.output = OutputParameters(start=float(da.z.values[0]), stop=float(da.z.values[-1]),
+                                    step=da.step)
 
         p.model = ModelParameters()
         if isinstance(da.SettlingScale, np.float64):

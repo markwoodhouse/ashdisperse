@@ -21,7 +21,7 @@ density allows for humidity when the data have it.
 | `"ecmwf"` | ERA5 reanalysis, 37 pressure levels, from the Copernicus CDS | a CDS account (`~/.cdsapirc`) | `./MetData/era5_download.nc` |
 | `"gfs"` | GFS forecast, 0.25°, from the UCAR THREDDS server (about the last two weeks, and the coming 16 days) | nothing | `./MetData/gfs_download.nc` |
 | `"gfs-archive"` | GFS, 0.25°, from NOAA's archive on AWS (2021 onwards) | nothing | `./MetData/gfs_archive_download.nc` |
-| `"interface"` | asks: a file, a download, or the standard atmosphere | — | — |
+| `"interface"` | asks: a file, a download, or the standard atmosphere with a uniform wind | — | — |
 
 `met_filename` sets where a download is written.
 
@@ -90,7 +90,8 @@ Levels with missing values are left out.
 - `ashdisperse.met.read_wyoming_radiosonde(file)` and
   `read_wyoming_legacy_radiosonde(file)` read soundings from the University
   of Wyoming archive (CSV and text list formats).
-- `MetData()` with no data is the standard atmosphere with no wind.
+- `MetData()` with no data is the standard atmosphere. Give it a wind before
+  solving, with `met.set_zuv_data(z, u, v)` (arrays, in m and m/s).
 - `ad.save_met(met, file)` and `ad.load_met(file)` store a profile.
 - The Fortran code also reads a text profile (`[met] source = "profile"`).
   It has columns `altitude u v`, or `altitude u v temperature pressure

@@ -891,8 +891,16 @@ def _set_met_interface(params_set, gui=False):
                       met_datetime, met_filename=met_file)
 
     elif met_source == 2:
-        print("Using Standard Atmosphere")
+        print("Using the standard atmosphere, with a wind that is uniform in height")
+        speed = 0.0
+        while not speed > 0.0:      # the solver scales by the wind speed
+            speed = query_set_value("  Wind speed (m/s), more than 0", answer_type=float, lower=0.0)
+        towards = query_set_value("  Direction the wind blows towards (degrees clockwise from north)",
+                                  answer_type=float, lower=-360.0, upper=360.0)
+        u = speed * np.sin(np.radians(towards))
+        v = speed * np.cos(np.radians(towards))
         met_set = met.MetData()
+        met_set.set_zuv_data(np.array([0.0, 50e3]), np.full(2, u), np.full(2, v))
 
     return met_set
 

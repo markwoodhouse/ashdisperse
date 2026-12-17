@@ -73,7 +73,8 @@ def _parser() -> argparse.ArgumentParser:
     o.add_argument("--raster", metavar="FILE",
                    help="also write the total ash load on one grid, exactly from the series "
                         "(ashdisperse.load_raster reads it); its extent: the area of interest, "
-                        "else the --min-load contour")
+                        "else the --min-load contour. A bare file name is written in the --out "
+                        "directory, a path as given")
     o.add_argument("--raster-resolution", type=float, default=1000.0, metavar="M",
                    help="spacing of that grid (default 1000 m)")
     o.add_argument("--save-result", action="store_true",
@@ -182,7 +183,11 @@ def _run(args: argparse.Namespace) -> int:
         result.to_netcdf(written[-1])
     if args.raster is not None:
         ras = ad.raster([result], resolution=args.raster_resolution, min_load=args.min_load)
-        written.append(ad.write_raster(str(args.out / pathlib.Path(args.raster).name), ras))
+        file = pathlib.Path(args.raster)
+        if file.name == args.raster:
+            file = args.out / file
+        file.parent.mkdir(parents=True, exist_ok=True)
+        written.append(ad.write_raster(str(file), ras))
     if args.geotiff:
         written.append(result.to_geotiff(out("_load.tif"), threshold=args.threshold))
     kw = dict(vmin=args.vmin, basemap=args.basemap, show=False)

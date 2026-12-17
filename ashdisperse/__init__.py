@@ -17,20 +17,19 @@ _numba_cache.install()
 
 from ashdisperse.ashdisperse import (GrainResolutionWarning,
                                      SolverConvergenceWarning, grain_cutoff,
-                                     load_result,
-                                     refine, setup, solve)
+                                     load_result, refine, setup, solve)
 from ashdisperse.core import AshDisperseResult
-from ashdisperse.load_resolution import (LoadResolution, ResolutionLimitWarning,
-                                         WrapAroundWarning, resolve_load)
-from ashdisperse.raster import (combine_rasters, exceedance, load_raster, raster,
-                                raster_axes, raster_box, raster_load, write_raster)
 from ashdisperse.core.results import legacy_normalisation_factors
-from ashdisperse.interface import load_inputs, save_inputs, set_met, set_parameters
 from ashdisperse.interest import (advected_settling_trajectories, cut_fraction,
                                   emission_bands, estimate_dispersal_distance)
+from ashdisperse.interface import (load_inputs, save_inputs, set_met,
+                                   set_parameters)
+from ashdisperse.load_resolution import (LoadResolution,
+                                         ResolutionLimitWarning,
+                                         WrapAroundWarning, resolve_load)
 from ashdisperse.met import load_met, save_met, wind_plot
 from ashdisperse.met.diffusivity import (Kappa_v_model_table,
-                                        surface_layer_from_netcdf)
+                                         surface_layer_from_netcdf)
 from ashdisperse.params import EmissionParameters as _EmissionParameters
 from ashdisperse.params import GrainParameters as _GrainParameters
 from ashdisperse.params import OutputParameters as _OutputParameters
@@ -41,6 +40,9 @@ from ashdisperse.params import SourceParameters as _SourceParameters
 from ashdisperse.params import (copy_parameters, load_parameters,
                                 save_parameters, set_grain_distribution,
                                 update_parameters)
+from ashdisperse.raster import (combine_rasters, exceedance, load_raster,
+                                raster, raster_axes, raster_box, raster_load,
+                                write_raster)
 from ashdisperse.version import __version__
 from ashdisperse.warn import AshDisperseWarning
 
@@ -58,8 +60,10 @@ def initialize(verbose: bool=False) -> None:
 
     :param verbose: flag to print messages during the initialization steps, defaults to False
     :type verbose: bool, optional
+    :raises RuntimeError: if a step fails; the error that stopped it is its cause
     """
 
+    step = "set the parameters"
     if verbose:
         print("Initializing...")
 
@@ -68,7 +72,7 @@ def initialize(verbose: bool=False) -> None:
         params.source = _SourceParameters(
             51.456255,
             -2.604762,
-            32632,
+            32630,
             10000,
             10000,
             1e6,
@@ -87,31 +91,24 @@ def initialize(verbose: bool=False) -> None:
             Ny_log2=5,
         )
         params.physical = _PhysicalParameters()
-        params.output = _OutputParameters(0, 10000, 1000)
-        params.output.set_altitudes()
-
+        params.output = _OutputParameters(0, 0, 1)
         if verbose:
             print("    Successfully set parameters")
-    except:
-        print("Failed to set parameters in initialize.  Something is wrong in AshDisperse")
 
-    try:
+        step = "load the meteorological data"
         ref = resources.files(__name__).joinpath('data/metdata.npz')
         with resources.as_file(ref) as metdata:
             met = load_met(metdata)
         if verbose:
             print("    Successfully set meteorological data")
-    except:
-        print("Failed to set meteorology in initialize.  Something is wrong in AshDisperse")
 
-    try:
+        step = "solve"
         solve(params, met)
         if verbose:
-            print("    solve successfull")
-    except:
-        print("Failed to solve in initialize.  Something is wrong in AshDisperse")
+            print("    solve successful")
+    except Exception as e:
+        raise RuntimeError(f"ashdisperse.initialize failed to {step}: "
+                           f"{type(e).__name__}: {e}") from e
 
     if verbose:
         print("...Initialization Success")
-
-    return

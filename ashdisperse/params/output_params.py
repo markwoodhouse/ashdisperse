@@ -23,21 +23,28 @@ class OutputParameters:
 
     def validate(self):
         if self.start<0:
-            raise ValueError("In OuputParameters, start must be positive")
+            raise ValueError("In OutputParameters, start must be positive")
         if self.stop<self.start:
-            raise ValueError("In OuputParameters, stop must be larger than start")
+            raise ValueError("In OutputParameters, stop must be larger than start")
         if self.step<0:
-            raise ValueError("In OuputParameters, step must be >= 0")
+            raise ValueError("In OutputParameters, step must be >= 0")
+        if self.step==0 and self.stop>self.start:
+            raise ValueError("In OutputParameters, step must be > 0 when stop > start")
         return 1
         
 
     def set_altitudes(self):
+        """The heights start, start + step, ... below stop, and then stop
+        itself, whether or not it is a whole number of steps from start;
+        start = stop is that one height (as the Fortran set_altitudes)."""
         if self.stop == self.start:
-            self.altitudes = np.asarray([0], dtype=np.float64)
+            self.altitudes = np.asarray([self.start], dtype=np.float64)
         else:
-            self.altitudes = np.arange(
-                self.start, self.stop + self.step, self.step, dtype=np.float64
-            )
+            if not self.step > 0:
+                raise ValueError("In OutputParameters, step must be > 0 when stop > start")
+            # n heights below stop (1e-9: rounding of a whole number of steps)
+            n = max(1, int(np.ceil((self.stop - self.start) / self.step - 1e-9)))
+            self.altitudes = np.append(self.start + np.arange(n) * self.step, self.stop)
         self.Nz = len(self.altitudes)
 
     def describe(self):

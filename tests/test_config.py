@@ -33,3 +33,15 @@ def test_the_tests_check_array_bounds():
         return a[i]
     with pytest.raises(IndexError):
         item(np.zeros(3), 3)
+
+
+def test_too_many_threads_uses_them_all():
+    # (it used all but one)
+    before = get_num_threads()
+    most = min(os.cpu_count() or 1, nb.config.NUMBA_NUM_THREADS)
+    try:
+        with pytest.warns(UserWarning, match=f"only {most} available"):
+            set_num_threads(most + 1)
+        assert get_num_threads() == most
+    finally:
+        set_num_threads(before)

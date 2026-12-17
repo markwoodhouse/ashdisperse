@@ -279,6 +279,8 @@ class MetData:
         return spd
 
     def max_wind_speed(self, H, num=100):
+        if self.z_data.size == 0:
+            raise ValueError("the met data have no wind: set it with set_zuv_data(z, u, v)")
         z = np.arange(0.0, H + 1.0, H / (num - 1), dtype=np.float64)
         spd = self.wind_speed_array(z)
         return np.amax(spd)
@@ -425,7 +427,7 @@ def load_met_from_repodf(met_dataset: pd.DataFrame, indx: int) -> MetData:
     if indx not in met_dataset.index:
         raise ValueError("index must be in met_dataset")
 
-    d = met_dataset.iloc[indx]
+    d = met_dataset.loc[indx]
     return _set_profiles(MetData(), "repository", d["altitude"], d["wind_u"], d["wind_v"],
                          d["temperature"], d["pressure"], d["density"])
 

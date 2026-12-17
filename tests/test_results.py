@@ -184,3 +184,28 @@ def test_argument_errors(result):
     with pytest.raises(ValueError, match="nowhere reaches"):
         r.field(threshold=1e9)
     assert r.field("conc", z=1100.0).attrs["altitude"] == 1100.0
+
+
+def test_one_output_height(result, met, tmp_path):
+    # start = stop kept the ground, whatever start was
+    k, z = 4, float(result.altitudes[4])
+    p = ad.copy_parameters(_params(Nx_log2=5, Ny_log2=5))
+    ad.update_parameters(p, start=z, stop=z)
+    r = ad.solve(p, met)
+    assert list(r.altitudes) == [z] and z > 0
+    assert np.abs(r.Cz_FT[:, :, 0] - result.Cz_FT[:, :, k]).max() <= 1e-12 * np.abs(result.Cz_FT[:, :, k]).max()
+    f = tmp_path / "r.nc"
+    r.to_netcdf(str(f))
+    assert list(ad.load_result(str(f)).altitudes) == [z]
+    # older files have the ground there
+    import xarray as xr
+    xr.load_dataset(f).assign_coords(z=[0.0]).to_netcdf(str(tmp_path / "old.nc"), engine="h5netcdf")
+    old = ad.load_result(str(tmp_path / "old.nc"))
+    assert list(old.altitudes) == [0.0] and list(ad.copy_parameters(old.params).output.altitudes) == [0.0]
+    # and can have heights past stop
+    r = result
+    ds = r.params.output
+    f = tmp_path / "past.nc"
+    r.to_netcdf(str(f))
+    xr.load_dataset(f).assign_attrs(stop=ds.stop - 0.5 * ds.step).to_netcdf(str(f), engine="h5netcdf")
+    assert np.array_equal(ad.load_result(str(f)).altitudes, r.altitudes)
