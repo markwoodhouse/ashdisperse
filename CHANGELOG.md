@@ -159,6 +159,11 @@ found again.
   Akureyri, in the Hekla example, from 0.47 to 0.70 kg/m². Results keep the
   angle (`result.grid_north`), and `refine` solves all the modes of an older
   result again. The Fortran code has the same change.
+- Collocation solves (`banded = false`) took minutes instead of seconds if
+  something had loaded scipy's linear algebra before `ashdisperse` was
+  imported: OpenBLAS or MKL then used all the CPUs in each of the solver's
+  threads. A solve now gives them one thread, and restores their number
+  after it. This needs `threadpoolctl`, a new dependency.
 - Proportions that sum to one but for rounding, such as twenty of 0.05, are
   no longer rejected.
 - `update_parameters`:

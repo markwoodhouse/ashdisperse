@@ -25,7 +25,7 @@ import numpy as np
 from numba import get_num_threads, parallel_chunksize
 
 from .config import get_chunk_size
-from .config.config import ensure_threads
+from .config.config import ensure_threads, one_blas_thread
 from .containers import ChebContainer, VelocityContainer
 from .containers.velocities import MAX_ELEMENTS, MAX_UP
 from .core import AshDisperseResult
@@ -292,12 +292,12 @@ def _solve(parameters, met_data, old, full, timer, square_grid):
     old_modes = (C0_old, Cz_old, np.ascontiguousarray(unconv_old))
     if banded:
         # the threads take one batch of modes at a time
-        with parallel_chunksize(1):
+        with one_blas_thread(), parallel_chunksize(1):
             conc_0_FT, conc_z_FT, unconverged = ade_ft_refine_banded(
                 *old_modes, kx, ky, fxy_f, ops, band_columns(parameters, velocities), full,
                 get_num_threads())
     else:
-        with parallel_chunksize(get_chunk_size()):
+        with one_blas_thread(), parallel_chunksize(get_chunk_size()):
             conc_0_FT, conc_z_FT, unconverged = ade_ft_refine(
                 *old_modes, kx, ky, fxy_f, cheby, parameters, velocities, full)
 

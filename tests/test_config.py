@@ -1,4 +1,8 @@
+import ast
 import os
+import subprocess
+import sys
+from pathlib import Path
 
 import numba as nb
 import numpy as np
@@ -45,3 +49,48 @@ def test_too_many_threads_uses_them_all():
         assert get_num_threads() == most
     finally:
         set_num_threads(before)
+
+
+@pytest.mark.parametrize("banded", [True, False])
+def test_one_blas_thread_in_a_solve(banded):
+    # with BLAS loaded, and all the CPUs its threads, before ashdisperse
+    # (each of numba's threads then called a BLAS with as many threads)
+    code = f"""
+import numpy as np
+import scipy.linalg.cython_lapack
+from threadpoolctl import threadpool_info
+def threads():
+    return [i["num_threads"] for i in threadpool_info() if i["user_api"] == "blas"]
+import ashdisperse as ad
+from ashdisperse import ashdisperse as module
+name = "ade_ft_refine_banded" if {banded} else "ade_ft_refine"
+class Stop(Exception):
+    pass
+def solver(*args):
+    print(threads())
+    raise Stop
+setattr(module, name, solver)
+p = ad.load_parameters("examples/hekla.toml")
+ad.update_parameters(p, Nx_log2=4, Ny_log2=4, banded={banded})
+from ashdisperse.met.met import MetData
+met = MetData()
+met.set_zuv_data(np.array([0.0, 30e3]), np.full(2, 10.0), np.zeros(2))
+before = threads()
+try:
+    ad.solve(p, met)
+except Stop:
+    print(before, threads())
+"""
+    env = {k: v for k, v in os.environ.items() if not k.endswith("_NUM_THREADS")}
+    repo = Path(__file__).resolve().parents[1]
+    out = subprocess.run([sys.executable, "-W", "ignore", "-c", code], cwd=repo, env=env,
+                         capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    during, after = out.stdout.strip().splitlines()[-2:]
+    during = ast.literal_eval(during)
+    before, after = ast.literal_eval("[" + after.replace("] [", "], [") + "]")
+    if not during:
+        pytest.skip("threadpoolctl does not know this BLAS library")
+    assert set(during) == {1}
+    assert after == before
+    assert max(before) > 1 or os.cpu_count() == 1

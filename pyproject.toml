@@ -22,6 +22,7 @@ dependencies = [
     "numba",
     "tbb; platform_machine == 'x86_64' or platform_machine == 'AMD64'",  # numba's default threading layer here
     "scipy",
+    "threadpoolctl",  # one BLAS thread in each of the solver's
     "toml",
     "matplotlib",
     "netCDF4",

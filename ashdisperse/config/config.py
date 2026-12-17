@@ -1,7 +1,7 @@
 import os
 
 import numba as nb
-import numpy as np
+from threadpoolctl import threadpool_limits
 
 from ..warn import warn
 
@@ -112,8 +112,10 @@ def set_num_threads(n):
     """
     Set the number of threads to be used for computation, ensuring it does not exceed the maximum recommended threads.
     If more threads are requested than there are, all of them are used, with a warning.
-    
-    Also attempts to set MKL threads locally to 1 for compatibility.
+
+    These are numba's threads, which solve the Fourier modes in parallel. The
+    linear algebra library (OpenBLAS or MKL) has one thread during a solve,
+    whatever it has otherwise.
 
     :param n: The desired number of threads to use for computation.
     :type n: int
@@ -185,6 +187,15 @@ def ensure_threads() -> None:
     threads, which fixes the threading layer, so it is not done on import."""
     if not _threads_chosen:
         set_default_threads()
+
+
+def one_blas_thread():
+    """A context in which the BLAS libraries loaded (OpenBLAS, MKL) use one
+    thread; their numbers of threads are restored after it.  Each of numba's
+    threads calls BLAS in a solve, and with more threads in each call they
+    wait for each other: a solve by collocation then takes minutes instead
+    of seconds."""
+    return threadpool_limits(limits=1, user_api="blas")
 
 
 def get_chunk_size() -> int:
