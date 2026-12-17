@@ -33,7 +33,9 @@ Met data
 .. autofunction:: ashdisperse.met.read_wyoming_radiosonde
 .. autofunction:: ashdisperse.met.read_wyoming_legacy_radiosonde
 .. autoclass:: ashdisperse.met.MetRepo
-   :members: retrieve, add_season
+   :members: times, sample, retrieve, add_season
+.. autofunction:: ashdisperse.met.load_met_from_repodf
+.. autofunction:: ashdisperse.met.repository.plot_windroses
 .. automodule:: ashdisperse.met.diffusivity
    :members: surface_layer_from_netcdf, boundary_layer_K, local_K, Kappa_v_model_table
 

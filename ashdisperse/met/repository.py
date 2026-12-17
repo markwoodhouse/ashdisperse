@@ -1,278 +1,233 @@
+"""Samples of the met data in a folder of monthly files, for ensembles and
+climatologies."""
+from __future__ import annotations
 
 import os
 import pathlib
-import random
+import re
 from collections.abc import Iterable
-from datetime import datetime
-from multiprocessing import Pool
+from concurrent.futures import ProcessPoolExecutor
 from typing import Literal, Optional
 
 import matplotlib.pyplot as plt
 import matplotlib.typing as mplType
 import numpy as np
 import pandas as pd
-import windrose as wr
+import xarray as xr
 
-from ..queryreport import print_text
 from ..utilities import nice_round_down, nice_round_up
-from .met import NetcdfMet
-
-iVector = Iterable[list[int]]
-fVector = Iterable[list[float]]
-sVector = Iterable[list[str]]
-
-seasonDict = dict[str,iVector]
-seasonList = list[seasonDict]
+from ..warn import warn
+from .met_netcdf import NetcdfMet, dataset_lon
 
 _ENSEMBLE_TYPES = Literal["randomize", "sequential"]
 
+
 class MetRepo:
+    """The met data at a point in a folder of monthly netCDF files.
+
+    The files are named ``YYYYMM.nc``, with the fields on pressure levels
+    over time, latitude and longitude (ERA5 downloads, say). Files whose
+    grid does not hold the point are left out, with a warning.
+
+    ``years``, ``months``, ``days`` and ``hours`` (UTC) are lists that
+    restrict the times used; an empty list, the default, is no restriction.
+    ``seasons`` is a list of ``{"name": ..., "months": [...]}``, which label
+    the times in a ``season`` column.
+
+    :param dirc: the folder
+    :param lat: latitude of the point (degrees)
+    :param lon: longitude of the point (degrees, -180 to 180 or 0 to 360)
+    :raises RuntimeError: if dirc is not a folder
     """
-    A class to access a repository of netcdf met data.
-    The repository is assumed to be a directory containing netcdf files in the form
-    YYYYMM.nc
-    with each file containing met data on pressure levels over days, hours, latitude and longitude
 
-    """
-    _lat = float
-    _lon = float
-
-    _dirc = str
-    _filetype = str
-    _files = sVector
-    _years = iVector
-    _months = iVector
-    _days = iVector
-    _hours = iVector
-
-    _seasons = seasonList
-    _seasons_combine = str
-
-    def __init__(self, dirc: str, lat: float, lon: float, filetype: Literal["nc","grib"]="nc"):
-        """
-        Initialize a MetRepo instance
-
-        :param dirc: path to met data repository
-        :type dirc: str
-        :param lat: latitude 
-        :type lat: float
-        :param lon: _description_
-        :type lon: float
-        :param filetype: _description_, defaults to "nc"
-        :type filetype: Literal[&quot;nc&quot;,&quot;grib&quot;], optional
-        :raises RuntimeError: if dirc is not a directory or is not found
-        """
-
+    def __init__(self, dirc: str, lat: float, lon: float):
         if not os.path.isdir(dirc):
-            raise RuntimeError('{dirc} is not a directory or not found')
-        
-        self._lat = lat
-        self._lon = lon
+            raise RuntimeError(f"{dirc} is not a directory or not found")
 
         self._dirc = dirc
-        self._filetype = filetype
+        self._lat = lat
+        self._lon = lon
+        self._files = sorted(f.name for f in pathlib.Path(dirc).iterdir()
+                             if re.fullmatch(r"[0-9]{6}\.nc", f.name))
+        self._steps: dict[str, Optional[np.ndarray]] = {}  # each file's times, once read
 
-        self._files = [file.stem for file in sorted(pathlib.Path(self.dirc).glob(f"*.{filetype}"))]
-
-        self._years = []
-        self._months = []
-        self._days = []
-        self._hours = []
-
-        self._seasons = []
-        self._seasons_combine = 'first'
-
-    @property
-    def latitude(self):
-        return self._lat
-    
-    @property
-    def longitude(self):
-        return self._lon
-    
-    @property
-    def years_available(self) -> set[int]:
-        return set(sorted([int(f[:4]) for f in self._files]))
-    
-    @property
-    def months_available(self) -> set[int]:
-        return set(sorted([int(f[4:6]) for f in self._files]))
+        self.years: list[int] = []
+        self.months: list[int] = []
+        self.days: list[int] = []
+        self.hours: list[int] = []
+        self.seasons: list[dict] = []
 
     @property
     def dirc(self):
         return self._dirc
-    
-    @property
-    def years(self):
-        return self._years
-
-    @years.setter
-    def years(self, yr: list[int]):
-        self._years = yr
 
     @property
-    def months(self):
-        return self._months
-    
-    @months.setter
-    def months(self, mnths: list[int]):
-        self._months = mnths
+    def latitude(self):
+        return self._lat
 
     @property
-    def days(self):
-        return self._days
-    
-    @days.setter
-    def days(self, d):
-        self._days = d
+    def longitude(self):
+        return self._lon
 
     @property
-    def hours(self):
-        return self._hours
-    
-    @hours.setter
-    def hours(self, hrs: list[int]):
-        self._hours = hrs
+    def years_available(self) -> set[int]:
+        """The years that have files."""
+        return {int(f[:4]) for f in self._files}
 
     @property
-    def seasons(self):
-        return self._seasons
-    
-    @seasons.setter
-    def seasons(self, season_list: list[dict[str,list[int]]], combine='first'):
-        self._seasons = season_list
-        self._seasons_combine = combine
+    def months_available(self) -> set[int]:
+        """The months (1 to 12) that have files, in any year."""
+        return {int(f[4:6]) for f in self._files}
 
-    def add_season(self, name: str, months: list[int]):
-        self._seasons.append(
-            {'name':name,
-             'months': sorted(months)}
-        )
+    def add_season(self, name: str, months: Iterable[int]) -> None:
+        """Add a season, of the given months (1 to 12)."""
+        self.seasons = [*self.seasons, {"name": name, "months": sorted(months)}]
 
     @property
-    def season_names(self):
-        return [s['name'] for s in self.seasons]
+    def season_names(self) -> list[str]:
+        return [s["name"] for s in self.seasons]
 
-    @property
-    def dataframe(self):
-        return self._dataframe
+    def _season(self, month: int) -> str:
+        names = [s["name"] for s in self.seasons if month in s["months"]]
+        return " & ".join(names) if names else "other"
 
-    def retrieve(self, N: int, method: _ENSEMBLE_TYPES='randomize', processes=1):
+    def times(self) -> pd.DataFrame:
+        """The time steps in the files, in order, that ``years``, ``months``,
+        ``days`` and ``hours`` allow.
 
-        if not self.years:
-            years = list(self.years_available)
+        :return: a row for each, with its ``file`` (path), ``time``,
+            ``year``, ``month``, ``day``, ``hour`` and, if there are
+            ``seasons``, ``season``
+        :raises ValueError: if there are none
+        """
+        for name, wanted, available in (("years", self.years, self.years_available),
+                                        ("months", self.months, self.months_available)):
+            missing = sorted(set(wanted) - available)
+            if missing:
+                warn(f"{self._dirc} has no files for the {name} {missing}")
+
+        files = [f for f in self._files if (not self.years or int(f[:4]) in self.years)
+                 and (not self.months or int(f[4:6]) in self.months)]
+        for f in files:
+            if f not in self._steps:
+                self._steps[f] = _file_times(os.path.join(self._dirc, f), self._lat, self._lon)
+        outside = [f for f in files if self._steps[f] is None]
+        if outside:
+            warn(f"{len(outside)} of {len(files)} files in {self._dirc} do not hold the point "
+                 f"({self._lat}, {self._lon}) and are left out: {', '.join(outside[:3])}"
+                 f"{', ...' if len(outside) > 3 else ''}")
+
+        rows = [(os.path.join(self._dirc, f), t) for f in files if self._steps[f] is not None
+                for t in self._steps[f]]
+        df = pd.DataFrame(rows, columns=["file", "time"])
+        df["time"] = pd.to_datetime(df["time"])
+        df = df.drop_duplicates("time").sort_values("time")
+        for name in ("year", "month", "day", "hour"):
+            df[name] = getattr(df["time"].dt, name).astype(int)
+            wanted = getattr(self, name + "s")
+            if wanted:
+                df = df[df[name].isin(wanted)]
+        if df.empty:
+            raise ValueError(f"no time step in {self._dirc} for the point ({self._lat}, "
+                             f"{self._lon}) and the years, months, days and hours set")
+        if self.seasons:
+            df["season"] = [self._season(m) for m in df["month"]]
+        return df.reset_index(drop=True)
+
+    def sample(self, N: int, method: _ENSEMBLE_TYPES = "randomize",
+               seed: Optional[int | np.random.Generator] = None,
+               replacement: bool = True) -> pd.DataFrame:
+        """N time steps of ``times``, without reading their profiles.
+
+        :param N: the number of time steps
+        :param method: "randomize" draws them at random; "sequential" takes the
+            first N
+        :param seed: a seed (or numpy random generator), for the same sample
+            each time. A larger N with the same seed adds to the sample.
+        :param replacement: whether "randomize" can draw a time more than once
+        :return: the rows of ``times``, numbered from 0
+        :raises ValueError: if N is less than 1, or more than there are when
+            none is repeated ("sequential", or ``replacement=False``)
+        """
+        times = self.times()
+        if N < 1:
+            raise ValueError(f"N must be at least 1, not {N}")
+        if method not in ("randomize", "sequential"):
+            raise ValueError(f"method must be 'randomize' or 'sequential', not {method!r}")
+        if N > len(times) and not (method == "randomize" and replacement):
+            raise ValueError(f"there are only {len(times)} time steps, not {N}")
+        if method == "sequential":
+            pick = np.arange(N)
+        elif replacement:
+            pick = np.random.default_rng(seed).integers(len(times), size=N)
         else:
-            years = [y for y in self.years if y in self.years_available]
-            skipped_years = [y for y in self.years if y not in years]
-            if skipped_years:
-                print_text(f"skipping years {[print(y) for y in skipped_years]}")
-        
-        if not self.months:
-            months = list(self.months_available)
+            pick = np.random.default_rng(seed).permutation(len(times))[:N]
+        return times.iloc[pick].reset_index(drop=True)
+
+    def retrieve(self, N: int, method: _ENSEMBLE_TYPES = "randomize", processes: int = 1,
+                 seed: Optional[int | np.random.Generator] = None,
+                 replacement: bool = True) -> pd.DataFrame:
+        """``sample``, with the profile at the point at each time.
+
+        ``ashdisperse.met.load_met_from_repodf(df, k)`` gives the met data of
+        row k, for ``ashdisperse.solve``.
+
+        :param N: the number of time steps
+        :param method: as for ``sample``
+        :param processes: the number of processes that read the files. With
+            more than one, a script needs ``if __name__ == "__main__":``.
+        :param seed: as for ``sample``
+        :param replacement: as for ``sample``
+        :return: the sample, with the columns ``altitude`` (m, increasing),
+            ``pressure`` (Pa), ``temperature`` (K), ``relative_humidity``
+            (%), ``density`` (kg/m3), ``wind_u``, ``wind_v``, ``wind_speed``
+            (m/s) and ``wind_direction`` (degrees, the direction that the
+            wind blows to), each an array in every row
+        """
+        sample = self.sample(N, method=method, seed=seed, replacement=replacement)
+        # each file is read once, for all of its times
+        groups = [(file, self._lat, self._lon, list(g["time"].unique()))
+                  for file, g in sample.groupby("file")]
+        if processes > 1:
+            with ProcessPoolExecutor(processes) as pool:
+                parts = list(pool.map(_file_profiles, groups))
         else:
-            months = [m for m in self.months if m in self.months_available]
-            skipped_months = [m for m in self.months if m not in months]
-            if skipped_months:
-                print_text(f"skipping months {[print(m) for m in skipped_months]}")
-
-        if not self.days: # No days are set
-            self.days = [d for d in range(1,32)]
-
-        if not self.hours:
-            self.hours = [0]
-
-        datetimes = []
-        for j in range(N):
-            match method:
-                case 'randomize':
-                    year = random.choice(years)
-                    month = random.choice(months)
-                    if month==2:
-                        day = random.choice(self.days[:28])
-                    elif month in [4,6,9,11]:
-                        day = random.choice(self.days[:-2])
-                    else:
-                        day = random.choice(self.days)
-                    hour = random.choice(self.hours)
-                case 'sequential':
-                    year = years
-            datetimes.append(datetime.fromisoformat(f"{year:04d}{month:02d}{day:02d} {hour:02d}00"))
-
-        out = []
-        pool = Pool(processes=processes)
-        out = pool.map(self._build_met_list, datetimes)
-        out = [x for sublist in out for x in sublist]
-
-        met_data = pd.concat(out, ignore_index=True)
-
-        self._apply_seasons_to_dataframe(met_data)
-
-        return met_data
+            parts = [_file_profiles(g) for g in groups]
+        profiles = {time: p for part in parts for time, p in part.items()}
+        return sample.join(pd.DataFrame([profiles[t] for t in sample["time"]]))
 
 
-    def _apply_seasons_to_dataframe(self, df):        
-        if len(self._seasons)>0:
-            df['season'] = df.apply(lambda x: self._get_seasons(x), axis=1)
-        return df
-    
-    def _get_seasons(self, x: pd.core.series.Series, method: Literal['combine','first']='combine'):
-        xx = [s['name'] for s in self.seasons if x['month'] in s['months']]
-        if xx:
-            if method=='combine':
-                return ' & '.join(xx)
-            else:
-                return xx[0]
-        else:
-            return 'other'
-    
-
-    def _build_met_list(self, dt: datetime) -> list[pd.DataFrame]:
-        out = []
-        this_met = self._get_met_as_df(dt)
-        out.append(this_met)
-        return out
+def _file_times(file: str, lat: float, lon: float) -> Optional[np.ndarray]:
+    """The times in a met file, or None if its grid does not hold the point.
+    Only the coordinates are read."""
+    with xr.open_dataset(file, engine="netcdf4") as ds:
+        lats, lons = ds["latitude"].values, ds["longitude"].values
+        lon = dataset_lon(lons, lon)
+        if not (lats.min() <= lat <= lats.max() and lons.min() <= lon <= lons.max()):
+            return None
+        return np.atleast_1d(ds["valid_time" if "valid_time" in ds.coords else "time"].values)
 
 
-    def _get_met_as_df(self, dt: datetime) -> pd.DataFrame:
-        filename = f"{dt.year:04d}{dt.month:02d}.{self._filetype}"
-        met = NetcdfMet(os.path.join(self._dirc,filename))
-        met.extract(self.latitude, self.longitude, dt, convention="to")
-        met_df = pd.DataFrame(columns=(
-            'year',
-            'month',
-            'day',
-            'hour',
-            'altitude',
-            'pressure',
-            'temperature',
-            'relative_humidity',
-            'density',
-            'wind_u',
-            'wind_v',
-            'wind_speed',
-            'wind_direction'))
-        met_df.loc[0,'year'] = dt.year
-        met_df.loc[0,'month'] = dt.month
-        met_df.loc[0,'day'] = dt.day
-        met_df.loc[0,'hour'] = dt.hour
-        met_df.loc[0,'altitude'] = met.altitude
-        met_df.loc[0,'pressure'] = met.pressure
-        met_df.loc[0,'temperature'] = met.temperature
-        met_df.loc[0,'relative_humidity'] = met.relhum
-        met_df.loc[0,'density'] = met.density
-        met_df.loc[0,'wind_u'] = met.wind_U
-        met_df.loc[0,'wind_v'] = met.wind_V
-        met_df.loc[0,'wind_speed'] = met.wind_speed
-        met_df.loc[0,'wind_direction'] = met.wind_direction
-        met.close()
-        return met_df
-
-
-def _plot_windrose_subplots(data, *, direction, var, color=None, **kwargs):
-    """wrapper function to create subplots per axis"""
-    ax = plt.gca()
-    ax = wr.WindroseAxes.from_ax(ax=ax)
-    wr.plot_windrose(direction_or_df=data[direction], var=data[var], ax=ax, **kwargs)
+def _file_profiles(group) -> dict[pd.Timestamp, dict[str, np.ndarray]]:
+    """The profiles of one file: {time: {column: values}}."""
+    file, lat, lon, times = group
+    met = NetcdfMet.load(file, quiet=True)
+    out = {}
+    for time in times:
+        p = met.extract(lat, lon, time.to_pydatetime(), convention="to")
+        up = np.argsort(p.altitude)
+        out[time] = {
+            "altitude": p.altitude[up],
+            "pressure": p.pressure[up],
+            "temperature": p.temperature[up],
+            "relative_humidity": p.relhum[up],
+            "density": p.density[up],
+            "wind_u": p.wind_U[up],
+            "wind_v": p.wind_V[up],
+            "wind_speed": p.wind_speed[up],
+            "wind_direction": p.wind_dir[up],
+        }
+    return out
 
 
 def _add_windrose_to_ax(ax, data, spd_bins,
@@ -282,7 +237,8 @@ def _add_windrose_to_ax(ax, data, spd_bins,
                         kind="bar",
                         opening=1.0,
                         blowto=True):
-    
+    import windrose as wr
+
     ax = wr.WindroseAxes.from_ax(ax=ax)
     wr.plot_windrose(data, ax=ax,
                      normed=normed,
@@ -323,10 +279,26 @@ def plot_windroses(data: MetRepo | pd.DataFrame, altitudes: list[float],
                    include_all: bool=True,
                    method: _ENSEMBLE_TYPES='randomize', 
                    isblowto: bool=True,
-                   processes=1):
+                   processes=1,
+                   seed: Optional[int]=None):
+    """Wind roses at the given altitudes (m), of N times of a MetRepo or of
+    the profiles that its ``retrieve`` gives.
+
+    ``row`` and ``col`` are "altitude", another column of the data (such as
+    "season"), or None. ``include_all`` adds a column of all the data, if
+    there is a ``col``. This needs the windrose package: ``pip install
+    "ashdisperse[windrose]"``.
+
+    :return: the figure, and its axes as an array of rows and columns
+    """
+    try:
+        import windrose  # noqa: F401  (registers the "windrose" projection)
+    except ImportError as e:
+        raise ImportError("plot_windroses needs the windrose package: "
+                          'pip install "ashdisperse[windrose]"') from e
 
     if isinstance(data, MetRepo):
-        dataset = data.retrieve(N, method=method, processes=processes)
+        dataset = data.retrieve(N, method=method, processes=processes, seed=seed)
     elif isinstance(data, pd.DataFrame):
         dataset = data.copy()
     else:
@@ -342,26 +314,34 @@ def plot_windroses(data: MetRepo | pd.DataFrame, altitudes: list[float],
     if freq_share not in share_allowed:
         raise ValueError(f"freq_share must be one of {share_allowed}; received {freq_share}")
     
-    if row == col:
-        raise ValueError(f"row and col must be different, recieved row={row}, col={col}")
+    if row == col and row is not None:
+        raise ValueError(f"row and col must be different, received row={row}, col={col}")
     
     if isinstance(cmap, str):
         cmap = plt.get_cmap(cmap)
     
+    # without a row or col: one, of all the data, under an empty name
+    include_all = include_all and col is not None
+    row = '' if row is None else row
+    col = '' if col is None else col
+
     df = pd.DataFrame(columns=('altitude','speed','direction'))
     for alt in altitudes:
 
-        dataset[f'wind speed at {alt} m'] = dataset.apply(lambda x: np.interp(alt,x['altitude'],x['wind_speed']), axis=1)
-        dataset[f'wind direction at {alt} m'] = dataset.apply(lambda x: np.interp(alt,x['altitude'],x['wind_direction']), axis=1)
+        # the components are interpolated, as in the solver: a direction cannot
+        # be, across north (359 and 1 degrees would give 180)
+        u, v = (np.array([np.interp(alt, z, w) for z, w in zip(dataset['altitude'], dataset[c])])
+                for c in ('wind_u', 'wind_v'))
 
         this_df = pd.DataFrame(columns=('altitude','speed','direction'))
-        this_df['speed'] = dataset[f'wind speed at {alt} m']
-        this_df['direction'] = dataset[f'wind direction at {alt} m']
+        this_df['speed'] = np.hypot(u, v)
+        this_df['direction'] = np.degrees(np.arctan2(u, v)) % 360.0   # blowing to
         this_df['altitude'] = alt
-        if col is not None and col!="altitude":
-            this_df[col] = dataset[col]
-        if row is not None and row!="altitude":
-            this_df[row] = dataset[row]
+        for name in (row, col):
+            if name == '':
+                this_df[name] = ''
+            elif name != 'altitude':
+                this_df[name] = dataset[name].values
 
         if len(df)==0:
             df = this_df.copy()
@@ -374,26 +354,14 @@ def plot_windroses(data: MetRepo | pd.DataFrame, altitudes: list[float],
 
         df = pd.concat([df,df1], ignore_index=True)
 
-    if row:
-        row_values = df[row].unique()
-        Nrows = len(row_values)
-    else:
-        row_values = ''
-        Nrows = 1
+    row_values = df[row].unique()
+    Nrows = len(row_values)
+    col_values = df[col].unique() if col_order is None else col_order
+    Ncols = len(col_values)
 
-    if col:
-        if col_order is not None:
-            col_values = col_order
-        else:
-            col_values = df[col].unique()
-        Ncols = len(col_values)
-    else:
-        col_values = ''
-        Ncols = 1
-    
     max_speeds = df.groupby([row, col]).speed.max()
 
-    fig, axs = plt.subplots(ncols=Ncols, nrows=Nrows, subplot_kw={'projection':'windrose'})
+    fig, axs = plt.subplots(ncols=Ncols, nrows=Nrows, squeeze=False, subplot_kw={'projection':'windrose'})
     for i in range(Nrows):
 
         df_row = df.loc[df[row]==row_values[i]]
@@ -444,7 +412,9 @@ def plot_windroses(data: MetRepo | pd.DataFrame, altitudes: list[float],
                 
         
         if row_titles is None:
-            if row=='altitude':
+            if row=='':
+                r_title = ''
+            elif row=='altitude':
                 if altitude_unit=='km':
                     r_title = f"{row} = {row_values[i]/1e3} km"
                 else:
@@ -506,6 +476,8 @@ def plot_windroses(data: MetRepo | pd.DataFrame, altitudes: list[float],
 
     
     fig.subplots_adjust(right=0.8, wspace=0.1, hspace=0.1)
+    if title is not None:
+        fig.suptitle(title)
 
     return fig, axs
 

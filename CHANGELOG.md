@@ -44,6 +44,9 @@ found again.
   - `banded = false` solves by collocation, as before.
 - `ad.set_grain_distribution` sets the grain classes of a continuous grain
   size distribution, in bins of equal width in phi (by default 1/4).
+- `MetRepo.times` lists the time steps in a met repository, and
+  `MetRepo.sample` draws from them without reading the profiles. `retrieve`
+  and `sample` take a `seed`, and `replacement=False` to draw no time twice.
 - `[solver] met_partition` (`"auto"`, `"bisect"` or `"cost"`), as in the
   Fortran code: how the met profiles' partition is chosen. `"cost"`, the
   default with `banded`, takes the pieces that the banded solver solves in
@@ -97,6 +100,15 @@ found again.
 - The interactive solver summary (`set_parameters`, the command line
   without `-p`) shows the vertical solver, `met_fit_tol` (automatic: 100
   `epsilon`) and `z_top`.
+- `MetRepo` samples the time steps that are in the files:
+  - with no `hours` set it uses all the hours in the files, not only 00 UTC;
+  - files whose grid does not hold the point are left out, with a warning;
+  - the profiles are given with the altitude increasing, and with the `file`
+    and `time` of each;
+  - the `filetype` argument, whose "grib" could not be read, and the
+    `dataframe` property, which was never set, are removed.
+- `windrose` is an optional dependency, for `plot_windroses`:
+  `pip install "ashdisperse[windrose]"`.
 - Docs: how the elements are solved, the agreement with the Fortran code and
   the solve times of both.
 
@@ -125,6 +137,14 @@ found again.
   not all but one, and respects `NUMBA_NUM_THREADS`.
 - The standard atmosphere of the met prompts asks for a uniform wind; it had
   none, and could not be solved. Met data without a wind give a clear error.
+- `MetRepo.retrieve` works again; it failed for every file since the met
+  reader was rewritten. Also:
+  - it could draw a month that has no file, and never 29 February; a list of
+    `days` lost its last ones in the shorter months;
+  - `method="sequential"` gives the first times; it failed.
+- `plot_windroses` works without a `col`, its default, and shows its `title`.
+  Between met levels it interpolates the wind's components, not its direction,
+  which was wrong across north.
 - `load_met_from_repodf` takes the profile with the given index label; it
   took the one at that position.
 - `initialize` raises an error if a step fails. It printed a message and then

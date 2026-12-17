@@ -44,12 +44,12 @@ dependencies = [
     "notebook",
     "metpy",
     "seaborn",
-    "windrose",
 ]
 
 [project.optional-dependencies]
 docs = ["sphinx>=7", "sphinx-rtd-theme>=2", "sphinx-copybutton", "sphinx-argparse", "myst-parser"]
-test = ["pytest"]
+test = ["pytest", "windrose"]
+windrose = ["windrose"]  # ashdisperse.met.repository.plot_windroses
 
 [project.urls]
 Repository = "https://github.com/markwoodhouse/ashdisperse/"

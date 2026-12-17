@@ -423,6 +423,8 @@ def load_met(met_file: str) -> MetData:
 
 
 def load_met_from_repodf(met_dataset: pd.DataFrame, indx: int) -> MetData:
+    """The met data of the row with index label indx of a DataFrame from
+    ``MetRepo.retrieve``."""
 
     if indx not in met_dataset.index:
         raise ValueError("index must be in met_dataset")

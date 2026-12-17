@@ -101,8 +101,39 @@ Levels with missing values are left out.
 
 ## Met climatologies
 
-`ashdisperse.met.MetRepo` samples dates from a directory of monthly files
-(`YYYYMM.nc`). It can sample by season, and plot wind roses of the sample.
+`ashdisperse.met.MetRepo` samples the met data at a point from a folder of
+monthly files (`YYYYMM.nc`, such as ERA5 downloads), for an ensemble:
+
+```python
+repo = ad.met.MetRepo("era5", lat=-6.10, lon=105.42)
+repo.hours = [0, 12]                                # UTC; also years, months, days
+repo.seasons = [{"name": "NW monsoon", "months": [12, 1, 2]},
+                {"name": "SE monsoon", "months": [6, 7, 8]}]
+
+df = repo.retrieve(100, seed=1)                     # 100 times, with their profiles
+for k in df.index:
+    met = ad.met.load_met_from_repodf(df, k)
+    result = ad.solve(params, met)
+```
+
+- Each time is drawn at random from all the time steps in the files, so a time
+  can be drawn more than once; with `replacement=False` none is. With the same
+  `seed` the sample is the same each time, and a larger sample adds to a
+  smaller one.
+- `years`, `months`, `days` and `hours` restrict the times. All are used if
+  they are not set.
+- `seasons` label the times, in the `season` column. To sample one season
+  only, set `months`.
+- `repo.sample(100, seed=1)` gives the same times without their profiles: the
+  `file` and `time` of each. This is enough for `ad.set_met`, or for the
+  `[met]` section of a parameter file for the Fortran code.
+- `repo.times()` lists all the times. It opens every file once, which can take
+  some minutes for a long record on a network drive.
+- `retrieve(..., processes=4)` reads the files in four processes.
+
+`ashdisperse.met.repository.plot_windroses(df, [5000, 10000], col="season")`
+plots wind roses at the given altitudes (m). It needs the `windrose` package:
+`pip install "ashdisperse[windrose]"`.
 
 ## Vertical diffusivity from the met data
 
