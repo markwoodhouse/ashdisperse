@@ -180,6 +180,8 @@ def plot_heights(
     q = fields.quantity("conc")
     sel = fields.grains(result, grain)
     alt = np.asarray(result.params.output.altitudes)
+    if alt.size == 0:
+        raise ValueError(fields.NO_HEIGHTS)
     zs = alt[::-1] if heights is None else np.asarray(heights, dtype=np.float64)
     ks = [fields.z_index(result, q, z) for z in zs]
     top = fields.peak(result, q, sel, ks)

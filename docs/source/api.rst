@@ -30,6 +30,7 @@ Met data
    :members: download, extract, url, byte_ranges, cycle_for
 .. autoclass:: ashdisperse.met.NetcdfMet
    :members: load, download, extract
+.. autofunction:: ashdisperse.met.read_profile
 .. autofunction:: ashdisperse.met.read_wyoming_radiosonde
 .. autofunction:: ashdisperse.met.read_wyoming_legacy_radiosonde
 .. autoclass:: ashdisperse.met.MetRepo
@@ -42,6 +43,7 @@ Met data
 Solving
 -------
 
+.. autofunction:: ashdisperse.run
 .. autofunction:: ashdisperse.solve
 .. autofunction:: ashdisperse.refine
 .. autofunction:: ashdisperse.resolve_load

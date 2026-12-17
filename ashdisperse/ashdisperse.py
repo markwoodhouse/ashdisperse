@@ -231,6 +231,22 @@ def _remap_doubled_domains(C0_old, Cz_old, unconv_old, old_solver, new_solver, N
     return C0, Cz, unc
 
 
+def _at_heights(old, altitudes):
+    """The coefficients of the result old at the heights altitudes; None if
+    it does not have them all."""
+    have = old.altitudes
+    if np.array_equal(have, altitudes):
+        return old.Cz_FT
+    if altitudes.size == 0:
+        return old.Cz_FT[:, :, :0].copy()
+    if have.size == 0:
+        return None
+    k = np.abs(have[:, None] - altitudes[None, :]).argmin(axis=0)
+    if np.abs(have[k] - altitudes).max() > 1e-6:
+        return None
+    return np.ascontiguousarray(old.Cz_FT[:, :, k])
+
+
 def _solve(parameters, met_data, old, full, timer, square_grid):
     if timer:
         timer_start = time.time()
@@ -277,12 +293,18 @@ def _solve(parameters, met_data, old, full, timer, square_grid):
         Cz_old = np.zeros((0, 1, Nz, Ng), dtype=np.complex128)
         unconv_old = np.zeros((0, 1, Ng), dtype=np.bool_)
     else:
-        C0_old, Cz_old = old.C0_FT, old.Cz_FT
+        C0_old = old.C0_FT
         # modes copied from the old result keep its flags (treated as
         # converged when the old result has none, e.g. an older file)
         unconv_old = old.unconverged
         if unconv_old is None:
             unconv_old = np.zeros(C0_old.shape, dtype=np.bool_)
+        Cz_old = _at_heights(old, parameters.output.altitudes)
+        if Cz_old is None:
+            if not full:
+                warn("the previous result has not all the output heights: all its modes are solved again")
+            full = True
+            Cz_old = np.zeros(C0_old.shape[:2] + (Nz, Ng), dtype=np.complex128)
         C0_old, Cz_old, unconv_old = _remap_doubled_domains(
             C0_old, Cz_old, unconv_old, old.params.solver, parameters.solver, Ng)
 

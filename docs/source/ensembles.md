@@ -84,7 +84,8 @@ can be listed as `[[ensemble]]` tables in one run file. The source here is
 any of `MER`, `duration`, `proportion`, `lower`, `upper`, `profile` and
 `Suzuki_k`. The Fortran code then solves them together, sharing every
 vertical factorisation. With `min_load` set, each member still resolves its
-own contour. The raster file holds every member.
+own contour. The raster file holds every member. `ad.run` reads the same file
+in Python, and solves each member by itself.
 
 ```{literalinclude} ../../examples/hekla_source_ensemble.toml
 :language: toml

@@ -193,7 +193,6 @@ def copy_parameters(A):
         new_A.model.set_emission_cut(np.array(A.model.emission_cut, dtype=np.float64))
         new_A.model.set_emission_gaps(np.array(A.model.emission_gaps, dtype=np.float64))
     new_A.output = OutputParameters(A.output.start, A.output.stop, A.output.step)
-    new_A.output.set_altitudes()
     return new_A
 
 
@@ -469,14 +468,7 @@ def update_parameters(
 
     # A.model.from_params(A.solver, A.met, A.source, A.grains, A.physical)
 
-    if start is not None:
-        A.output.start = np.float64(start)
-    if stop is not None:
-        A.output.stop = np.float64(stop)
-    if step is not None:
-        A.output.step = np.float64(step)
-
-    A.output.set_altitudes()
+    A.output.set(start, stop, step)
 
     return A
 
@@ -495,14 +487,17 @@ def save_parameters(params, file="parameters.toml"):
         "emission": _emission_dict(params.emission),
         "solver": _solver_dict(params.solver),
         "physical": _physical_dict(params.physical),
-        "output": _output_dict(params.output),
     }
+    if params.output.Nz > 0:
+        pdict["output"] = _output_dict(params.output)
     
     with open(file, "w") as f:
         toml.dump(pdict,f)
 
 
-def load_parameters(file):
+def read_parameter_file(file) -> dict:
+    """The sections of a parameter file, as a dictionary; warns about those,
+    and their keys, that are not read."""
     if not os.path.exists(file):
         raise IOError("AshDisperse parameters file {} not found".format(file))
 
@@ -513,6 +508,17 @@ def load_parameters(file):
         raise RuntimeError(f'Unable to read file {file}')
 
     _check_keys(paramset, file)
+    return paramset
+
+
+def load_parameters(file):
+    """Parameters from a parameter file (TOML).  Its [met], [run] and
+    [[ensemble]] sections are not used: see run."""
+    return parameters_from_file(read_parameter_file(file), file)
+
+
+def parameters_from_file(paramset: dict, file) -> Parameters:
+    """Parameters from the sections of a file (read_parameter_file)."""
     params = parameters_from_dict(paramset)
     _warn_utmcode(params.source, file)
 
@@ -549,10 +555,13 @@ _FILE_KEYS = {
     "physical": {"Kappa_h", "Kappa_v", "Kappa_v_z", "g", "mu", "Kappa_v_model", "blh", "u_star",
                  "heat_flux", "mixing_length"},
     "output": {"start", "stop", "step"},
+    # used by run, and by the Fortran code
+    "met": {"source", "file", "datetime", "latitude", "longitude", "surface_file"},
+    "run": {"threads", "output", "physical_output", "levels", "met_profile_output", "xScale", "yScale",
+            "raster_output", "raster_resolution", "raster_extent", "gpu", "min_load", "load_error",
+            "contour_tol", "contour_tol_rel", "max_N_log2", "max_memory_GB"},
+    "ensemble": {"MER", "duration", "proportion", "lower", "upper", "profile", "Suzuki_k"},
 }
-# Read by the Fortran code only: the met data and the run ([met], [run]) and
-# ensembles ([[ensemble]]).
-_FORTRAN_SECTIONS = {"met", "run", "ensemble"}
 # Options that have been removed: ignored without a warning, so that older
 # files still read.
 _REMOVED_KEYS = {"solver": {"plateau_factor", "upper_map", "emission_breakpoints", "met_elements",
@@ -581,19 +590,22 @@ def _warn_utmcode(source: SourceParameters, file) -> None:
 def _check_keys(paramset: dict, file) -> None:
     """Warn about the sections and keys of a parameter file that neither this
     package nor the Fortran code reads: a misspelt key would otherwise take
-    its default without a word.  The Fortran code's own sections, and
-    removed options, are ignored silently."""
+    its default without a word.  Removed options are ignored silently."""
+    sections = []                 # (name, its key in _FILE_KEYS, entries)
     for section, d in paramset.items():
-        if section in _FORTRAN_SECTIONS:
-            continue
+        if section == "ensemble" and isinstance(d, list):
+            sections += [(f"ensemble[{q}]", section, t) for q, t in enumerate(d, start=1)]
+        else:
+            sections.append((section, section, d))
+    for label, section, d in sections:
         if section not in _FILE_KEYS or not isinstance(d, dict):
-            warn(f"{file}: [{section}] is not a section of an AshDisperse parameter "
+            warn(f"{file}: [{label}] is not a section of an AshDisperse parameter "
                  "file and is ignored")
             continue
         known = _FILE_KEYS[section] | _REMOVED_KEYS.get(section, set())
         unknown = [k for k in d if k not in known]
         if unknown:
-            warn(f"{file}: [{section}] {', '.join(unknown)}: not "
+            warn(f"{file}: [{label}] {', '.join(unknown)}: not "
                  f"{'a parameter' if len(unknown) == 1 else 'parameters'} of AshDisperse, "
                  "ignored (see the parameter table in the docs)")
     if "upper_map_factor" in paramset.get("solver", {}):
@@ -636,8 +648,9 @@ def parameters_from_dict(paramset: dict) -> Parameters:
     and then take the defaults of the parameter classes, which are those of
     the Fortran code: radius 10 km, PlumeHeight 10 km, MER 1e6 kg/s,
     duration 18000 s, utmcode 0, profile 0 (Suzuki), Kappa_h 100 m^2/s,
-    Kappa_v 10 m^2/s, g 9.81 m/s^2, mu 1.85e-5 Pa s, output 0 to 40 km every
-    1 km, and the SolverParameters defaults."""
+    Kappa_v 10 m^2/s, g 9.81 m/s^2, mu 1.85e-5 Pa s, no output heights (a
+    section with some of start, stop and step: 0, 40 km and 1 km for the
+    others), and the SolverParameters defaults."""
 
     params = Parameters()
 
@@ -680,7 +693,6 @@ def parameters_from_dict(paramset: dict) -> Parameters:
 
     params.output = OutputParameters(**_given(paramset.get("output", {}),
                                               {"start": float, "stop": float, "step": float}))
-    params.output.set_altitudes()
 
     return params
 

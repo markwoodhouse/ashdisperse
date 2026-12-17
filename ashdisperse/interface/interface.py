@@ -86,7 +86,10 @@ def print_emission_parameters(emission_params):
 
 def print_output_parameters(output_params):
     print_title("Output parameters for AshDisperse")
-    print_text("  Altitudes = {} m ".format(output_params.altitudes))
+    if output_params.Nz == 0:
+        print_text("  Altitudes: none (the ground only)")
+    else:
+        print_text("  Altitudes = {} m ".format(output_params.altitudes))
     print_text("********************")
 
 
@@ -347,17 +350,15 @@ def set_output_parameters(params_set, printout=False):
         raise ValueError(
             "input to set_output_parameters must be a 'Parameters' instance"
         )
-    params_set.output.start = query_change_value(
-        "  Lower altitude", default=params_set.output.start, answer_type=float
+    o = params_set.output
+    if o is None or o.Nz == 0:      # (up to a tenth above the plume top)
+        top = 1.1 * params_set.source.PlumeHeight
+        o = OutputParameters(start=0, stop=top, step=top / 10)
+    params_set.output = OutputParameters(
+        start=query_change_value("  Lower altitude", default=o.start, answer_type=float),
+        stop=query_change_value("  Upper altitude", default=o.stop, answer_type=float),
+        step=query_change_value("  Altitude step", default=o.step, answer_type=float),
     )
-    params_set.output.stop = query_change_value(
-        "  Upper altitude", default=params_set.output.stop, answer_type=float
-    )
-    params_set.output.step = query_change_value(
-        "  Altitude step", default=params_set.output.step, answer_type=float
-    )
-
-    params_set.output.set_altitudes()
 
     if printout:
         print_output_parameters(params_set.output)
@@ -406,17 +407,9 @@ def set_parameters():
         params_set = set_physical_parameters(params_set)
 
     print_title("Set output parameters")
-    params_set.output = OutputParameters(
-        start=0,
-        stop=1.1 * params_set.source.PlumeHeight,
-        step=1.1 * params_set.source.PlumeHeight / 10,
-    )
-    print_output_parameters(params_set.output)
-    output_change = query_yes_no("Change output parameters?", default="no")
-    if output_change:
+    params_set.output = OutputParameters()
+    if query_yes_no("Keep concentrations at heights above the ground?", default="no"):
         params_set = set_output_parameters(params_set)
-    else:
-        params_set.output.set_altitudes()
 
     return params_set
 

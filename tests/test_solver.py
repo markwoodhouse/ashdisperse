@@ -1316,7 +1316,7 @@ _FILE_DEFAULTS = dict(
                 met_partition="auto"),
     physical=dict(Kappa_h=100.0, Kappa_v=10.0, g=9.81, mu=1.85e-5, Kappa_v_model="none", blh=0.0,
                   u_star=0.0, heat_flux=0.0, mixing_length=150.0),
-    output=dict(start=0.0, stop=40e3, step=1e3),
+    output=dict(Nz=0),
 )
 
 
@@ -1438,6 +1438,71 @@ def test_output_heights():
     o.stop = 2000.0
     with pytest.raises(ValueError, match="step must be > 0"):
         o.validate()
+
+
+def test_no_output_heights(tmp_path):
+    from ashdisperse.params import OutputParameters, load_parameters, save_parameters
+    # none by default; with some of start, stop and step the others have
+    # their defaults (0, 40 km, 1 km)
+    o = OutputParameters()
+    assert o.Nz == 0 and o.altitudes.size == 0 and o.validate()
+    assert list(OutputParameters(stop=2000.0).altitudes) == [0.0, 1000.0, 2000.0]
+    p = _params()
+    f = str(tmp_path / "p.toml")
+    p.output = OutputParameters()
+    for q in (ad.copy_parameters(p), ad.update_parameters(ad.copy_parameters(p), MER=2e6)):
+        assert q.output.Nz == 0
+    save_parameters(p, f)
+    assert "[output]" not in open(f).read() and load_parameters(f).output.Nz == 0
+    ad.update_parameters(p, stop=3000.0)
+    assert list(p.output.altitudes) == [0.0, 1000.0, 2000.0, 3000.0]
+    ad.update_parameters(p, step=1500.0)
+    assert list(p.output.altitudes) == [0.0, 1500.0, 3000.0]
+    save_parameters(p, str(tmp_path / "q.toml"))
+    assert list(load_parameters(str(tmp_path / "q.toml")).output.altitudes) == [0.0, 1500.0, 3000.0]
+
+
+@pytest.mark.parametrize("banded", [True, False])
+def test_solve_and_refine_without_output_heights(met, banded, tmp_path):
+    import warnings
+    from ashdisperse.params import OutputParameters
+    warnings.filterwarnings("ignore", category=ad.GrainResolutionWarning)
+    p = _params(Nx_log2=4, Ny_log2=4, banded=banded)
+    fine = _params(Nx_log2=5, Ny_log2=5, banded=banded)
+    a = ad.solve(p, met)
+    full = ad.solve(fine, met)
+    g, gfine = ad.copy_parameters(p), ad.copy_parameters(fine)
+    g.output = OutputParameters()
+    gfine.output = OutputParameters()
+    b = ad.solve(g, met)
+    # the same at the ground, and nothing else kept
+    assert np.array_equal(a.C0_FT, b.C0_FT) and np.array_equal(a.unconverged, b.unconverged)
+    assert b.Cz_FT.shape == (*b.C0_FT.shape[:2], 0, b.grain_classes) and b.altitudes.size == 0 and b.Cz.size == 0
+    f = str(tmp_path / "g.nc")
+    b.to_netcdf(f)
+    c = ad.load_result(f)
+    assert np.array_equal(c.C0_FT, b.C0_FT) and c.Cz_FT.shape == b.Cz_FT.shape and c.params.output.Nz == 0
+    import xarray as xr
+    with xr.open_dataset(f) as ds:
+        assert "z" not in ds.variables and "Cz_FT_r" not in ds.variables
+    assert c.change_MER(2e6).resample(5, 5).Cz_FT.shape[2] == 0
+    for call in (lambda: c.field("conc", z=0.0), c.plot_heights):
+        with pytest.raises(ValueError, match="no output heights"):
+            call()
+    # refine: heights are dropped, taken from the previous result, or solved for
+    r = ad.refine(gfine, met, a)
+    assert r.Cz_FT.shape[2] == 0 and np.array_equal(r.C0_FT, full.C0_FT)
+    some = ad.copy_parameters(fine)
+    z = a.altitudes
+    ad.update_parameters(some, start=z[2], stop=z[2])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ad.AshDisperseWarning)
+        warnings.simplefilter("ignore", ad.GrainResolutionWarning)
+        r = ad.refine(some, met, a)
+    assert np.array_equal(r.Cz_FT[:, :, 0], full.Cz_FT[:, :, 2])
+    with pytest.warns(ad.AshDisperseWarning, match="has not all the output heights"):
+        r = ad.refine(fine, met, b)
+    assert np.array_equal(r.C0_FT, full.C0_FT) and np.array_equal(r.Cz_FT, full.Cz_FT)
 
 
 def test_utmcode_of_another_zone_warns(tmp_path):

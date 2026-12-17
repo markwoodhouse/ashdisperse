@@ -141,7 +141,8 @@ class AshDisperseResult:
 
     @property
     def altitudes(self) -> NDArray[np.float64]:
-        """The output heights (m) of Cz and the quantity "conc"."""
+        """The output heights (m) of Cz and the quantity "conc"; empty if the
+        parameters have none ([output])."""
         return np.asarray(self.params.output.altitudes)
 
     @cached_property
@@ -593,8 +594,11 @@ class AshDisperseResult:
 
         # the heights of the file's own fields: in older files they can go
         # past stop, and are the ground for any start = stop
-        p.output = OutputParameters(start=float(da.z.values[0]), stop=float(da.z.values[-1]),
-                                    step=da.step)
+        if "z" in da.coords:
+            p.output = OutputParameters(start=float(da.z.values[0]), stop=float(da.z.values[-1]),
+                                        step=da.step)
+        else:
+            p.output = OutputParameters()
 
         p.model = ModelParameters()
         if isinstance(da.SettlingScale, np.float64):
@@ -635,7 +639,10 @@ class AshDisperseResult:
                                       .reshape(p.grains.bins, -1, 2))
 
         C0_FT = da.C0_FT_r.values + 1j*da.C0_FT_i.values
-        Cz_FT = da.Cz_FT_r.values + 1j*da.Cz_FT_i.values
+        if "z" in da.coords:
+            Cz_FT = da.Cz_FT_r.values + 1j*da.Cz_FT_i.values
+        else:
+            Cz_FT = np.zeros((*C0_FT.shape[:2], 0, C0_FT.shape[2]), dtype=np.complex128)
         unconverged = None
         if "unconverged" in da:
             unconverged = da.unconverged.values.astype(np.bool_)
@@ -694,6 +701,7 @@ class AshDisperseResult:
         - ``C0_FT_i``: Imag part of ``C0_FT`` with dims ``("ky", "kx", "grains")``  
         - ``Cz_FT_r``: Real part of ``Cz_FT`` with dims ``("ky", "kx", "z", "grains")``  
         - ``Cz_FT_i``: Imag part of ``Cz_FT`` with dims ``("ky", "kx", "z", "grains")``
+          (no ``Cz_FT_*`` or ``z`` without output heights)
         - ``unconverged``: 1 where the vertical solve of a mode did not converge,
           with dims ``("ky", "kx", "grains")`` (omitted if not known)
 
@@ -727,12 +735,15 @@ class AshDisperseResult:
         >>> result.to_netcdf("outputs/run_uncompressed.nc", compress=False)
         """
         Nx = self.params.solver.Nx
+        Nz = self.params.output.Nz
         da = xa.Dataset(
             data_vars=dict(
                 C0_FT_r=(["ky", "kx", "grains"], np.real(self.C0_FT)),
                 C0_FT_i=(["ky", "kx", "grains"], np.imag(self.C0_FT)),
-                Cz_FT_r=(["ky", "kx", "z", "grains"], np.real(self.Cz_FT)),
-                Cz_FT_i=(["ky", "kx", "z", "grains"], np.imag(self.Cz_FT)),
+                **({} if Nz == 0 else dict(
+                    Cz_FT_r=(["ky", "kx", "z", "grains"], np.real(self.Cz_FT)),
+                    Cz_FT_i=(["ky", "kx", "z", "grains"], np.imag(self.Cz_FT)),
+                )),
                 **({} if self.unconverged is None else dict(
                     unconverged=(["ky", "kx", "grains"], self.unconverged.astype(np.int8)),
                 )),
@@ -741,7 +752,7 @@ class AshDisperseResult:
                 grains=np.arange(self.params.grains.bins),
                 kx=grid_freq(Nx)[1][:Nx // 2 + 1],
                 ky=grid_freq(self.params.solver.Ny)[1],
-                z=self.params.output.altitudes,
+                **({} if Nz == 0 else dict(z=self.params.output.altitudes)),
             ),
             attrs=dict(
                 description="AshDisperse results",
@@ -813,11 +824,13 @@ class AshDisperseResult:
                     emission_cut=list(self.params.model.emission_cut))),
                 **({} if self.params.model.emission_gaps.size == 0 else dict(
                     emission_gaps=list(self.params.model.emission_gaps.ravel()))),
-                start=self.params.output.start,
-                stop=self.params.output.stop,
-                step=self.params.output.step,
-                altitudes=self.params.output.altitudes,
-                Nz=self.params.output.Nz,
+                **({} if Nz == 0 else dict(
+                    start=self.params.output.start,
+                    stop=self.params.output.stop,
+                    step=self.params.output.step,
+                    altitudes=self.params.output.altitudes,
+                )),
+                Nz=Nz,
             ),
         )
 

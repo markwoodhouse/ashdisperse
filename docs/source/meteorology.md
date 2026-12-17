@@ -93,8 +93,8 @@ Levels with missing values are left out.
 - `MetData()` with no data is the standard atmosphere. Give it a wind before
   solving, with `met.set_zuv_data(z, u, v)` (arrays, in m and m/s).
 - `ad.save_met(met, file)` and `ad.load_met(file)` store a profile.
-- The Fortran code also reads a text profile (`[met] source = "profile"`).
-  It has columns `altitude u v`, or `altitude u v temperature pressure
+- `ashdisperse.met.read_profile(file)` reads a text profile, as `ad.run` and
+  the Fortran code do with `[met] source = "profile"`. It has columns `altitude u v`, or `altitude u v temperature pressure
   density`, in SI units with the altitude increasing.
 
 `ad.wind_plot(met, z=heights)` draws the wind hodograph.
@@ -126,7 +126,7 @@ for k in df.index:
   only, set `months`.
 - `repo.sample(100, seed=1)` gives the same times without their profiles: the
   `file` and `time` of each. This is enough for `ad.set_met`, or for the
-  `[met]` section of a parameter file for the Fortran code.
+  `[met]` section of a parameter file.
 - `repo.times()` lists all the times. It opens every file once, which can take
   some minutes for a long record on a network drive.
 - `retrieve(..., processes=4)` reads the files in four processes.

@@ -2,11 +2,12 @@
 # in the ERA5 winds of examples/data/hekla_era5_202405.nc (1-7 May 2024, every
 # 6 hours).  The same file runs in both codes, from this directory:
 #
-#   python single_case.py                    # Python (reads [source] ... [output])
-#   ashdisperse hekla.toml                    # Fortran (also reads [met] and [run])
+#   python -c "import ashdisperse as ad; ad.run('hekla.toml')"     # Python
+#   ashdisperse hekla.toml                                         # Fortran
 #
-# [source] ... [output] are the parameters of either code; [met] and [run] are
-# read by the Fortran code only (Python takes the met data from set_met).
+# [source] ... [output] are the parameters, [met] the met data and [run] what
+# to do and write.  single_case.py reads only the parameters, and gives the
+# rest in Python.
 
 [source]
 name = "Hekla"
@@ -45,17 +46,17 @@ Kappa_v = 10.0            # vertical diffusivity (m^2/s)
 g = 9.81
 mu = 1.85e-5              # air viscosity (Pa s)
 
-[output]                  # output heights (m)
+[output]                  # heights (m) to keep concentrations at; without this, only the ground
 start = 0.0
 stop = 10000.0
 step = 2000.0
 
-[met]                     # Fortran only
+[met]
 source = "netcdf"
 file = "data/hekla_era5_202405.nc"
 datetime = "2024-05-03 12:00"
 
-[run]                     # Fortran only
-output = "out/hekla_fortran.nc"            # the result: ashdisperse.load_result reads it
-raster_output = "out/hekla_fortran_load.nc"   # total load on a 1 km grid: ashdisperse.load_raster
+[run]
+output = "out/hekla_run.nc"                # the result: ashdisperse.load_result reads it
+raster_output = "out/hekla_run_load.nc"    # total load on a 1 km grid: ashdisperse.load_raster
 raster_resolution = 1000.0

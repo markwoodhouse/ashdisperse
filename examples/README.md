@@ -10,8 +10,8 @@ directory. Outputs go to `out/`.
 |---|---|---|
 | `single_case.py` | Python | one run: parameters from `hekla.toml`, met from the file, `resolve_load`, maps, GeoTIFF, result and raster files, loads at places |
 | `ensemble.py` | Python | an ensemble over met times and diffusivities, combined into exceedance probabilities (`raster`, `exceedance`) |
-| `hekla.toml` | both | the parameters; the Fortran code also reads its `[met]` and `[run]` sections: `ashdisperse hekla.toml` |
-| `hekla_source_ensemble.toml` | Fortran | six source scenarios (emission profile × eruption rate) solved together (`[[ensemble]]`), one raster with every member over the area of interest, a box around Iceland (`interest_extent`) |
+| `hekla.toml` | both | the parameters, met data and outputs of one run: `ad.run("hekla.toml")` in Python, `ashdisperse hekla.toml` in Fortran |
+| `hekla_source_ensemble.toml` | both | six source scenarios (emission profile × eruption rate) (`[[ensemble]]`; the Fortran code solves them together), one raster with every member over the area of interest, a box around Iceland (`interest_extent`) |
 | `fortran_ensemble.sh` | Fortran + Python | an ensemble over met times run member by member (as array jobs on a cluster), combined in Python (`combine_rasters`, `exceedance`) |
 
 ## Python
@@ -39,7 +39,7 @@ The Fortran results open in Python:
 
 ```python
 import ashdisperse as ad
-result = ad.load_result("out/hekla_fortran.nc")      # maps, GeoTIFF, values_at ...
+result = ad.load_result("out/hekla_run.nc")      # maps, GeoTIFF, values_at ...
 ras = ad.load_raster("out/source_ensemble_load.nc")  # ash_load(member, y, x)
 P = ad.exceedance(ras, [0.1, 1.0, 10.0])
 ```

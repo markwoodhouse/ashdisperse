@@ -18,6 +18,13 @@ A banded solver of the vertical equations, the Fortran code's, makes solves
 found again.
 
 ### Added
+- `ad.run("hekla.toml")` does a whole run from one parameter file, as the
+  Fortran code does: it takes the met data from its `[met]` section, solves
+  (or resolves the contour `min_load`), and writes the files that `[run]`
+  names. `[[ensemble]]` members are solved one by one. Misspelt keys of these
+  sections are now reported, as those of the others are.
+- `met.read_profile` reads a met profile from a text file, in the Fortran
+  code's format.
 - **The banded solver** (`[solver] banded`, default true;
   `ashdisperse.core.banded`). It solves the same equations on the same
   elements as the collocation solver, by the ultraspherical method of Olver
@@ -68,6 +75,14 @@ found again.
   the least time.
 
 ### Changed
+- **Output heights are optional, and there are none by default.** A parameter
+  file without an `[output]` section, and `OutputParameters()`, used to keep
+  concentrations at 41 heights up to 40 km; now only the ground is kept. Its
+  values are the same, with much smaller results: 9 MB instead of 133 MB for
+  a run with 33 heights. Give `[output]` to keep heights, for `plot_heights`,
+  `plot_isosurface` and `field("conc", z)`. `refine` takes the heights it
+  needs from the previous result, and solves every mode again if it has not
+  all of them. `ad.set_parameters` asks whether to keep any. The Fortran code has the same change.
 - **Sessions start quickly.** In a new process with the code already
   compiled, importing the package and solving the Hekla example takes 3.5 s
   instead of 81 s, and nothing is compiled. The first time of all takes 80 s

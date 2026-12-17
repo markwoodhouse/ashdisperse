@@ -13,7 +13,7 @@ A run is described by a TOML file. Its sections are:
 - `[emission]` to set the emission profile with height
 - `[solver]` settings for the numerical method
 - `[physical]` values of physical parameters, including diffusivities
-- `[output]` selecting output levels.
+- `[output]` the heights at which to keep concentrations (optional: the ground is always kept).
 
 See {doc}`parameters` for every key.
 
@@ -91,14 +91,23 @@ The whole script:
 :language: python
 ```
 
-## The same run in Fortran
+## The run from one file
 
-The Fortran code reads the same file. Its `[met]` and `[run]` sections give
-the met data and the outputs:
+`hekla.toml` also has `[met]` and `[run]` sections, which give the met data
+and the output files. With them, one call does the whole run:
+
+```python
+result = ad.run("hekla.toml")
+```
+
+This solves once, on the grid of the file. To resolve a contour instead, set
+`min_load` in `[run]`. See {doc}`parameters`.
+
+The Fortran code runs the same file:
 
 ```console
 $ ashdisperse hekla.toml --min-load 0.1
 ```
 
-It chooses the same grids. Its raster of the total load matches Python's
+It chooses the same grids as `resolve_load`. Its raster of the total load matches Python's
 to 2e-15 of the peak (see {doc}`fortran`).

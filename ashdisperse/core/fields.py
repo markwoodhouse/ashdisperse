@@ -70,6 +70,10 @@ def grains(result: AshDisperseResult, grain: int | Sequence[int] | None) -> list
     return sel
 
 
+NO_HEIGHTS = ("the result has no output heights, only the ground: give start, stop and step, in "
+              "the [output] section or to update_parameters, and solve again")
+
+
 def z_index(result: AshDisperseResult, q: Quantity, z: float | None) -> int | None:
     """Index of the output height z (m) for the quantity "conc"."""
     if q.spectral != "Cz":
@@ -77,6 +81,8 @@ def z_index(result: AshDisperseResult, q: Quantity, z: float | None) -> int | No
             raise ValueError(f"{q.name} is a ground-level quantity; z applies to 'conc' only")
         return None
     alt = np.asarray(result.params.output.altitudes)
+    if alt.size == 0:
+        raise ValueError(NO_HEIGHTS)
     if z is None:
         raise ValueError(f"'conc' needs z, one of the output heights (m): {alt.tolist()}")
     k = int(np.argmin(np.abs(alt - z)))

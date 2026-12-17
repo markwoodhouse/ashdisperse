@@ -12,8 +12,10 @@ Only these keys are required:
 
 Lists have one entry per grain class. Units are SI: m, s, kg.
 
-The Fortran code also reads `[met]`, `[run]` and `[[ensemble]]` sections.
-Python ignores them; see {doc}`fortran`. `ad.load_parameters` warns about any other section or key that it doesn't read, such as a misspelt key, which would otherwise take its default.
+A file can also have `[met]`, `[run]` and `[[ensemble]]` sections, for the met
+data, the outputs and several source scenarios. `ad.run` and the Fortran code
+use them ([below](#met-and-run-a-whole-run-in-one-file)). `ad.load_parameters`
+does not, but it warns about any other section or key that it doesn't read, such as a misspelt key, which would otherwise take its default.
 
 ## `[source]`: the eruption source parameters
 
@@ -130,7 +132,59 @@ See {doc}`method` for what these do.
 
 | key | default | meaning |
 |---|---|---|
-| `start`, `stop`, `step` | 0, 40000, 1000 | heights (m) at which concentrations are kept: `start`, `start` + `step`, ... and then `stop`, whether or not it is a whole number of steps away. `stop` = `start` keeps that height alone |
+| `start`, `stop`, `step` | none | heights (m) at which concentrations are kept: `start`, `start` + `step`, ... and then `stop`, whether or not it is a whole number of steps away. `stop` = `start` keeps that height alone |
+
+This section is optional. Without it, only the ground is kept: the ash load,
+the settling flux and the ground concentration. They are the same either way.
+Heights are needed only for `plot_heights`, `plot_isosurface` and
+`field("conc", z=...)`, and they take most of the memory and of the result's
+file. For a run with 33 heights, leaving them out cut the file from 133 MB to
+9 MB. If only some of the three keys are given, the others are 0, 40000 and
+1000.
+
+(met-and-run-a-whole-run-in-one-file)=
+## `[met]` and `[run]`: a whole run in one file
+
+```python
+result = ad.run("hekla.toml")
+```
+
+`ad.run` does what the Fortran code does with the same file. It reads the met
+data named in `[met]`, solves, writes the files named in `[run]` and returns
+the result. Files named in the parameter file are relative to the current
+directory.
+
+| `[met]` key | meaning |
+|---|---|
+| `source` | `"netcdf"`: an ERA5 or GFS file; `"profile"`: a text profile (see {doc}`meteorology`). In Python also the downloads `"ecmwf"`, `"gfs"` and `"gfs-archive"` |
+| `file` | the met file (for a download, where it is written) |
+| `datetime` | `"YYYY-MM-DD HH:MM"` (UTC) |
+| `latitude`, `longitude` | where the profile is taken (default: the vent) |
+| `surface_file` | an ERA5 single-level file that gives `blh`, `u_star` and `heat_flux` for `Kappa_v_model`, unless `[physical]` does |
+
+| `[run]` key | default | meaning |
+|---|---|---|
+| `output` | | the result (`ad.load_result` reads it) |
+| `raster_output` | | the total load on one grid (`ad.load_raster` reads it) |
+| `raster_resolution` | 1000 | its spacing (m) |
+| `raster_extent` | the area of interest, else the box of the `min_load` contour | `[xmin, xmax, ymin, ymax]`, m from the vent |
+| `min_load` | | resolve this contour (kg/m²) of the total load with `resolve_load`, instead of solving once |
+| `load_error`, `contour_tol`, `contour_tol_rel`, `max_N_log2`, `max_memory_GB` | as `resolve_load`'s | its other settings |
+| `threads` | all | the number of threads |
+
+Each `[[ensemble]]` table is one member: the parameters above with any of
+`MER`, `duration`, `proportion`, `lower`, `upper`, `profile` and `Suzuki_k`
+replaced. `ad.run` then returns a list of results. The output files are
+`name_m001.nc`, `name_m002.nc` and so on, and the raster holds every member.
+
+The Fortran code differs in three ways:
+
+- it writes a result (`ashdisperse_result.nc`) even without `output`;
+- it solves the members together, sharing the vertical factorisations
+  ({doc}`ensembles`);
+- it has some `[run]` keys of its own: `physical_output`, `levels`,
+  `met_profile_output` and `gpu`, which `ad.run` ignores with a warning, and
+  `xScale` and `yScale`, which it refuses.
 
 ## In Python
 

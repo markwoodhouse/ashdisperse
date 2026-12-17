@@ -47,6 +47,7 @@ from ashdisperse.raster import (combine_rasters, exceedance,
                                 load_at_probability, load_raster, raster,
                                 raster_axes, raster_box, raster_load,
                                 write_raster)
+from ashdisperse.runfile import run
 from ashdisperse.version import __version__
 from ashdisperse.warn import AshDisperseWarning
 

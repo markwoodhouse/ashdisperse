@@ -11,17 +11,35 @@ output_spec["altitudes"] = float64[::1]  # Output altitudes
 output_spec["Nz"] = int64  # number of output altitudes
 
 
+#: of start, stop and step where only some of them are given
+OUTPUT_DEFAULTS = {"start": 0.0, "stop": 40e3, "step": 1e3}
+
+
 @record(output_spec)
 class OutputParameters:
-    def __init__(self, start=0, stop=40e3, step=1e3):
+    """The heights (m) at which concentrations are kept, besides the ground:
+    start, start + step, ... and stop (set_altitudes).  None by default:
+    start, stop and step are then NaN.  With any of them given the others
+    default to 0, 40 km and 1 km."""
+    def __init__(self, start=None, stop=None, step=None):
+        self.set(start, stop, step)
 
-        self.start = np.float64(start)
-        self.stop = np.float64(stop)
-        self.step = np.float64(step)
-
+    def set(self, start=None, stop=None, step=None):
+        """Change start, stop or step; those not given (None) keep their
+        values, or take the defaults if there were no heights."""
+        new = {"start": start, "stop": stop, "step": step}
+        new = {k: float(v) for k, v in new.items() if v is not None}
+        old = OUTPUT_DEFAULTS
+        if hasattr(self, "start") and not np.isnan(self.start):
+            old = {"start": self.start, "stop": self.stop, "step": self.step}
+        none = old is OUTPUT_DEFAULTS and all(np.isnan(v) for v in new.values())
+        for k in old:
+            setattr(self, k, np.float64(np.nan if none else new.get(k, old[k])))
         self.set_altitudes()
 
     def validate(self):
+        if np.isnan(self.start):
+            return 1             # no heights
         if self.start<0:
             raise ValueError("In OutputParameters, start must be positive")
         if self.stop<self.start:
@@ -36,8 +54,11 @@ class OutputParameters:
     def set_altitudes(self):
         """The heights start, start + step, ... below stop, and then stop
         itself, whether or not it is a whole number of steps from start;
-        start = stop is that one height (as the Fortran set_altitudes)."""
-        if self.stop == self.start:
+        start = stop is that one height, and start = NaN no heights (as the
+        Fortran set_altitudes)."""
+        if np.isnan(self.start):
+            self.altitudes = np.zeros(0, dtype=np.float64)
+        elif self.stop == self.start:
             self.altitudes = np.asarray([self.start], dtype=np.float64)
         else:
             if not self.step > 0:
@@ -49,7 +70,7 @@ class OutputParameters:
 
     def describe(self):
         print("Output parameters for AshDisperse")
-        print("  Altitudes (m): ")
+        print("  Altitudes (m): " if self.Nz > 0 else "  Altitudes: none")
         for z in self.altitudes:
             print("    ", z)
         print("********************")
@@ -59,6 +80,8 @@ class OutputParameters:
 OutputParameters_type = OutputParameters._numba_type_
 
 def _output_dict(p):
+        if p.Nz == 0:
+            return {}
         return {
             "start": float(p.start),
             "stop": float(p.stop),

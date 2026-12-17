@@ -7,6 +7,9 @@
 #
 #   ashdisperse hekla_source_ensemble.toml   # writes out/source_ensemble_m00[1-6].nc
 #                                            # and out/source_ensemble_load.nc
+#
+# ashdisperse.run("hekla_source_ensemble.toml") does the same in Python, but
+# solves each scenario by itself.
 
 [source]
 name = "Hekla"
@@ -47,11 +50,6 @@ Kappa_h = 100.0           # horizontal diffusivity (m^2/s)
 Kappa_v = 10.0            # vertical diffusivity (m^2/s)
 g = 9.81
 mu = 1.85e-5              # air viscosity (Pa s)
-
-[output]                  # output heights (m)
-start = 0.0
-stop = 10000.0
-step = 2000.0
 
 [met]
 source = "netcdf"

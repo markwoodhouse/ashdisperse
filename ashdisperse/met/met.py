@@ -489,6 +489,29 @@ def read_wyoming_radiosonde(fname: str) -> MetData:
                          met_data["density"])
 
 
+def read_profile(file) -> MetData:
+    """Met data from a text profile, as the Fortran code reads it
+    ([met] source = "profile"): columns of height (m), u and v (m/s) for a
+    wind in the standard atmosphere, or of these, temperature (K), pressure
+    (Pa) and density (kg/m^3).  # starts a comment; heights increase."""
+    with open(file) as f:
+        rows = [line.split("#")[0].replace(",", " ").split() for line in f]
+    rows = [r for r in rows if r]
+    n = len(rows[0]) if rows else 0
+    if n not in (3, 6) or any(len(r) != n for r in rows):
+        raise ValueError(f"met profile file {file}: need 3 or 6 columns on every line")
+    if len(rows) < 2:
+        raise ValueError(f"met profile file {file} needs at least two levels")
+    cols = np.array(rows, dtype=np.float64).T
+    if not (np.diff(cols[0]) > 0).all():
+        raise ValueError(f"met profile file {file}: altitudes must be strictly increasing")
+    if n == 6:
+        return _set_profiles(MetData(), "profile", *cols)
+    met = MetData()
+    met.set_zuv_data(*(c.copy() for c in cols))
+    return met
+
+
 def MetProfile_to_Met(met: MetData, profile: MetProfile, source: str = "netCDF") -> MetData:
     """Set met's profiles from a MetProfile (a NetcdfMet extraction),
     labelled source.  Returns met."""
