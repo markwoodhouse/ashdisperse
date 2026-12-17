@@ -21,7 +21,6 @@ import matplotlib
 
 matplotlib.use("Agg")
 
-import matplotlib.pyplot as plt    # noqa: E402
 import numpy as np                 # noqa: E402
 import xarray as xr                # noqa: E402
 
@@ -66,18 +65,8 @@ ad.write_raster(str(OUT / "ensemble_load.nc"), ras)
 P = ad.exceedance(ras, LEVELS)
 P.to_netcdf(OUT / "ensemble_exceedance.nc")
 
-fig, axes = plt.subplots(1, len(LEVELS), figsize=(4.2 * len(LEVELS), 4.5), sharey=True,
-                         layout="constrained")
-for ax, level in zip(axes, LEVELS):
-    pl = P.sel(level=level)
-    cs = ax.contourf(P.x / 1e3, P.y / 1e3, pl, levels=np.linspace(0.05, 1.0, 20), cmap="magma_r",
-                     extend="neither")
-    ax.plot(0, 0, "k^")
-    ax.set_title(f"P(load >= {level:g} kg/m$^2$)")
-    ax.set_xlabel("km east of the vent")
-    ax.set_aspect("equal")
-axes[0].set_ylabel("km north of the vent")
-fig.colorbar(cs, ax=axes, label="probability", shrink=0.8)
-fig.suptitle(f"Hekla, {len(results)} members")
-fig.savefig(OUT / "ensemble_exceedance.png", dpi=150)
+# a map for each level, and the same for QGIS
+ad.plot_map(P, title=f"Hekla, {len(results)} members", ncols=len(LEVELS), show=False,
+            save=str(OUT / "ensemble_exceedance.png"))
+ad.write_geotiff(str(OUT / "ensemble_exceedance.tif"), P)
 print("wrote", OUT / "ensemble_load.nc", OUT / "ensemble_exceedance.nc", OUT / "ensemble_exceedance.png")

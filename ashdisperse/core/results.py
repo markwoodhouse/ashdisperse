@@ -11,7 +11,7 @@ them:
   classes: field(), values_at();
 - as maps and figures: plot(), plot_heights(), plot_isosurface(),
   plot_spectrum() (ashdisperse.core.plotting);
-- for GIS: contours(), to_geotiff(), webmap() (ashdisperse.core.gis).
+- for GIS: contours(), to_geopackage(), to_geotiff(), webmap() (ashdisperse.core.gis).
 
 Quantities are "ash_load" (kg/m²), "settling_flux" (kg/m²/s),
 "ground_conc" (kg/m³) and "conc" (kg/m³, at an output height z).
@@ -111,6 +111,9 @@ class AshDisperseResult:
                     f"unconverged mask has shape {unconverged.shape}, expected {C0_FT.shape}"
                 )
         self.unconverged = unconverged
+        #: the smallest total load (kg/m²) that the grids are known to resolve
+        #: the contour of: resolve_load's min_load; None if not known
+        self.resolved_load: float | None = None
 
     # ------------------------------------------------------------------
     # solve status and geometry
@@ -202,6 +205,12 @@ class AshDisperseResult:
     # ------------------------------------------------------------------
     # derived results
 
+    def _as_resolved(self, other: AshDisperseResult, scale: float = 1.0) -> AshDisperseResult:
+        """other, this result with its load scaled, resolved for the same contour."""
+        if self.resolved_load is not None:
+            other.resolved_load = self.resolved_load * scale
+        return other
+
     def change_MER(self, MER: float) -> AshDisperseResult:
         """A new result with mass eruption rate MER (kg/s, > 0); the
         fields scale with it."""
@@ -210,7 +219,8 @@ class AshDisperseResult:
         params = copy_parameters(self.params)
         params.source.MER = MER
         params.model.from_params(params, params.model.xScale, params.model.yScale)
-        return type(self)(params, self.C0_FT, self.Cz_FT, self.unconverged)
+        return self._as_resolved(type(self)(params, self.C0_FT, self.Cz_FT, self.unconverged),
+                                 MER / self.params.source.MER)
 
     def change_duration(self, duration: float) -> AshDisperseResult:
         """A new result with eruption duration (s, > 0); the ash load
@@ -219,7 +229,8 @@ class AshDisperseResult:
             raise ValueError(f"duration must be positive, received {duration}")
         params = copy_parameters(self.params)
         params.source.duration = duration
-        return type(self)(params, self.C0_FT, self.Cz_FT, self.unconverged)
+        return self._as_resolved(type(self)(params, self.C0_FT, self.Cz_FT, self.unconverged),
+                                 duration / self.params.source.duration)
 
     def change_grain_proportions(self, props: Sequence[float]) -> AshDisperseResult:
         """A new result with the given proportion (in [0, 1]) of the
@@ -266,7 +277,7 @@ class AshDisperseResult:
         params.solver.Nx_log2 = Nx_log2
         params.solver.Ny_log2 = Ny_log2
         unconverged = None if self.unconverged is None else pad(self.unconverged, flags=True)
-        return type(self)(params, pad(self.C0_FT), pad(self.Cz_FT), unconverged)
+        return self._as_resolved(type(self)(params, pad(self.C0_FT), pad(self.Cz_FT), unconverged))
 
     # ------------------------------------------------------------------
     # exact fields
@@ -293,7 +304,8 @@ class AshDisperseResult:
             classes, refined to at least 512 and coarsened to at most 2048
             points across the larger side of the extent
         extent : (xmin, ymin, xmax, ymax), m from the vent; default the box
-            where the field may reach threshold
+            where the field may reach threshold, within the area of interest
+            ([solver] interest_extent or interest_radius) if there is one
         threshold : value bounding the default extent; default 1e-4 of the
             peak
 
@@ -330,12 +342,16 @@ class AshDisperseResult:
         """Map of a quantity as filled contours: (fig, ax, cbar).
 
         Keywords: levels (contour levels; default 1-9 per decade from vmin
-        to vmax), vmin (default vmax/1000, or vmax/20 linear), vmax (default
-        the peak rounded up), logscale (True), cmap ("viridis"), alpha
-        (0.7), basemap (False; OpenTopoMap tiles, needs a network),
-        scalebar and north_arrow (default: with the basemap), resolution and
-        extent (as field), ax (draw into these axes), colorbar (True), title,
-        show (True: call plt.show), save (file name), dpi (200).
+        to vmax; or a dict of names, {"Disturbing": 1.4, ...}, for a legend
+        in place of the colour bar: cbar is then None), vmin (default
+        vmax/1000, or vmax/20 linear), vmax (default the peak rounded up),
+        logscale (True), cmap ("viridis_r"), alpha (1, or 0.7 over map
+        tiles), scalebar and north_arrow (default: with map tiles),
+        resolution and extent (as field), ax (draw into these axes),
+        colorbar (True), title, show (True: call plt.show), save (file
+        name), dpi (200); and, as for ashdisperse.plot_map, background
+        ("land"), land, overlays, places, bounds and axes ("km").
+        basemap=True is background="topo" (OpenTopoMap; needs a network).
         """
         return _plotting.plot_map(self, quantity, grain, z, **kwargs)
 
@@ -374,12 +390,22 @@ class AshDisperseResult:
     def to_geotiff(self, filename: str, quantity: str = "ash_load", grain: Grain = None,
                    z: float | None = None, resolution: float | None = None, extent=None,
                    threshold: float | None = None, nodata: float = np.nan, crs=None,
-                   compress: str = "LZW") -> str:
+                   compress: str = "LZW", levels=None, cmap=None) -> str:
         """Write a quantity to a GeoTIFF (north-up, in result.crs, or
         reprojected bilinearly to crs).  Values below threshold, if given,
-        are nodata.  Returns filename."""
+        are nodata.  With levels (a list, or a dict of names), their colours
+        in plot() are written to a .qml file of the same name, which QGIS
+        uses.  Returns filename."""
         return _gis.to_geotiff(self, filename, quantity, grain, z, resolution, extent, threshold,
-                               nodata, crs, compress)
+                               nodata, crs, compress, levels, cmap)
+
+    def to_geopackage(self, filename: str, levels=None, quantity: str = "ash_load", grain: Grain = None,
+                      z: float | None = None, resolution: float | None = None, extent=None, crs=None,
+                      cmap=None) -> str:
+        """Write filled contours, and the vent, to a GeoPackage that QGIS
+        opens in the colours of plot(levels=...).  levels: a list, or a dict
+        of names; default the decades below the peak.  Returns filename."""
+        return _gis.to_geopackage(self, filename, levels, quantity, grain, z, resolution, extent, crs, cmap)
 
     def webmap(self, filename: str | None = None, quantity: str = "ash_load", grain=None, **kwargs):
         """A folium web map of filled contours: grain None (the total), a
@@ -613,7 +639,10 @@ class AshDisperseResult:
         if "unconverged" in da:
             unconverged = da.unconverged.values.astype(np.bool_)
 
-        return cls(p, C0_FT, Cz_FT, unconverged)
+        result = cls(p, C0_FT, Cz_FT, unconverged)
+        if "resolved_load" in da.attrs:
+            result.resolved_load = float(da.resolved_load)
+        return result
 
     
     def to_netcdf(
@@ -716,6 +745,7 @@ class AshDisperseResult:
                 description="AshDisperse results",
                 version=__version__,
                 source_normalisation=SOURCE_NORMALISATION,
+                **({} if self.resolved_load is None else dict(resolved_load=float(self.resolved_load))),
                 solver=json.dumps(_solver_dict(self.params.solver)),
                 domX=self.params.solver.domX,
                 domY=self.params.solver.domY,

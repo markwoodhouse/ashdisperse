@@ -52,6 +52,7 @@ Solving
 .. autoclass:: ashdisperse.SolverConvergenceWarning
 .. autoclass:: ashdisperse.ResolutionLimitWarning
 .. autoclass:: ashdisperse.WrapAroundWarning
+.. autoclass:: ashdisperse.UnresolvedLevelWarning
 
 Area of interest
 ----------------
@@ -69,7 +70,7 @@ Results
 
 .. autoclass:: ashdisperse.AshDisperseResult
    :members: plot, plot_heights, plot_isosurface, plot_spectrum, values_at, field, contours,
-             to_geotiff, to_netcdf, from_netcdf, change_MER, change_duration,
+             to_geotiff, to_geopackage, to_netcdf, from_netcdf, change_MER, change_duration,
              change_grain_proportions, converged, unconverged_modes, webmap
 .. autofunction:: ashdisperse.load_result
 
@@ -77,8 +78,15 @@ Rasters and ensembles
 ---------------------
 
 .. automodule:: ashdisperse.raster
-   :members: raster, write_raster, load_raster, combine_rasters, exceedance, raster_box, raster_axes,
-             raster_load
+   :members: raster, write_raster, load_raster, combine_rasters, exceedance, load_at_probability,
+             raster_box, raster_axes, raster_load
+
+Maps
+----
+
+.. autofunction:: ashdisperse.plot_map
+.. autofunction:: ashdisperse.write_geotiff
+.. autofunction:: ashdisperse.write_geopackage
 
 Configuration
 -------------

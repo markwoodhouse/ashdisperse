@@ -49,7 +49,7 @@ diffusivities (log-uniform) for each member:
 ```{literalinclude} ../../examples/ensemble.py
 :language: python
 :start-after: rng = np.random.default_rng(args.seed)
-:end-before: fig, axes
+:end-before: ad.write_geotiff
 ```
 
 ```{image} _static/ensemble_exceedance.png
@@ -91,15 +91,9 @@ own contour. The raster file holds every member.
 :start-after: "[run]"
 ```
 
-## Writing the maps
+## Maps
 
-`ad.load_raster` adds UTM `easting` and `northing` coordinates, and a `crs`
-attribute, to a raster. With [rioxarray](https://corteva.github.io/rioxarray/)
-the probabilities can be written as a GeoTIFF:
-
-```python
-import rioxarray  # noqa: F401
-P = ad.exceedance(ras, [1.0])
-grid = P.sel(level=1.0).assign_coords(x=ras.easting, y=ras.northing)
-grid.rio.write_crs(ras.attrs["crs"]).rio.to_raster("P_1kg.tif")
-```
+`ad.plot_map(P)` draws a panel for each level. `ad.write_geotiff("P.tif", P)`
+and `ad.write_geopackage("P.gpkg", P)` write them for QGIS, in the same
+colours. `ad.load_at_probability(ras, [0.5, 0.1])` is the other way round: the
+load that is reached with each probability. See {doc}`maps`.

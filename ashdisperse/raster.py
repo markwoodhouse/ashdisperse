@@ -14,6 +14,7 @@ The file (NetCDF4) holds::
     member(member)             1 .. M
     diameter(grains)           m
     MER(member), duration(member)
+    resolved_load(member)      kg/m^2, the min_load of resolve_load (if used)
     cut_fraction(member, grains)   the fraction of each class's emitted
                                mass that is not modelled (its ash lands
                                outside the area of interest; 0 when none:
@@ -31,18 +32,24 @@ and resolution.  For example::
     ad.write_raster("loads.nc", ras)
     ras = ad.load_raster("loads.nc")                  # Python or Fortran file
     p = ad.exceedance(ras, [0.1, 1.0, 10.0])          # P(load >= level)
+    L = ad.load_at_probability(ras, [0.5, 0.1])       # and the other way round
+    ad.plot_map(p)                                    # ashdisperse.maps
     ras = ad.combine_rasters(["run1.nc", "run2.nc"])  # runs made separately
 """
 from __future__ import annotations
 
-from typing import Sequence
+from typing import Mapping, Sequence
 
 import numpy as np
 import xarray as xa
 
 from .core import fields as _fields
 from .interest import cut_fraction
+from .maps import warn_unresolved
 from .version import __version__
+
+#: the attributes that place a field on a map (ashdisperse.maps)
+_WHERE = ("crs", "latitude", "longitude", "source_name")
 
 #: the box of the min_load contours is padded by this fraction of its
 #: larger side (as the Fortran raster_box)
@@ -172,17 +179,55 @@ def raster(results, resolution: float = 1000.0, extent=None, min_load: float | N
             interest_radius=float(p.solver.interest_radius),
         ),
     )
+    if any(r.resolved_load is not None for r in results):
+        ds["resolved_load"] = ("member", np.array([np.nan if r.resolved_load is None else r.resolved_load for r in results]),
+                               dict(units="kg/m**2", long_name="the load contour that the member's grids resolve"))
     if p.solver.interest_extent.size == 4:
         ds.attrs["interest_extent"] = [float(e) for e in p.solver.interest_extent]
     if xs.size > 1:
         ds.attrs["resolution"] = float(xs[1] - xs[0])
+    return _georeferenced(ds)
+
+
+def _georeferenced(ds: xa.Dataset) -> xa.Dataset:
+    """ds with the coordinates easting and northing (m, in the UTM zone of
+    utmcode, or of the vent if unset) and the attribute crs."""
+    from pyproj import Transformer
+
+    from .utilities.geo import latlon_point_to_utm_code
+
+    code = int(ds.attrs.get("utmcode", 0))
+    if code <= 0:
+        code = latlon_point_to_utm_code(float(ds.attrs["latitude"]), float(ds.attrs["longitude"]))
+    tr = Transformer.from_crs("EPSG:4326", f"EPSG:{code}", always_xy=True)
+    e, n = tr.transform(float(ds.attrs["longitude"]), float(ds.attrs["latitude"]))
+    ds = ds.assign_coords(easting=("x", ds.x.values + float(e)), northing=("y", ds.y.values + float(n)))
+    ds.easting.attrs.update(units="m", long_name="easting")
+    ds.northing.attrs.update(units="m", long_name="northing")
+    ds.attrs["crs"] = f"EPSG:{code}"
+    for v in ds.data_vars.values():
+        if "x" in v.dims:
+            v.attrs.update({k: ds.attrs[k] for k in _WHERE if k in ds.attrs})
+            if _resolved(ds) is not None:
+                v.attrs["resolved_load"] = _resolved(ds)
     return ds
+
+
+def _resolved(ds: xa.Dataset) -> float | None:
+    """The largest load that a member was resolved for (None: not known)."""
+    v = ds["resolved_load"].values if "resolved_load" in ds else np.array([np.nan])
+    return float(np.nanmax(v)) if np.isfinite(v).any() else None
 
 
 def write_raster(filename, ds: xa.Dataset, complevel: int = 5) -> str:
     """Write a raster Dataset (raster(), load_raster()) to NetCDF4 in the
     format of the Fortran write_raster_netcdf."""
     ds = ds.drop_vars([v for v in ("easting", "northing") if v in ds.variables])
+    ds = ds.assign_attrs()          # a copy: the attributes that _georeferenced added are not written
+    ds.attrs.pop("crs", None)
+    ds["ash_load"] = ds["ash_load"].copy(deep=False)
+    for k in (*_WHERE, "resolved_load"):
+        ds["ash_load"].attrs.pop(k, None)
     enc = {"ash_load": dict(zlib=complevel > 0, complevel=complevel)} if complevel > 0 else {}
     ds.to_netcdf(str(filename), format="NETCDF4", engine="netcdf4", encoding=enc)
     return str(filename)
@@ -193,24 +238,11 @@ def load_raster(filename) -> xa.Dataset:
     raster_output): the Dataset of raster(), with the coordinates easting
     and northing (m, in the UTM zone of utmcode, or of the vent if unset)
     added, for maps and GIS."""
-    from pyproj import Transformer
-
-    from .mapping import latlon_to_utm_epsg
-
     with xa.open_dataset(str(filename)) as f:
         ds = f.load()
     if "ash_load" not in ds or ds["ash_load"].dims != ("member", "y", "x"):
         raise ValueError(f"{filename}: not an AshDisperse raster (ash_load(member, y, x))")
-    code = int(ds.attrs.get("utmcode", 0))
-    if code <= 0:
-        code = latlon_to_utm_epsg(float(ds.attrs["latitude"]), float(ds.attrs["longitude"]))
-    tr = Transformer.from_crs("EPSG:4326", f"EPSG:{code}", always_xy=True)
-    e, n = tr.transform(float(ds.attrs["longitude"]), float(ds.attrs["latitude"]))
-    ds = ds.assign_coords(easting=("x", ds.x.values + float(e)), northing=("y", ds.y.values + float(n)))
-    ds.easting.attrs.update(units="m", long_name="easting")
-    ds.northing.attrs.update(units="m", long_name="northing")
-    ds.attrs["crs"] = f"EPSG:{code}"
-    return ds
+    return _georeferenced(ds)
 
 
 def combine_rasters(rasters) -> xa.Dataset:
@@ -240,23 +272,66 @@ def combine_rasters(rasters) -> xa.Dataset:
     for v in ref.data_vars:
         if "member" not in ref[v].dims:
             out[v] = ref[v]
+    out["ash_load"].attrs.pop("resolved_load", None)
+    if _resolved(out) is not None:
+        out["ash_load"].attrs["resolved_load"] = _resolved(out)
     return out
+
+
+def _member_weights(M: int, weights) -> np.ndarray:
+    w = np.ones(M) if weights is None else np.asarray(weights, dtype=np.float64)
+    if w.shape != (M,) or np.any(w < 0) or not w.sum() > 0:
+        raise ValueError("weights must be one non-negative value per member, not all zero")
+    return w / w.sum()
+
+
+def _on_the_raster(ds: xa.Dataset, values, dim, coord, name, **attrs) -> xa.DataArray:
+    """values(dim, y, x) with what is needed to map them (ashdisperse.maps)."""
+    coords = {dim: coord, "x": ds.x, "y": ds.y}
+    for c in ("easting", "northing"):
+        if c in ds.coords:
+            coords[c] = ds[c]
+    attrs.update({k: ds.attrs[k] for k in _WHERE if k in ds.attrs})
+    return xa.DataArray(values, dims=(dim, "y", "x"), coords=coords, name=name,
+                        attrs=dict(attrs, members=int(ds.sizes["member"])))
 
 
 def exceedance(ds: xa.Dataset, levels, weights=None) -> xa.DataArray:
     """The probability, over the members, that the ash load is at least each
-    of levels (kg/m^2): P(level, y, x).  weights: one per member (default
-    equal)."""
+    of levels (kg/m^2): P(level, y, x).
+
+    levels may be a dict of names, such as {"Disturbing": 1.4, "Disruptive":
+    14}: they are then the coordinate level_name, and the titles of the
+    panels of ``ad.plot_map``.  weights: one per member (default equal).
+    Warns if a level is below the load that the members were resolved for."""
+    names = None
+    if isinstance(levels, Mapping):
+        names, levels = [str(k) for k in levels], list(levels.values())
     lev = np.atleast_1d(np.asarray(levels, dtype=np.float64))
     L = ds["ash_load"].values
-    w = np.ones(L.shape[0]) if weights is None else np.asarray(weights, dtype=np.float64)
-    if w.shape != (L.shape[0],) or np.any(w < 0) or not w.sum() > 0:
-        raise ValueError("exceedance: weights must be one non-negative value per member, not all zero")
-    w = w / w.sum()
+    w = _member_weights(L.shape[0], weights)
+    warn_unresolved(float(lev.min()), _resolved(ds), "kg/m²")
     P = np.stack([np.tensordot(w, L >= v, axes=1) for v in lev])
-    coords = dict(level=("level", lev, dict(units="kg/m**2")), x=ds.x, y=ds.y)
-    for c in ("easting", "northing"):
-        if c in ds.coords:
-            coords[c] = ds[c]
-    return xa.DataArray(P, dims=("level", "y", "x"), coords=coords, name="exceedance_probability",
-                        attrs=dict(long_name="probability that the ash load is at least level"))
+    out = _on_the_raster(ds, P, "level", ("level", lev, dict(units="kg/m**2")), "exceedance_probability",
+                         long_name="probability that the ash load is at least level")
+    return out if names is None else out.assign_coords(level_name=("level", names))
+
+
+def load_at_probability(ds: xa.Dataset, probabilities, weights=None) -> xa.DataArray:
+    """The ash load (kg/m^2) that is reached with each of probabilities, over
+    the members: the largest L for which the probability of a load of at
+    least L is at least that (0.1: the load of the worst tenth of the
+    members).  L(probability, y, x).  weights: one per member (default
+    equal)."""
+    p = np.atleast_1d(np.asarray(probabilities, dtype=np.float64))
+    if np.any(p <= 0) or np.any(p > 1):
+        raise ValueError("probabilities must be above 0 and at most 1")
+    L = ds["ash_load"].values
+    w = _member_weights(L.shape[0], weights)
+    order = np.argsort(-L, axis=0, kind="stable")                # the largest first
+    total = np.cumsum(w[order], axis=0)                          # P(load >= that one)
+    out = np.stack([np.take_along_axis(L, np.take_along_axis(
+        order, np.argmax(total >= v * (1.0 - 1e-12), axis=0)[None], axis=0), axis=0)[0] for v in p])
+    return _on_the_raster(ds, out, "probability", ("probability", p, dict(units="1")), "ash_load",
+                          units="kg/m**2", long_name="ash load",
+                          **({} if _resolved(ds) is None else dict(resolved_load=_resolved(ds))))

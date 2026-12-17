@@ -6,7 +6,7 @@ the result:
 
 ```console
 $ ashdisperse -p hekla.toml -m local -f data/hekla_era5_202405.nc -d "2024-05-03 12:00" \
-              --min-load 0.1 -o out --geotiff --threshold 1e-3 --save-result
+              --min-load 0.1 -o out --geotiff --threshold 0.1 --save-result
 $ ashdisperse -p hekla.toml -m gfs-archive -d "2024-05-03 12:00" -o out
 ```
 

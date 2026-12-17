@@ -3,10 +3,12 @@ folium web map, all built on the exact fields of ashdisperse.core.fields."""
 from __future__ import annotations
 
 import os
-from typing import TYPE_CHECKING, Sequence
+from typing import TYPE_CHECKING, Mapping, Sequence
 
 import numpy as np
 
+from .. import maps
+from ..reproject import field_to_crs, raster_to_crs, transform
 from ..warn import warn
 from . import fields
 
@@ -15,12 +17,6 @@ if TYPE_CHECKING:
     import geopandas as gpd
 
     from .results import AshDisperseResult
-
-
-def _bands(levels) -> list[tuple[float, float]]:
-    """[levels[i], levels[i + 1]) and, last, [levels[-1], inf)."""
-    lv = np.asarray(sorted(levels), dtype=np.float64)
-    return [(float(lv[i]), float(lv[i + 1]) if i + 1 < lv.size else np.inf) for i in range(lv.size)]
 
 
 def contours(
@@ -34,31 +30,21 @@ def contours(
     crs=None,
 ) -> gpd.GeoDataFrame:
     """See AshDisperseResult.contours."""
-    import geopandas as gpd
-    from contourpy import FillType, contour_generator
-    from shapely.geometry import MultiPolygon, Polygon
-
     if len(levels) == 0:
         raise ValueError("levels is empty")
+    if isinstance(levels, Mapping):
+        levels = list(levels.values())
     q = fields.quantity(quantity)
-    bands = _bands(levels)
-    da = fields.field(result, quantity, grain, z, resolution=resolution, extent=extent,
-                      threshold=bands[0][0])
-    gen = contour_generator(da.x.values, da.y.values, da.values, fill_type=FillType.OuterOffset)
-    rows = []
-    for lo, hi in bands:
-        points, offsets = gen.filled(lo, hi if np.isfinite(hi) else np.finfo(np.float64).max)
-        polys = []
-        for pts, off in zip(points, offsets):
-            rings = [pts[off[i]:off[i + 1]] for i in range(len(off) - 1)]
-            if len(rings[0]) >= 4:
-                polys.append(Polygon(rings[0], [r for r in rings[1:] if len(r) >= 4]))
-        if polys:
-            rows.append(dict(lower=lo, upper=hi, geometry=MultiPolygon(polys)))
-    g = gpd.GeoDataFrame(rows, columns=["lower", "upper", "geometry"], geometry="geometry",
-                         crs=f"EPSG:{result.crs}")
+    da = fields.field(result, quantity, grain, z, resolution=resolution, extent=extent, threshold=min(levels))
+    maps.warn_unresolved(min(levels), fields.resolved_level(result, q), q.units)
+    g = maps.polygons(da, levels)
     g.attrs.update(quantity=q.name, units=q.units, grain_classes=da.attrs["grain_classes"])
-    return g if crs is None else g.to_crs(crs)
+    if crs is None:
+        return g
+    g_attrs = g.attrs
+    g = field_to_crs(g, crs, transform(result.crs, crs, *result.vent_xy)[0])
+    g.attrs.update(g_attrs)
+    return g
 
 
 def to_geotiff(
@@ -73,20 +59,53 @@ def to_geotiff(
     nodata: float = np.nan,
     crs=None,
     compress: str = "LZW",
+    levels: Sequence[float] | Mapping[str, float] | None = None,
+    cmap=None,
 ) -> str:
     """See AshDisperseResult.to_geotiff."""
-    from rasterio.enums import Resampling
-
     da = fields.field(result, quantity, grain, z, resolution=resolution, extent=extent, threshold=threshold)
+    q = fields.quantity(quantity)
+    resolved = fields.resolved_level(result, q)
+    if levels is not None:
+        classes = maps.Classes(levels, cmap, 0.0, q.units)
+        maps.warn_unresolved(classes.levels[0], resolved, q.units)
+    elif threshold is not None:
+        maps.warn_unresolved(threshold, resolved, q.units, "threshold")
     if threshold is not None:
         da = da.where(da >= threshold, nodata)
     da = da.rio.write_nodata(nodata).sortby("y", ascending=False)    # north-up
     if crs is not None:
-        da = da.rio.reproject(crs, resampling=Resampling.bilinear, nodata=nodata)
+        da = raster_to_crs(da, crs, nodata, result.vent_xy)
     if os.path.isfile(filename):
         warn(f"{filename} exists and is replaced")
     da.rio.to_raster(filename, compress=compress)
+    if levels is not None:
+        maps.write_raster_style(filename, classes)
     return filename
+
+
+def to_geopackage(
+    result: AshDisperseResult,
+    filename: str,
+    levels: Sequence[float] | Mapping[str, float] | None = None,
+    quantity: str = "ash_load",
+    grain: int | Sequence[int] | None = None,
+    z: float | None = None,
+    resolution: float | None = None,
+    extent=None,
+    crs=None,
+    cmap=None,
+) -> str:
+    """See AshDisperseResult.to_geopackage."""
+    q = fields.quantity(quantity)
+    sel = fields.grains(result, grain)
+    top = fields.peak(result, q, sel, [fields.z_index(result, q, z)])
+    resolved = fields.resolved_level(result, q)
+    classes = maps.Classes(levels, cmap, top, q.units, resolved=resolved)
+    maps.warn_unresolved(classes.levels[0], resolved, q.units)
+    da = fields.field(result, quantity, grain, z, resolution=resolution, extent=extent, threshold=classes.levels[0])
+    da.attrs["source_name"] = result.params.source.name
+    return maps.write_geopackage(filename, da, classes, crs=crs)
 
 
 def webmap(
@@ -126,7 +145,8 @@ def webmap(
         top = fields.peak(result, q, sel, [None])
         if top <= 0:
             continue
-        lv = _levels(*_range(top, None, None, True), None, True) if levels is None else np.asarray(sorted(levels))
+        lv = _levels(*_range(top, None, None, True, fields.resolved_level(result, q)), None, True) if levels is None else np.asarray(
+            sorted(levels.values() if isinstance(levels, Mapping) else levels))
         lv = lv[lv <= top] if (lv <= top).any() else lv[:1]
         try:
             g = contours(result, lv, quantity, sel, resolution=resolution, crs="EPSG:4326")

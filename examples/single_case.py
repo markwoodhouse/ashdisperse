@@ -36,10 +36,10 @@ result, resolution = ad.resolve_load(params, met, min_load=0.1)   # prints what 
 # result = ad.solve(params, met, timer=True)
 
 # --- outputs
-result.plot(save=str(OUT / "hekla_load.png"), show=False, vmin=1e-3)            # total ash load
-result.plot(grain=4, save=str(OUT / "hekla_load_30um.png"), show=False)         # one class
-result.plot_heights(grain=4, save=str(OUT / "hekla_conc_30um.png"), show=False) # concentrations
-result.to_geotiff(str(OUT / "hekla_load.tif"), threshold=1e-3)                  # GIS
+result.plot(save=str(OUT / "hekla_load.png"), show=False)               # total ash load, from 0.1 kg/m^2
+result.plot(grain=2, save=str(OUT / "hekla_load_173um.png"), show=False)         # one class
+result.plot_heights(grain=2, save=str(OUT / "hekla_conc_173um.png"), show=False) # concentrations
+result.to_geotiff(str(OUT / "hekla_load.tif"), threshold=0.1)                   # GIS
 result.to_netcdf(str(OUT / "hekla_result.nc"))                                  # ad.load_result reads it
 
 # the total load on a 1 km grid over the area of interest (as the Fortran

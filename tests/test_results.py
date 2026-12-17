@@ -169,6 +169,74 @@ def test_webmap_layers(result, tmp_path):
     assert (tmp_path / "w.html").stat().st_size > 0
 
 
+def test_maps_and_files_stop_at_the_area_of_interest(result, tmp_path):
+    from copy import copy
+    import rioxarray
+
+    r = copy(result)
+    r.params = ad.copy_parameters(result.params)
+    box = np.array([-30e3, 50e3, -20e3, 40e3])                # xmin, xmax, ymin, ymax
+    x0, y0 = r.vent_xy
+    top = float(result.field().max())
+    whole = result.field(threshold=1e-4 * top)
+    assert whole.x.values[-1] - x0 > 60e3                     # the load goes on past it
+    for settings in (dict(interest_extent=box), dict(interest_radius=40e3)):
+        ad.update_parameters(r.params, **{"interest_extent": [], "interest_radius": 0.0, **settings})
+        e = box if "interest_extent" in settings else np.array([-40e3, 40e3, -40e3, 40e3])
+        da = r.field(resolution=1000.0, threshold=1e-4 * top)
+        got = [da.x.values[0] - x0, da.x.values[-1] - x0, da.y.values[0] - y0, da.y.values[-1] - y0]
+        assert got[1] == pytest.approx(e[1]) and got[0] >= e[0] - 1 and got[2] >= e[2] - 1 and got[3] <= e[3] + 1
+        # the same values as without it, and more on request
+        same = result.field(resolution=1000.0, extent=tuple(np.array(got)[[0, 2, 1, 3]]))
+        assert np.allclose(da.values, same.values, rtol=0, atol=1e-12 * top)
+        assert r.field(extent=(-9e4, -9e4, 9e4, 9e4)).x.values[-1] - x0 >= 9e4
+        _, ax, _ = r.plot(vmin=1e-3 * top, show=False)
+        assert ax.get_xlim()[1] - x0 <= e[1] + 1000.0
+        assert r.contours([1e-3 * top]).total_bounds[2] - x0 <= e[1] + 1000.0
+        with rioxarray.open_rasterio(r.to_geotiff(str(tmp_path / f"{e[1]}.tif"), resolution=1000.0)) as t:
+            assert float(t.x.max()) - x0 <= e[1] + 1.0
+
+
+def test_resolved_load(met, tmp_path):
+    import warnings
+
+    r, _ = ad.resolve_load(_params(Nx_log2=5, Ny_log2=5), met, min_load=0.01, verbose=False)
+    assert r.resolved_load == 0.01
+    D = r.params.source.duration
+    assert r.change_MER(2 * r.params.source.MER).resolved_load == pytest.approx(0.02)
+    assert r.change_duration(D / 2).resolved_load == pytest.approx(0.005)
+    assert r.change_grain_proportions([0.5, 0.5]).resolved_load is None
+    r.to_netcdf(str(tmp_path / "r.nc"))
+    r = ad.load_result(str(tmp_path / "r.nc"))
+    assert r.resolved_load == 0.01
+    ras = ad.raster([r, r], resolution=5000.0, min_load=0.01)
+    ad.write_raster(str(tmp_path / "ras.nc"), ras)
+    ras = ad.combine_rasters([str(tmp_path / "ras.nc"), ras])
+    assert ras.resolved_load.values.tolist() == [0.01] * 4
+    plain = ras.drop_vars("resolved_load")
+    assert "resolved_load" not in ad.combine_rasters([ras, plain])
+    f = str(tmp_path / "a")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ad.UnresolvedLevelWarning)
+        r.plot(show=False)
+        r.plot("settling_flux", levels=[0.01 / D, 0.1 / D], show=False)
+        r.plot("ground_conc", show=False)                      # not known for it
+        r.contours([0.01])
+        r.to_geotiff(f + ".tif")                               # the values alone
+        r.to_geopackage(f + ".gpkg")
+        ad.exceedance(ras, [0.01, 0.1])
+        ad.exceedance(plain, [0.001])
+    for draw in (lambda: r.plot(vmin=1e-3, show=False), lambda: r.plot(levels=[1e-3, 1.0], show=False),
+                 lambda: r.plot(levels={"trace": 1e-3, "more": 1.0}, show=False),
+                 lambda: r.plot("settling_flux", levels=[1e-3 / D, 1.0 / D], show=False),
+                 lambda: r.contours([1e-3]), lambda: r.to_geotiff(f + "1.tif", threshold=1e-3),
+                 lambda: r.to_geotiff(f + "2.tif", levels=[1e-3]), lambda: r.to_geopackage(f + "1.gpkg", [1e-3]),
+                 lambda: ad.exceedance(ras, [1e-3, 0.1])):
+        with pytest.warns(ad.UnresolvedLevelWarning) as w:
+            draw()
+        assert sum(issubclass(v.category, ad.UnresolvedLevelWarning) for v in w) == 1
+
+
 def test_argument_errors(result):
     r = result
     with pytest.raises(ValueError, match="quantity must be one of"):

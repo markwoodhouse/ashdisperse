@@ -187,12 +187,27 @@ def peak(result, q: Quantity, sel: list[int], ks: list[int | None]) -> float:
     return float(sum(max(native(result, q, g, k).max() for k in ks) for g in sel))
 
 
-def default_extent(result, q: Quantity, sel: list[int], ks: list[int | None], threshold: float) -> tuple[float, float, float, float] | None:
+def interest_box(result) -> tuple[float, float, float, float] | None:
+    """The box of the area of interest (m from the vent: xmin, ymin, xmax,
+    ymax), or None without one.  Outside it the ash is not all modelled, and
+    the classes' periodic domains can put there ash that is not."""
+    s = result.params.solver
+    if s.interest_extent.size == 4:
+        xmin, xmax, ymin, ymax = (float(v) for v in s.interest_extent)
+        return xmin, ymin, xmax, ymax
+    R = float(s.interest_radius)
+    return (-R, -R, R, R) if R > 0 else None
+
+
+def default_extent(result, q: Quantity, sel: list[int], ks: list[int | None],
+                   threshold: float) -> tuple[float, float, float, float] | None:
     """Bounding box (m from the vent: xmin, ymin, xmax, ymax) of the points
     where some class is at least threshold / (number of classes), on its own
     grid, padded by one grid cell: the total is below threshold outside it.
-    None if no class reaches that."""
+    Only the area of interest is looked at, if there is one.  None if no
+    class reaches that."""
     t = threshold / len(sel)
+    area = interest_box(result)
     box = None
     for g in sel:
         x = result.x[:, g]
@@ -200,6 +215,10 @@ def default_extent(result, q: Quantity, sel: list[int], ks: list[int | None], th
         mask = np.zeros((y.size, x.size), dtype=bool)
         for k in ks:
             mask |= native(result, q, g, k) >= t
+        if area is not None:                # and the cells across its edges
+            dx, dy = x[1] - x[0], y[1] - y[0]
+            mask &= ((x > area[0] - dx) & (x < area[2] + dx))[None, :]
+            mask &= ((y > area[1] - dy) & (y < area[3] + dy))[:, None]
         if not mask.any():
             continue
         cols = np.flatnonzero(mask.any(axis=0))
@@ -208,7 +227,17 @@ def default_extent(result, q: Quantity, sel: list[int], ks: list[int | None], th
         dy = y[1] - y[0]
         b = (x[cols[0]] - dx, y[rows[0]] - dy, x[cols[-1]] + dx, y[rows[-1]] + dy)
         box = b if box is None else (min(box[0], b[0]), min(box[1], b[1]), max(box[2], b[2]), max(box[3], b[3]))
+    if box is not None and area is not None:
+        box = (max(box[0], area[0]), max(box[1], area[1]), min(box[2], area[2]), min(box[3], area[3]))
     return box
+
+
+def resolved_level(result, q: Quantity) -> float | None:
+    """The smallest value of q that the result was resolved for: that of
+    result.resolved_load, or None if it is not known."""
+    if result.resolved_load is None or q.name not in ("ash_load", "settling_flux"):
+        return None
+    return result.resolved_load / (1.0 if q.name == "ash_load" else float(result.params.source.duration))
 
 
 def grid_axes(extent, resolution) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
@@ -264,6 +293,7 @@ def field(
             resolution=float(resolution),
             vent_easting=x0,
             vent_northing=y0,
+            **({} if resolved_level(result, q) is None else dict(resolved_load=resolved_level(result, q))),
             **({} if k is None else dict(altitude=float(result.params.output.altitudes[k]))),
         ),
     )

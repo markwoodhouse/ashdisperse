@@ -40,7 +40,7 @@ A single run
                      datetime="2024-05-03 12:00")
     result, resolution = ad.resolve_load(params, met, min_load=0.1)
     result.plot()
-    result.to_geotiff("hekla_load.tif", threshold=1e-3)
+    result.to_geotiff("hekla_load.tif", threshold=0.1)
 
 Met data can also be downloaded: ``source="ecmwf"`` (ERA5, needs a CDS
 account), ``"gfs"`` (GFS forecast) or ``"gfs-archive"`` (GFS, 2021 onwards).
@@ -53,7 +53,7 @@ parameters file and met data and writes ash-load maps, and optionally a
 GeoTIFF, a raster and the result (NetCDF)::
 
     ashdisperse -p hekla.toml -m local -f era5.nc -d "2024-05-01 12:00" \
-                -o out --geotiff --threshold 1e-3 --save-result
+                -o out --geotiff --threshold 0.1 --save-result
 
 Without ``-p`` the parameters, and without ``-m`` the met data, are asked
 for.  ``ashdisperse --help`` lists the options.

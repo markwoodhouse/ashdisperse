@@ -39,7 +39,6 @@ dependencies = [
     "rioxarray",
     "requests",
     "contextily",
-    "osmnx",
     "folium",
     "notebook",
     "metpy",

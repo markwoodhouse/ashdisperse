@@ -30,6 +30,7 @@ rasters are 1e-14 of the peak apart.
 installation
 quickstart
 ensembles
+maps
 parameters
 meteorology
 command_line

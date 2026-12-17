@@ -47,6 +47,21 @@ found again.
 - `MetRepo.times` lists the time steps in a met repository, and
   `MetRepo.sample` draws from them without reading the profiles. `retrieve`
   and `sample` take a `seed`, and `replacement=False` to draw no time twice.
+- **Maps for publication, and for QGIS** (`ashdisperse.maps`):
+  - `ad.plot_map` draws a run's load, a member of a raster, exceedance
+    probabilities (a panel for each level) or a GeoTIFF, over the coast, with
+    other map layers, named places, and named classes;
+  - `ad.write_geotiff`, `ad.write_geopackage` and `result.to_geopackage` write
+    them for a GIS, with styles that give them the same classes and colours in
+    QGIS; `result.to_geotiff` has `levels` for this;
+  - `ad.load_at_probability` gives the load that is reached with a given
+    probability;
+  - `ad.exceedance` takes a dict of named levels;
+  - the coast is Natural Earth's at 1:10m (public domain), and comes with the
+    package (1.8 MB).
+- `UnresolvedLevelWarning`: a map, a GIS file or `ad.exceedance` has a level
+  below the load that `resolve_load` resolved (its `min_load`). That load is
+  `result.resolved_load`, saved in result and raster files.
 - `[solver] met_partition` (`"auto"`, `"bisect"` or `"cost"`), as in the
   Fortran code: how the met profiles' partition is chosen. `"cost"`, the
   default with `banded`, takes the pieces that the banded solver solves in
@@ -107,6 +122,21 @@ found again.
     and `time` of each;
   - the `filetype` argument, whose "grib" could not be read, and the
     `dataframe` property, which was never set, are removed.
+- `result.plot` draws the coast under the field (`background=None` for none),
+  in solid colours, from yellow to dark (`cmap="viridis_r"`), and takes the
+  layers, places, bounds and axes of `ad.plot_map`.
+- `plot_heights` has the same colours as `result.plot`.
+- `ad.raster` and `ad.exceedance` give the `easting`, `northing` and `crs` that
+  `ad.load_raster` does.
+- After `resolve_load`, the default classes of a map start at its `min_load`.
+- With an area of interest, `result.plot`, `plot_heights`, `field`, `contours`,
+  `to_geotiff`, `to_geopackage` and `webmap` stop at its box by default; give
+  `extent` for more. Outside it the ash is not all modelled, and some of what
+  they showed was from the next period of the domain.
+- The helpers of `ashdisperse.mapping` that nothing used (basemaps, scale bar,
+  north arrow, OpenStreetMap roads and buildings, places) are removed, and
+  with them the dependency on `osmnx`: `ad.plot_map` has what they were for.
+  `latlon_to_utm_epsg` and `BindColormap` are kept.
 - `windrose` is an optional dependency, for `plot_windroses`:
   `pip install "ashdisperse[windrose]"`.
 - The type stubs of the parameter classes (`params/*.pyi`) are removed. Editors
@@ -147,6 +177,11 @@ found again.
 - `plot_windroses` works without a `col`, its default, and shows its `title`.
   Between met levels it interpolates the wind's components, not its direction,
   which was wrong across north.
+- GIS files in degrees or web Mercator of a deposit that crosses 180°
+  longitude: they are in one piece, past 180. They went around the world, with
+  the deposit at either end. Map tiles are drawn across 180° too.
+- `result.contours`: a value equal to a level is in the band that starts there,
+  not in the one below.
 - `load_met_from_repodf` takes the profile with the given index label; it
   took the one at that position.
 - `initialize` raises an error if a step fails. It printed a message and then

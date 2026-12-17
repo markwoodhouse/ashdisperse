@@ -586,6 +586,7 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
             + "\n".join(lines[:Ng]),
             WrapAroundWarning)
 
+    result.resolved_load = float(min_load)
     info = LoadResolution(min_load=float(min_load), error=float(error),
                           contour_tol=float(tol) if np.isfinite(tol) else 0.0,
                           contour_shift=pred if np.isfinite(tol) else 0.0, contour_size=size,

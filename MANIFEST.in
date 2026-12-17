@@ -2,4 +2,5 @@ include README.rst
 include ashdisperse/data/GVP_Volcano_List.csv
 include ashdisperse/data/era5.nc
 include ashdisperse/data/metdata.npz
+include ashdisperse/data/land_10m.npz
 include ashdisperse/notebooks/ashdisperse.ipynb

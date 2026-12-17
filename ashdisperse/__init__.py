@@ -27,6 +27,8 @@ from ashdisperse.interface import (load_inputs, save_inputs, set_met,
 from ashdisperse.load_resolution import (LoadResolution,
                                          ResolutionLimitWarning,
                                          WrapAroundWarning, resolve_load)
+from ashdisperse.maps import (UnresolvedLevelWarning, plot_map,
+                              write_geopackage, write_geotiff)
 from ashdisperse.met import load_met, save_met, wind_plot
 from ashdisperse.met.diffusivity import (Kappa_v_model_table,
                                          surface_layer_from_netcdf)
@@ -40,8 +42,9 @@ from ashdisperse.params import SourceParameters as _SourceParameters
 from ashdisperse.params import (copy_parameters, load_parameters,
                                 save_parameters, set_grain_distribution,
                                 update_parameters)
-from ashdisperse.raster import (combine_rasters, exceedance, load_raster,
-                                raster, raster_axes, raster_box, raster_load,
+from ashdisperse.raster import (combine_rasters, exceedance,
+                                load_at_probability, load_raster, raster,
+                                raster_axes, raster_box, raster_load,
                                 write_raster)
 from ashdisperse.version import __version__
 from ashdisperse.warn import AshDisperseWarning
