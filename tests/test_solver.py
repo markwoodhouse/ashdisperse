@@ -1704,6 +1704,52 @@ def test_load_tail_estimate_geometric():
     assert _tail(np.array([1.0, 0.5, 0.0, 0.0])) == 0.0            # truncated
 
 
+def test_resolve_load_prints_plainly(met, capsys):
+    # the default output: a headline, a line per solve, the verdict, classes
+    # by diameter; "detail" adds every estimate and the table
+    set_num_threads(2)
+    ad.resolve_load(_params(Nx_log2=4, Ny_log2=4), met, 60.0, max_N_log2=8)
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("Resolving the 60 kg/m² load contour: to within 0.5% of its size")
+    assert out[1].startswith("  16 × 16 for every class: ")
+    assert any(line.startswith("Resolved after ") for line in out)
+    assert out[-1] == "  Grids: 64 × 64 for 1 mm; 32 × 32 for 100 µm."
+    assert not any("2^" in line or "octave" in line for line in out)
+    ad.resolve_load(_params(Nx_log2=4, Ny_log2=4), met, 60.0, max_N_log2=8, verbose="detail")
+    out = capsys.readouterr().out
+    assert "self-check: refining " in out and "  class 0 (1 mm): grid 2^6" in out
+    with pytest.raises(ValueError, match="verbose must be"):
+        ad.resolve_load(_params(), met, 60.0, verbose="yes")
+
+
+def test_far_note_leaves_out_unmodelled_classes(monkeypatch, capsys):
+    # a class the area of interest leaves out entirely is not modelled, so
+    # the far-travel note does not count it, however far it would travel
+    from types import SimpleNamespace
+    from ashdisperse.interface import interface as itf
+    p = SimpleNamespace(grains=SimpleNamespace(bins=4, diameter=[1e-3, 3.9e-5, 8.2e-6, 3e-6]))
+    monkeypatch.setattr(itf, "cut_fraction", lambda params, j: [0.0, 0.5, 0.999, 1.0][j])
+    itf._report_far(p, [1e4, 1.1e6, 2e6, 9e6])
+    assert capsys.readouterr().out.strip() == \
+        "2 classes (8.2 and 39 µm) travel more than 1,000 km (up to about 2,000 km)."
+    monkeypatch.setattr(itf, "cut_fraction", lambda params, j: 1.0)
+    itf._report_far(p, [1e4, 1.1e6, 2e6, 9e6])
+    assert capsys.readouterr().out == ""
+
+
+def test_labels():
+    from ashdisperse.utilities.labels import class_labels, classes_label, diameter_label, grid_label, km
+    assert [diameter_label(d) for d in (2e-3, 1e-3, 7.2e-5, 9.29e-6)] == ["2 mm", "1 mm", "72 µm", "9.3 µm"]
+    assert class_labels([1e-3, 1e-3, 5e-5]) == ["1 mm (class 0)", "1 mm (class 1)", "50 µm"]
+    assert classes_label(["1 mm", "50 µm", "9 µm"], [1e-3, 5e-5, 9e-6], [0, 1, 2]) == "3 classes, 9 µm to 1 mm"
+    assert [km(x) for x in (27.0, 388.0, 68_800.0, 1_351_000.0)] == ["27 m", "390 m", "69 km", "1,400 km"]
+    assert grid_label(8) == "256 × 256" and grid_label(8, 1) == "256 × 256 (domain ×2)"
+    from ashdisperse.utilities.labels import diameter_range, percent
+    assert [percent(v) for v in (0.0, 0.004, 0.4, 34.2, 99.6, 99.99996, 100.0)] == \
+        ["0%", "less than 0.01%", "0.4%", "34%", "99.6%", "99.9%", "100%"]
+    assert diameter_range(8.2e-6, 3.9e-5) == "8.2 to 39 µm" and diameter_range(3.9e-5, 1.2e-3) == "39 µm to 1.2 mm"
+
+
 def test_resolve_load_contour(met):
     # the classes are refined until the predicted shift of the min_load
     # contour is within contour_tol (by default 0.5% of the contour's size),

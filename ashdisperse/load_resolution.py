@@ -49,7 +49,7 @@ modelled ash is sent: the padded box of solver.interest_extent, or the disc
 of INTEREST_MARGIN times solver.interest_radius.
 """
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -57,6 +57,7 @@ from .ashdisperse import GrainResolutionWarning, refine, solve
 from .interest import interest_half_widths
 from .interface.interface import report_cuts_once
 from .params.params import copy_parameters
+from .utilities.labels import class_labels, classes_label, grid_label, km, load
 from .warn import AshDisperseWarning, warn
 
 # The shell estimate of the omitted |C0| is 0.5-1.3 times the omitted sum
@@ -120,6 +121,50 @@ class LoadResolution:
     wraps: bool                    # sum of edge_load > error
     limited: bool                  # stopped at max_N_log2 / max_memory_GB
     steps: int                     # refinements made
+    diameter: np.ndarray = field(default_factory=lambda: np.zeros(0))   # of each class (m)
+
+    def _labels(self) -> list[str]:
+        if self.diameter.size == self.grain_N_log2.size:
+            return class_labels(self.diameter)
+        return [f"class {g}" for g in range(self.grain_N_log2.size)]
+
+    def summary(self) -> str:
+        """What resolve_load prints: whether the contour is resolved, how
+        well, and the grids, in a few lines (str(self): every estimate)."""
+        n = ("at the first solve" if self.steps == 0 else
+             f"after {self.steps} refinement" + ("" if self.steps == 1 else "s"))
+        within = f"the load within {load(self.load_error.sum())}"
+        if self.contour_size <= 0:
+            head = (f"The load does not reach {self.min_load:g} kg/m² anywhere, so there is no contour "
+                    f"to resolve; the load is within {load(self.load_error.sum())} (asked: {self.error:g} kg/m²).")
+        elif self.resolved:
+            head = (f"Resolved {n}: the {self.min_load:g} kg/m² contour (about "
+                    f"{km(self.contour_size)} across) is within {km(self.contour_shift)}, and "
+                    f"{within}, of the exact solution.")
+        else:
+            head = (f"Not resolved {n}: the {self.min_load:g} kg/m² contour may be out by up to "
+                    f"{km(self.contour_shift)} (asked: {km(self.contour_tol)}), and the load by "
+                    f"{load(self.load_error.sum())} (asked: {self.error:g} kg/m²).")
+        if self.wraps:
+            head += " But the deposit wraps around the domain (see the warning)."
+        return head + "\n  Grids: " + self._grids() + "."
+
+    def _grids(self) -> str:
+        """The grids of the classes, the most common last ("for the rest")."""
+        labels = self._labels()
+        dom = (self.grain_dom_log2 if self.grain_dom_log2.size == self.grain_N_log2.size
+               else np.zeros(self.grain_N_log2.size, dtype=np.int64))
+        keys = [(int(n), int(d)) for n, d in zip(self.grain_N_log2, dom)]
+        groups = {k: [g for g, kk in enumerate(keys) if kk == k] for k in dict.fromkeys(keys)}
+        if len(groups) == 1:
+            return f"{grid_label(*keys[0])} for every class"
+        d = self.diameter if self.diameter.size else np.arange(len(labels), 0, -1)
+        common = max(groups, key=lambda k: len(groups[k]))
+        if len(groups[common]) < 2:          # "for the rest" only for several classes
+            common = None
+        parts = [f"{grid_label(*k)} for {classes_label(labels, d, g)}"
+                 for k, g in sorted(groups.items(), reverse=True) if k != common]
+        return "; ".join(parts + ([f"{grid_label(*common)} for the rest"] if common else []))
 
     def __str__(self):
         if self.contour_size > 0:
@@ -127,16 +172,17 @@ class LoadResolution:
                  f"contour size {self.contour_size / 1e3:.3g} km), ")
         else:
             c = "no contour, "
-        lines = [f"min_load {self.min_load:g} kg/m^2: {c}load error {self.load_error.sum():.2g} kg/m^2 "
-                 f"(bound {self.error:g}): {'resolved' if self.resolved else 'NOT resolved'}, "
-                 f"{self.steps} refinement(s)"]
+        lines = [f"min_load {self.min_load:g} kg/m²: {c}load error {self.load_error.sum():.2g} kg/m² "
+                 f"(bound {self.error:g}): {'resolved' if self.resolved else 'not resolved'}, "
+                 f"{self.steps} refinement" + ("" if self.steps == 1 else "s")]
+        labels = self._labels()
         for g in range(self.grain_N_log2.size):
             sc = f", estimates x{self.estimate_scale[g]:.2g}" if self.estimate_scale[g] > 1 else ""
             q = self.octave_ratio[g]
             oc = f" (octave ratio {q:.2g})" if np.isfinite(q) else ""
             dom = (f" (domain x{2 ** int(self.grain_dom_log2[g])})"
                    if self.grain_dom_log2.size and self.grain_dom_log2[g] > 0 else "")
-            lines.append(f"  grain class {g}: grid 2^{self.grain_N_log2[g]}{dom}, contour shift "
+            lines.append(f"  class {g} ({labels[g]}): grid 2^{self.grain_N_log2[g]}{dom}, contour shift "
                          f"{self.shift[g] / 1e3:.2g} km{oc}, load error {self.load_error[g]:.2g}{sc}, "
                          f"peak {self.peak_load[g]:.3g}, at the domain edge {self.edge_load[g]:.2g}")
         if self.wraps:
@@ -407,7 +453,10 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
             default min_load / 2.
         max_N_log2: largest resolution (log2) for any class.
         max_memory_GB: largest memory for the result.
-        verbose: print the resolution chosen.
+        verbose: what to print: True (the default), a few plain lines (each
+            refinement and the verdict); "detail", also each estimate and
+            self-check, and every class's estimates at the end (str of the
+            LoadResolution); False, nothing but the warnings.
         contour_tol: allowed shift of the contour (m); default
             contour_tol_rel times the contour's size (the square root of the
             area inside it).
@@ -421,6 +470,9 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
     Returns:
         (AshDisperseResult, LoadResolution)
     """
+    if verbose not in (True, False, "detail"):
+        raise ValueError(f"verbose must be True, False or 'detail', not {verbose!r}")
+    detail = verbose == "detail"
     if min_load <= 0:
         raise ValueError("min_load must be > 0")
     if error is None:
@@ -460,7 +512,13 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
     scale = np.ones(Ng)
     checked = np.zeros(Ng, dtype=bool)     # classes whose estimate a refinement has checked
     prev = None     # class refined, its predicted shift, the contour nodes, |grad L| and its load there
-    with warnings.catch_warnings(), report_cuts_once(quiet=not verbose):
+    labels = class_labels(p.grains.diameter)
+    change = _grids_label(gN, dom, labels)       # what the next line reports a solve with
+    if verbose:
+        aim = km(contour_tol) if contour_tol is not None else f"{100 * contour_tol_rel:g}% of its size"
+        print(f"Resolving the {min_load:g} kg/m² load contour: to within {aim}, with the load within "
+              f"{error:g} kg/m² everywhere", flush=True)
+    with warnings.catch_warnings(), report_cuts_once(quiet=not verbose, detail=detail):
         # the estimates here replace the edge test of solve
         warnings.simplefilter("ignore", GrainResolutionWarning)
         result = solve(p, met_data)
@@ -468,6 +526,7 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
         while True:
             err, band, edge, peak = _class_estimates(result)
             shift = np.zeros(Ng)
+            note = None          # the self-check of the class just refined (detail)
             ratio_oct = np.full(Ng, np.nan)
             tol = np.inf
             size = 0.0
@@ -485,9 +544,8 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
                     if prev is not None:     # self-check of the class just refined
                         g, pred_g, on0, G0, before = prev
                         moved = float(np.max(np.abs(grid.fields(result, g)[0][on0] - before) / G0))
-                        if verbose:
-                            print(f"    refining class {g} moved the contour {moved / 1e3:.2g} km "
-                                  f"(predicted at most {pred_g / 1e3:.2g} km)")
+                        note = (f"    self-check: refining {labels[g]} moved the contour {km(moved)} "
+                                f"(estimated: at most {km(pred_g)})")
                         if np.isfinite(pred_g) and moved > pred_g > 0.0:
                             scale[g] *= moved / pred_g
                         checked[g] = True
@@ -509,14 +567,17 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
             err = err * scale
             pred = float(shift.sum()) if np.all(np.isfinite(shift)) else np.inf
             if verbose:
-                c = f"contour shift {pred / 1e3:.2g} km (tol {tol / 1e3:.2g}), " if np.isfinite(tol) else ""
-                print(f"  grids 2^{gN.tolist()}: {c}load errors (kg/m^2) "
-                      + ", ".join(f"{e:.2g}" for e in err))
+                c = f"contour within {km(pred)}, " if np.isfinite(tol) else "no contour yet, "
+                print(f"  {change}: {c}load within {load(err.sum())}", flush=True)
+            if detail:
+                c = f"contour shift {pred / 1e3:.2g} km (tolerance {tol / 1e3:.2g}), " if np.isfinite(tol) else ""
+                print(f"    {c}load errors (kg/m²) " + ", ".join(f"{e:.2g}" for e in err))
+                if note is not None:
+                    print(note)
             g = _class_to_widen(result, edge, err, error, gN, top, p, cover, max_N_log2, max_memory_GB)
             if g is not None:
-                if verbose:
-                    print(f"  grain class {g}: load {edge[g]:.2g} kg/m^2 at the edge of its domain: "
-                          f"domain doubled (x{2 ** int(dom[g] + 1)}), grid 2^{gN[g] + 1}")
+                change = (f"{labels[g]} reached the edge of its domain ({load(edge[g])}): domain "
+                          f"doubled, {grid_label(gN[g] + 1, dom[g] + 1)}")
                 dom[g] += 1
                 gN[g] += 1
                 top = max(top, int(gN[g]))
@@ -549,14 +610,19 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
                 prev = None
                 continue
             if new > max_N_log2 or _memory_GB(p, new_top) > max_memory_GB:
-                why = (f"2^{new} > 2^{max_N_log2} (max_N_log2)" if new > max_N_log2 else
-                       f"{_memory_GB(p, new_top):.1f} GB > max_memory_GB = {max_memory_GB:g}")
+                if new > max_N_log2:
+                    why, fix = (f"finer than {grid_label(max_N_log2)}, the largest allowed "
+                                f"(max_N_log2 = {max_N_log2})"), "max_N_log2"
+                else:
+                    why, fix = (f"of {grid_label(new)}, which would take the result to "
+                                f"{_memory_GB(p, new_top):.1f} GB (max_memory_GB = {max_memory_GB:g})"), \
+                        "max_memory_GB"
+                c = (f"the contour may be out by up to {km(pred)} (asked: {km(tol)}) and "
+                     if np.isfinite(tol) else "")
                 warn(
-                    f"grain class {g} needs more resolution than allowed ({why}); at 2^{gN[g]} its "
-                    f"predicted contour shift is {shift[g] / 1e3:.2g} km and load error {err[g]:.2g} kg/m^2 "
-                    f"(totals {pred / 1e3:.2g} km against contour_tol = {tol / 1e3:.2g} km, "
-                    f"{err.sum():.2g} kg/m^2 against error = {error:g} kg/m^2).  The result is that of "
-                    f"the last resolution.",
+                    f"The {min_load:g} kg/m² contour is not fully resolved: {labels[g]} needs a grid {why}. "
+                    f"As it is, {c}the load may be out by {load(err.sum())} (asked: {error:g} kg/m²). "
+                    f"Raise {fix}, or accept the result.",
                     ResolutionLimitWarning)
                 limited = True
                 break
@@ -565,6 +631,7 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
                 prev = (g, shift[g], on, G, grid.fields(result, g)[0][on])
             gN[g] = new
             top = new_top
+            change = f"{grid_label(new, dom[g])} for {labels[g]}" + (" (checking its estimate)" if check else "")
             q = copy_parameters(p)
             q.solver.Nx_log2 = top
             q.solver.Ny_log2 = top
@@ -576,15 +643,16 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
 
     wraps = edge.sum() > error
     if wraps:
-        lines = [f"  grain class {k}: {edge[k]:.2g} kg/m^2 (peak {peak[k]:.3g})"
+        lines = [f"  {labels[k]}: {load(edge[k])} at the edge (peak {load(peak[k])})"
                  for k in np.argsort(-edge, kind="stable") if edge[k] > 0.0]
         warn(
-            f"The ground load on the edge of the periodic domains sums to {edge.sum():.2g} kg/m^2, "
-            f"above error = {error:g} kg/m^2"
-            + (f" (and above min_load = {min_load:g}: the contour itself is cut)" if edge.sum() >= min_load else "")
-            + ": the deposit wraps around and re-enters at the other side (its domain could not be "
-              "doubled further).  Raise domX, domY, or max_N_log2.\n"
-            + "\n".join(lines[:Ng]),
+            f"The deposit reaches the edge of the domain and wraps around to the other side: the load "
+            f"at the edges sums to {load(edge.sum())}, more than the {error:g} kg/m² allowed"
+            + (f", and more than min_load ({min_load:g} kg/m²), so the contour itself is cut"
+               if edge.sum() >= min_load else "")
+            + ". Raise domX and domY (or max_N_log2, if the domain could not be doubled further).\n"
+            + "\n".join(lines[:5])
+            + (f"\n  and {len(lines) - 5} more classes" if len(lines) > 5 else ""),
             WrapAroundWarning)
 
     result.resolved_load = float(min_load)
@@ -595,10 +663,16 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
                           estimate_scale=scale,
                           edge_load=edge, grain_dom_log2=dom.copy(), peak_load=peak,
                           resolved=bool(pred <= tol and err.sum() <= error), wraps=bool(wraps),
-                          limited=limited, steps=steps)
-    if peak.sum() < min_load and verbose:
-        print(f"Note: the total load nowhere reaches min_load = {min_load:g} kg/m^2 "
-              f"(sum of the class peaks {peak.sum():.3g}).")
+                          limited=limited, steps=steps,
+                          diameter=np.array(p.grains.diameter, dtype=np.float64))
     if verbose:
-        print(info)
+        print(info if detail else info.summary(), flush=True)
     return result, info
+
+
+def _grids_label(gN, dom, labels) -> str:
+    """The grids of the first solve: "128 × 128 for every class", or their range."""
+    keys = {(int(n), int(d)) for n, d in zip(gN, dom)}
+    if len(keys) == 1:
+        return f"{grid_label(*keys.pop())} for every class"
+    return f"grids {grid_label(int(np.min(gN)))} to {grid_label(int(np.max(gN)))}"

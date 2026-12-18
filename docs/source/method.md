@@ -228,6 +228,23 @@ chooses each class's resolution:
   when the deposit still wraps around (the grid limit was reached); raise
   `domX`, `domY` then.
 
+It prints what it does in a few plain lines, naming the classes by diameter:
+
+```text
+Resolving the 0.1 kg/m² load contour: to within 0.5% of its size, with the load within 0.05 kg/m² everywhere
+ Area of interest: within 300 km of the vent. 34% of the erupted mass lands more than 450 km away and is not modelled (30 µm and 72 µm).
+  128 × 128 for every class: contour within 390 m, load within 0.018 kg/m²
+  256 × 256 for 72 µm: contour within 160 m, load within 0.0071 kg/m²
+  256 × 256 for 30 µm (checking its estimate): contour within 80 m, load within 0.0034 kg/m²
+  256 × 256 for 173 µm (checking its estimate): contour within 27 m, load within 0.0018 kg/m²
+Resolved after 3 refinements: the 0.1 kg/m² contour (about 69 km across) is within 27 m, and the load within 0.0018 kg/m², of the exact solution.
+  Grids: 128 × 128 for 416 µm and 1 mm; 256 × 256 for the rest.
+```
+
+`verbose="detail"` adds each estimate and self-check, and every class's
+estimates at the end; `verbose=False` prints only the warnings. The
+returned `LoadResolution` holds every estimate (`print(info)` lists them).
+
 On a Hekla case (ERA5, 2026-01-01; 0.1 kg/m² from 64²), `resolve_load`
 chose grids of 2^6 to 2^9 and took 42 s in Fortran. A uniform 512² grid,
 which is what one would otherwise run, took 88 s. Python and Fortran choose
@@ -240,6 +257,15 @@ class's emission is cut at the height above which its ash lands beyond 1.5
 times the radius, found from its advected settling trajectory. The deposit
 then holds exactly the mass emitted below the cut, and the printout gives
 the fraction dropped.
+
+Without an area of interest, `solve` notes the classes whose ash travels
+more than 1,000 km, for example "6 classes (8.2 to 39 µm) travel more than
+1,000 km (up to about 1,100 km)". Each class's domain spans the distance its
+ash travels, so these classes need large domains, and a grid of a given
+size resolves them coarsely; `resolve_load` refines them, at the cost of
+large grids. Most of their ash lands far from the area a hazard map
+covers: an area of interest leaves it out, and keeps their domains and
+grids small.
 
 When the wind turns with height, ash released above the cut can land back
 inside. That emission is kept in bands: the release heights landing outside

@@ -19,24 +19,29 @@ from ..queryreport import (print_text, print_title, print_warning,
                            query_change_value, query_choices, query_datetime,
                            query_latlon, query_met_file, query_set_value,
                            query_yes_no)
-from ..interest import cut_fraction, emission_bands, estimate_dispersal_distance, interest_region
+from ..interest import (INTEREST_MARGIN, cut_fraction, emission_bands,
+                        estimate_dispersal_distance)
 from ..utilities import latlon_point_to_utm_code, string_to_datetime
+from ..utilities.labels import class_labels, classes_label, diameter_label, diameter_range, km, percent
 
-# The messages about the emission that the area of interest cuts out
-# (set_model_parameters, at every solve): None prints each one; inside
-# report_cuts_once, (quiet, the messages printed so far).
+# The messages about the emission that the area of interest cuts out, and
+# about classes that travel far (set_model_parameters, at every solve): None
+# prints each one; inside report_cuts_once, (quiet, the messages printed so
+# far, detail).
 _cut_reports = contextvars.ContextVar("cut_reports", default=None)
 
 
 @contextlib.contextmanager
-def report_cuts_once(quiet: bool = False):
+def report_cuts_once(quiet: bool = False, detail: bool = False):
     """Print each message about the emission that the area of interest cuts
     out once inside this, however many solves there are (resolve_load's
     refinements, the members of an ensemble); with quiet, leave out the
-    information and print only the warnings, once.  Nested, the outer's
-    messages count and either's quiet holds."""
+    information and print only the warnings, once; with detail, also each
+    class's.  Nested, the outer's messages count and either's quiet and
+    detail hold."""
     outer = _cut_reports.get()
-    state = (quiet, set()) if outer is None else (outer[0] or quiet, outer[1])
+    state = ((quiet, set(), detail) if outer is None
+             else (outer[0] or quiet, outer[1], outer[2] or detail))
     token = _cut_reports.set(state)
     try:
         yield
@@ -44,14 +49,76 @@ def report_cuts_once(quiet: bool = False):
         _cut_reports.reset(token)
 
 
-def _report_cut(text: str, warning: bool = False) -> None:
+def _report_cut(text: str, warning: bool = False, detail: bool = False) -> None:
+    """Print text (a warning, or with detail only in report_cuts_once(detail=True))."""
     state = _cut_reports.get()
+    if detail and (state is None or not state[2]):
+        return
     if state is not None:
-        quiet, seen = state
+        quiet, seen, _ = state
         if text in seen or (quiet and not warning):
             return
         seen.add(text)
     (print_warning if warning else print_text)(text)
+
+
+def _area_words(solver) -> tuple[str, str]:
+    """The area of interest, and where the ash that is not modelled lands,
+    in words (interest.interest_region)."""
+    if solver.interest_extent.size == 4:
+        x0, x1, y0, y1 = (float(e) for e in solver.interest_extent)
+        far = max(np.hypot(x, y) for x in (x0, x1) for y in (y0, y1))
+        m = (INTEREST_MARGIN - 1.0) * far
+        return (f"the box {x0/1e3:g} to {x1/1e3:g} km east and {y0/1e3:g} to {y1/1e3:g} km north "
+                f"of the vent", f"more than {km(m)} outside it")
+    r = float(solver.interest_radius)
+    return f"within {km(r)} of the vent", f"more than {km(INTEREST_MARGIN * r)} away"
+
+
+def _report_far(params, distance) -> None:
+    """One line on the modelled classes whose ash travels over 1,000 km (why
+    it matters: the docs, method.md); a class the area of interest leaves out
+    entirely is not modelled, however far it would travel."""
+    distance = np.asarray(distance, dtype=float)
+    far = [j for j in range(params.grains.bins)
+           if distance[j] > 1000e3 and cut_fraction(params, j) < 1.0]
+    if not far:
+        return
+    d = np.asarray(params.grains.diameter, dtype=float)[far]
+    sizes = (diameter_label(d[0]) if len(far) == 1 else
+             f"{diameter_range(d.min(), d.max())}" if len(far) > 2 else
+             f"{diameter_range(d.min(), d.max()).replace(' to ', ' and ')}")
+    n = "1 class" if len(far) == 1 else f"{len(far)} classes"
+    verb = "travels" if len(far) == 1 else "travel"
+    _report_cut(f"{n} ({sizes}) {verb} more than 1,000 km (up to about {km(max(distance[far]))}).")
+
+
+def _report_cuts(params, cuts, gaps, lost) -> None:
+    """The emission that the area of interest leaves out: one line for all
+    the classes (each class's with detail)."""
+    labels = class_labels(params.grains.diameter)
+    d = params.grains.diameter
+    area, outside = _area_words(params.solver)
+    f = np.array([cut_fraction(params, j) for j in range(params.grains.bins)])
+    prop = np.asarray(params.grains.proportion, dtype=float)
+    cut = [j for j in range(params.grains.bins) if f[j] > 0.0]
+    if cut:
+        total = 100 * float(prop @ f) / float(prop.sum())
+        _report_cut(f"Area of interest: {area}. {percent(total)} of the erupted mass lands {outside} "
+                    f"and is not modelled ({classes_label(labels, d, cut)}).")
+    else:
+        _report_cut(f"Area of interest: {area}. All the erupted mass is modelled.")
+    for j in cut:
+        bands = ", ".join(f"{a/1e3:.2f}-{b/1e3:.2f}" for a, b in gaps[j] if b > a)
+        bands = f" and at {bands} km" if bands else ""
+        _report_cut(f"  {labels[j]}: emission above {cuts[j]/1e3:.2f} km{bands} "
+                    f"({percent(100 * f[j])} of its mass)", detail=True)
+    thin = [j for j in range(params.grains.bins) if lost[j] > 0.0]
+    if thin:
+        total = 100 * float(prop @ np.asarray(lost, dtype=float)) / float(prop.sum())
+        _report_cut(f"{percent(total)} of the erupted mass ({classes_label(labels, d, thin)}) lands inside "
+                    "the area of interest but is released in thin bands between heights whose ash "
+                    "lands outside, and is not modelled.", warning=True)
 
 
 def print_grain_parameters(grain_params):
@@ -720,10 +787,6 @@ def set_model_parameters(params, met, square=False):
     dispersal_distance = estimate_dispersal_distance(params, met, tops)
 
     for j in range(params.grains.bins):
-
-        if np.amax(dispersal_distance[j,:])>1000e3:
-            print_warning(f"Grain {j} with diameter {params.grains.diameter[j]} m is expected to disperse for {np.amax(dispersal_distance[j,:])/1000:.0f} km")
-        
         xScale[j] = dispersal_distance[j,0] + params.source.radius*3
         yScale[j] = dispersal_distance[j,1] + params.source.radius*3
 
@@ -739,18 +802,8 @@ def set_model_parameters(params, met, square=False):
     if cuts is not None:
         params.model.set_emission_cut(np.asarray(cuts, dtype=np.float64))
         params.model.set_emission_gaps(gaps)
-        _, where = interest_region(params.solver)
-        for j in range(params.grains.bins):
-            f = cut_fraction(params, j)
-            if f > 0.0:
-                bands = ", ".join(f"{a/1e3:.2f}-{b/1e3:.2f}" for a, b in gaps[j] if b > a)
-                bands = f" and at {bands} km" if bands else ""
-                _report_cut(f"Grain class {j}: emission above {cuts[j]/1e3:.2f} km{bands} "
-                            f"({100*f:.3g}% of its mass) lands {where} and is not modelled")
-            if lost[j] > 0.0:
-                _report_cut(f"Grain class {j}: {100*lost[j]:.3g}% of its mass lands inside, but in thin "
-                            f"bands of release heights between others landing outside, and is not modelled",
-                            warning=True)
+        _report_cuts(params, cuts, gaps, lost)
+    _report_far(params, np.amax(dispersal_distance, axis=1))
 
     return params
 

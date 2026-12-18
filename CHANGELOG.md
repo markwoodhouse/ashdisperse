@@ -82,6 +82,24 @@ found again.
   the least time.
 
 ### Changed
+- **`resolve_load` says what it does in plain words.** A headline (the
+  contour and the accuracy asked for), one line per solve (the grid of the
+  class just refined, and how close the contour and load are), and a verdict
+  with the grids, instead of lists of 2^N grids, every class's load errors
+  and octave ratios. Classes are named by diameter ("72 µm"), and distances
+  under 1 km are in m. `verbose="detail"` keeps the estimates, self-checks
+  and per-class table; `info.summary()` gives the verdict.
+  - The area of interest is one line, with the share of the erupted mass
+    that is not modelled (each class's with `"detail"`). The far-travel note
+    is one line, printed once: "6 classes (8.2 to 39 µm) travel more than
+    1,000 km (up to about 1,100 km)" (it gave one line per class, with the
+    diameter to 17 digits); the method docs say why it matters. It leaves
+    out the classes an area of interest drops entirely, which are not
+    modelled however far they would travel.
+  - Percentages are never in exponent form: 99.6% printed as "1e+02%".
+  - The resolution-limit and wrap-around warnings say what is wrong and what
+    to raise in plain words; the wrap-around warning lists the five classes
+    with most load at the edge.
 - **The command line reads `[met]` and `[run]`, as `ad.run` and the Fortran
   code do**, and its options override them: `ashdisperse hekla.toml` runs the
   file. The file may be given as `FILE` or `-p FILE`, `-m` also takes
