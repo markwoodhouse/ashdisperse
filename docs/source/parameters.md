@@ -203,6 +203,12 @@ ad.update_parameters(params, MER=2e6, Kappa_h=200.0, Nx_log2=9, interest_radius=
 ad.save_parameters(params, "hekla_2.toml")
 ```
 
+`update_parameters` takes any key of the `[source]`, `[solver]`, `[physical]`
+and `[output]` sections (but `utmcode`, which follows from the vent), and
+changes `params` itself. It reads them as a parameter file is read, and checks
+the whole set: a change that leaves it inconsistent is refused, and `params`
+stays as it was. `help(ad.update_parameters)` lists the keys.
+
 Changing `PlumeHeight` also moves the top of any emission profile that reaches
 the plume top; the other profiles stay where they are.
 

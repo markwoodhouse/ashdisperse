@@ -91,6 +91,18 @@ found again.
 - **`update_parameters` takes every key of the `[source]`, `[solver]`,
   `[physical]` and `[output]` sections**, with `element_min_N_log2`,
   `element_split` and `grain_dom_log2` added, and has a docstring.
+  - It reads the changes as a parameter file is read, with the same
+    conversions and checks, so a key added to the parameter file needs no
+    change here. The docstring lists the keys.
+  - The whole set is checked: a change that leaves it inconsistent, such as
+    an emission top above a lowered plume top, fails at the call rather
+    than at the solve, and leaves the parameters as they were. Some error
+    messages now come from the parameter classes ("In SourceParameters,
+    MER must be positive").
+  - A misspelt key is refused with a suggestion (`MRE`: "did you mean
+    'MER'?").
+  - `blh`, `u_star`, `heat_flux` and `mixing_length` are kept while
+    `Kappa_v_model` is "none", for a model set later.
 - **Output heights are optional, and there are none by default.** A parameter
   file without an `[output]` section, and `OutputParameters()`, used to keep
   concentrations at 41 heights up to 40 km; now only the ground is kept. Its

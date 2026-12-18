@@ -1,12 +1,11 @@
+import difflib
 import os
-from typing import Optional
+import textwrap
 
 import numpy as np
 import toml
 
-from ..queryreport import is_valid_lat, is_valid_lon
 from ..records import optional_record, record
-from ..utilities import latlon_point_to_utm_code
 from ..warn import warn
 from .emission_params import (EmissionParameters,
                               Suzuki_k_from_peak, _emission_dict)
@@ -67,6 +66,12 @@ class Parameters:
         self.output = None
 
     def update(self, with_utm: bool=True):
+        self.check(with_utm)
+        _ = self.met.validate()
+
+    def check(self, with_utm: bool=True):
+        """The checks of update, without the met data (which the solve
+        sets)."""
         if with_utm:
             self.source.utm_from_latlon()
         _ = self.source.validate()
@@ -88,7 +93,6 @@ class Parameters:
         if self.solver.grain_dom_log2.size > 0 and self.solver.grain_dom_log2.size != self.grains.bins:
             raise ValueError("solver.grain_dom_log2 must have one entry per grain class")
         _ = self.physical.validate()
-        _ = self.met.validate()
         _ = self.output.validate()
 
 
@@ -195,315 +199,6 @@ def copy_parameters(A):
     return new_A
 
 
-def update_parameters(
-    A,
-    *,
-    name=None,
-    domX=None,
-    domY=None,
-    minN_log2=None,
-    maxN_log2=None,
-    epsilon=None,
-    fft_tol=None,
-    met_cheb_N=None,
-    z_top=None,
-    upper_map_factor=None,
-    element_factor=None,
-    grain_N_log2=None,
-    Nx_log2=None,
-    Ny_log2=None,
-    grains=None,
-    emissions: Optional[ list[dict[str,int | float]] | str ] = None,
-    latitude=None,
-    longitude=None,
-    radius=None,
-    PlumeHeight=None,
-    MER=None,
-    duration=None,
-    Kappa_h=None,
-    Kappa_v=None,
-    g=None,
-    mu=None,
-    start=None,
-    stop=None,
-    step=None,
-    met_fit_tol=None,
-    fft_window=None,
-    interest_radius=None,
-    interest_extent=None,
-    Kappa_v_z=None,
-    Kappa_v_model=None,
-    blh=None,
-    u_star=None,
-    heat_flux=None,
-    mixing_length=None,
-    banded=None,
-    met_partition=None,
-    element_min_N_log2=None,
-    element_split=None,
-    grain_dom_log2=None,
-):
-    """Change the parameters A in place, and return them.
-
-    Every key of the [source], [solver], [physical] and [output] sections of
-    a parameter file can be given by its name (all by keyword), except
-    utmcode, which follows from latitude and longitude.  The grain classes
-    and their emission profiles are changed together: grains, a list of
-    dicts with the keys class, diameter, density, proportion (and
-    settling_speed for all or none), and emissions, a list of dicts with
-    the keys class, lower, upper and Suzuki_k or Suzuki_peak (and profile),
-    or "single" to give every class the first class's profile.  Kappa_v_z
-    needs Kappa_v.  start, stop and step NaN: no output heights.
-    """
-
-    if name is not None and not isinstance(name, str):
-        raise TypeError(f"update_parameters: name must be a str, not {type(name).__name__}")
-
-    # solver
-    if domX is not None:
-        A.solver.domX = domX
-    if domY is not None:
-        A.solver.domY = domY
-    if minN_log2 is not None:
-        A.solver.minN_log2 = minN_log2
-    if maxN_log2 is not None:
-        A.solver.maxN_log2 = maxN_log2
-    if epsilon is not None:
-        A.solver.epsilon = epsilon
-    if fft_tol is not None:
-        A.solver.fft_tol = fft_tol
-    if met_cheb_N is not None:
-        A.solver.met_cheb_N = met_cheb_N
-    if z_top is not None:
-        A.solver.z_top = z_top
-    if upper_map_factor is not None:
-        _warn_upper_map_factor(upper_map_factor, "update_parameters")
-        A.solver.upper_map_factor = upper_map_factor
-    if met_fit_tol is not None:
-        A.solver.met_fit_tol = float(met_fit_tol)
-    if banded is not None:
-        A.solver.banded = bool(banded)
-    if met_partition is not None:
-        A.solver.met_partition = str(met_partition)
-    if fft_window is not None:
-        A.solver.fft_window = int(fft_window)
-    if interest_radius is not None:
-        A.solver.interest_radius = float(interest_radius)
-    if interest_extent is not None:
-        A.solver.set_interest_extent(np.array(interest_extent, dtype=np.float64).ravel())
-    if Kappa_v_z is not None and Kappa_v is None:
-        raise ValueError("Kappa_v_z needs Kappa_v (the values at those heights)")
-    if Kappa_v_model is not None:
-        A.physical.Kappa_v_model = str(Kappa_v_model)
-        A.physical.clear_Kappa_v_model_table()
-    if blh is not None:
-        A.physical.blh = np.float64(blh)
-    if u_star is not None:
-        A.physical.u_star = np.float64(u_star)
-    if heat_flux is not None:
-        A.physical.heat_flux = np.float64(heat_flux)
-    if mixing_length is not None:
-        A.physical.mixing_length = np.float64(mixing_length)
-    if element_factor is not None:
-        A.solver.element_factor = element_factor
-    if element_min_N_log2 is not None:
-        A.solver.element_min_N_log2 = int(element_min_N_log2)
-    if element_split is not None:
-        A.solver.element_split = float(element_split)
-    if grain_dom_log2 is not None:
-        A.solver.set_grain_dom_log2(np.array(grain_dom_log2, dtype=np.int64).ravel())
-    if grain_N_log2 is not None:
-        A.solver.set_grain_N_log2(np.array(grain_N_log2, dtype=np.int64))
-    if Nx_log2 is not None:
-        A.solver.Nx_log2 = Nx_log2
-    if Ny_log2 is not None:
-        A.solver.Ny_log2 = Ny_log2
-
-    # grains
-    if grains is not None:
-        if not isinstance(grains, list):
-            raise ValueError(
-                "in update_parameters, grains must be a list of dicts; "
-                + "received {}".format(grains)
-            )
-        if not all(
-            "class" in g and "diameter" in g and "density" in g and "proportion" in g
-            for g in grains
-        ):
-            raise ValueError(
-                "in update parameters, grains must be a list of dicts with "
-                + "dict containing the keys 'class', 'diameter', 'density',"
-                + " 'proportion'; received {}".format(grains)
-            )
-        grains = sorted(grains, key=lambda p: p["class"], reverse=False)
-        diameter = [g['diameter'] for g in grains]
-        density = [g['density'] for g in grains]
-        proportion = [g['proportion'] for g in grains]
-        A.grains.from_lists(_f64(diameter), _f64(density), _f64(proportion))
-        # optional 'settling_speed' (m/s, constant in height): all classes or none
-        given = ["settling_speed" in g for g in grains]
-        if any(given) and not all(given):
-            raise ValueError("in update parameters, give settling_speed for every grain class or none")
-        if all(given):
-            A.grains.set_settling_speed(np.array([g["settling_speed"] for g in grains], dtype=np.float64))
-        A.grains.validate()
-
-    if emissions is not None:
-        if isinstance(emissions, list):
-            if not all(
-                "class" in g and "lower" in g and "upper" in g and ("Suzuki_k" in g or "Suzuki_peak" in g)
-                for g in emissions
-            ):
-                raise ValueError(
-                    "in update parameters, emissions must be a list of dicts with "
-                    + "dict containing the keys 'class', 'lower', 'upper',"
-                    + f" and either 'Suzuki_k' or 'Suzuki_peak'; received {emissions}"
-                )
-            emissions = sorted(emissions, key=lambda p: p["class"], reverse=False)
-            profile_list = []
-            lower_list = []
-            upper_list = []
-            Suzuki_k_list = []
-            for this_emission in emissions:
-                profile = this_emission.get("profile", 0)   # 0: Suzuki, 1: uniform
-                lower = this_emission["lower"]
-                upper = this_emission["upper"]
-                if "Suzuki_peak" in this_emission:
-                    Suzuki_k = Suzuki_k_from_peak(this_emission["Suzuki_peak"],lower,upper)
-                else:
-                    Suzuki_k = this_emission["Suzuki_k"]
-                profile_list.append(profile)
-                lower_list.append(lower)
-                upper_list.append(upper)
-                Suzuki_k_list.append(Suzuki_k)
-            
-            A.emission.from_lists(_f64(lower_list), _f64(upper_list), _i64(profile_list), _f64(Suzuki_k_list))
-        elif isinstance(emissions, str):
-            if emissions == 'single':
-                profile_list = [A.emission.profile[0] for _ in range(A.grains.bins)]
-                lower_list = [A.emission.lower[0] for _ in range(A.grains.bins)]
-                upper_list = [A.emission.upper[0] for _ in range(A.grains.bins)]
-                Suzuki_k_list = [A.emission.Suzuki_k[0] for _ in range(A.grains.bins)]
-
-                A.emission.from_lists(_f64(lower_list), _f64(upper_list), _i64(profile_list),
-                                      _f64(Suzuki_k_list))
-            else:
-                raise ValueError("in update_parameters, emissions must be a list of dicts or the string 'single'; "
-                    + f"received {emissions}")
-
-        else:
-            raise ValueError(
-                "in update_parameters, emissions must be a list of dicts or the string 'single'; "
-                + f"received {emissions}"
-            )
-    
-    if not (grains is not None) == (emissions is not None):
-        raise ValueError("Need to update both grains and emissions")
-
-    # source
-    if name is not None:
-        A.source.name = name
-    if latitude is not None:
-        if is_valid_lat(latitude):
-            A.source.latitude = np.float64(latitude)
-        else:
-            raise ValueError(
-                "In update_parameters, latitude must be a valid latitude in "
-                + " decimal degrees"
-            )
-    if longitude is not None:
-        if is_valid_lon(longitude):
-            A.source.longitude = np.float64(longitude)
-        else:
-            raise ValueError(
-                "In update_parameters, latitude must be a valid longitude in "
-                + " decimal degrees"
-            )
-    if (latitude is not None) or (longitude is not None):
-        A.source.utmcode = latlon_point_to_utm_code(
-            A.source.latitude, A.source.longitude
-        )
-
-    if radius is not None:
-        if radius < 0:
-            raise ValueError("In update_parameters, radius must be positive")
-        A.source.radius = np.float64(radius)
-
-    if PlumeHeight is not None:
-        if PlumeHeight < 0:
-            raise ValueError("In update_parameters, PlumeHeight must be positive")
-        # emission up to the plume top stays up to the plume top (unless the
-        # emissions are given in this call)
-        if not isinstance(emissions, list):
-            H = A.source.PlumeHeight
-            for j in range(A.emission.len()):
-                if abs(A.emission.upper[j] - H) <= 1e-12 * H:
-                    A.emission.upper[j] = float(PlumeHeight)
-        A.source.PlumeHeight = np.float64(PlumeHeight)
-
-    if MER is not None:
-        if MER < 0:
-            raise ValueError("In update_parameters, MER must be positive")
-        A.source.MER = np.float64(MER)
-
-    if duration is not None:
-        if duration < 0:
-            raise ValueError("In update_parameters, duration must be positive")
-        A.source.duration = np.float64(duration)
-
-    # physical
-    if Kappa_h is not None:
-        if Kappa_h < 0:
-            raise ValueError("In PhysicalParameters, Kappa_h must be positive")
-        A.physical.Kappa_h = np.float64(Kappa_h)
-
-    if Kappa_v is not None:
-        # a number (constant) or values at the heights Kappa_v_z
-        set_Kappa_v(A.physical, Kappa_v, Kappa_v_z)
-
-    if g is not None:
-        if g <= 0:
-            raise ValueError("In PhysicalParameters, g must be positive")
-        A.physical.g = np.float64(g)
-
-    if mu is not None:
-        if mu <= 0:
-            raise ValueError("In PhysicalParameters, mu must be positive")
-        A.physical.mu = np.float64(mu)
-
-    # wind_speed = met.max_wind_speed(A.source.PlumeHeight)
-    # ws = met.settling_speed_value(A, 0.0)
-    # A.met = MetParameters(wind_speed, ws)
-
-    # A.model.from_params(A.solver, A.met, A.source, A.grains, A.physical)
-
-    A.output.set(start, stop, step)
-
-    return A
-
-
-def save_parameters(params, file="parameters.toml"):
-    if os.path.exists(file):
-        print(
-            "WARNING: {outname} already exists and will be replaced".format(
-                outname=file
-            )
-        )
-
-    pdict = {
-        "source": _source_dict(params.source),
-        "grains": _grains_dict(params.grains),
-        "emission": _emission_dict(params.emission),
-        "solver": _solver_dict(params.solver),
-        "physical": _physical_dict(params.physical),
-    }
-    if params.output.Nz > 0:
-        pdict["output"] = _output_dict(params.output)
-    
-    with open(file, "w") as f:
-        toml.dump(pdict,f)
-
-
 def read_parameter_file(file) -> dict:
     """The sections of a parameter file, as a dictionary; warns about those,
     and their keys, that are not read."""
@@ -594,6 +289,174 @@ def _warn_utmcode(source: SourceParameters, file) -> None:
     if given not in (0, source.utmcode):
         warn(f"{file}: [source] utmcode = {given} is ignored: the UTM zone is always that "
              f"of the vent, {source.utmcode}")
+
+
+def update_parameters(A, **changes):
+    """Change the parameters A in place, and return them.
+
+    Every key of the [source], [solver], [physical] and [output] sections of
+    a parameter file can be given by its name, by keyword (the list below),
+    except utmcode, which follows from latitude and longitude.  A key given
+    as None is left as it is.  The changes are read as a parameter file is,
+    with the same conversions and checks, and the whole set is then
+    checked: a change that leaves it inconsistent fails here, and leaves A
+    as it was.
+
+    - PlumeHeight also moves the top of any emission profile that reaches
+      the plume top (unless emissions are given as a list).
+    - Kappa_v alone is a constant; with Kappa_v_z, the values at those
+      heights.  Kappa_v_z needs Kappa_v.
+    - start, stop and step: those not given keep their values, or take the
+      defaults (0, 40 km and 1 km) if there were no heights; all three NaN:
+      no output heights.
+    - The grain classes and their emission profiles are changed together:
+      grains, a list of dicts with the keys class, diameter, density,
+      proportion (and settling_speed for all or none), and emissions, a list
+      of dicts with the keys class, lower, upper and Suzuki_k or Suzuki_peak
+      (and profile), or "single" to give every class the first class's
+      profile.
+    """
+    changes = {k: v for k, v in changes.items() if v is not None}
+    _check_update_keys(changes)
+    if "name" in changes and not isinstance(changes["name"], str):
+        raise TypeError(f"update_parameters: name must be a str, not {type(changes['name']).__name__}")
+    if "Kappa_v_z" in changes and "Kappa_v" not in changes:
+        raise ValueError("Kappa_v_z needs Kappa_v (the values at those heights)")
+    grains, emissions = changes.pop("grains", None), changes.pop("emissions", None)
+    if (grains is None) != (emissions is None):
+        raise ValueError("Need to update both grains and emissions")
+    if "upper_map_factor" in changes:
+        _warn_upper_map_factor(changes["upper_map_factor"], "update_parameters")
+
+    d = _parameter_dict(A)
+    d.setdefault("output", {})
+    # kept while the model is "none", so that a later model has them
+    d["physical"].update({k: getattr(A.physical, k) for k in _KAPPA_V_MODEL_KEYS})
+    changed = {_SECTION_OF[k] for k in changes}
+
+    if grains is not None:
+        d["grains"] = _grains_section(grains)
+        d["emission"] = _emission_section(emissions, d["emission"], len(d["grains"]["diameter"]))
+        changed |= {"grains", "emission"}
+    if "PlumeHeight" in changes and not isinstance(emissions, list):
+        # emission up to the plume top stays up to the plume top
+        H = float(A.source.PlumeHeight)
+        d["emission"]["upper"] = [float(changes["PlumeHeight"]) if abs(u - H) <= 1e-12 * H else u
+                                  for u in d["emission"]["upper"]]
+        changed.add("emission")
+    if "Kappa_v" in changes and "Kappa_v_z" not in changes:
+        d["physical"].pop("Kappa_v_z", None)
+    heights = {k: changes.pop(k) for k in ("start", "stop", "step") if k in changes}
+    if heights:
+        output = OutputParameters(**d["output"])
+        output.set(**heights)
+        d["output"] = _output_dict(output)
+    for k, v in changes.items():
+        d[_SECTION_OF[k]][k] = v
+
+    new = parameters_from_dict(d)
+    new.solver.emission_breakpoints = A.solver.emission_breakpoints
+    new.check()
+    # the sections that did not change keep what a solve added to them
+    for section in changed:
+        setattr(A, section, getattr(new, section))
+    return A
+
+
+# the keyword of update_parameters -> its section of a parameter file
+_SECTION_OF = {k: s for s in ("source", "solver", "physical", "output")
+               for k in _FILE_KEYS[s] - {"utmcode"}}
+_UPDATE_KEYS = set(_SECTION_OF) | {"grains", "emissions"}
+_KAPPA_V_MODEL_KEYS = ("Kappa_v_model", "blh", "u_star", "heat_flux", "mixing_length")
+
+update_parameters.__doc__ += "\n    The keys, by section:\n\n" + "".join(
+    textwrap.fill(", ".join(sorted(k for k in _SECTION_OF if _SECTION_OF[k] == s)), 76,
+                  initial_indent=f"    - [{s}] ", subsequent_indent="      ",
+                  break_on_hyphens=False) + "\n"
+    for s in ("source", "solver", "physical", "output")) + "    - grains, emissions (above)\n"
+
+
+def _check_update_keys(changes: dict) -> None:
+    for k in changes:
+        if k in _UPDATE_KEYS:
+            continue
+        message = f"update_parameters() got an unexpected keyword argument '{k}'"
+        if k == "utmcode":
+            message += ": utmcode follows from latitude and longitude"
+        else:
+            close = difflib.get_close_matches(k, sorted(_UPDATE_KEYS), n=1)
+            if close:
+                message += f"; did you mean '{close[0]}'?"
+        raise TypeError(message)
+
+
+def _grains_section(grains) -> dict:
+    """The [grains] section from update_parameters' grains (a list of dicts)."""
+    if not isinstance(grains, list):
+        raise ValueError(f"in update_parameters, grains must be a list of dicts; received {grains}")
+    if not all(isinstance(g, dict) and {"class", "diameter", "density", "proportion"} <= set(g)
+               for g in grains):
+        raise ValueError(
+            "in update_parameters, grains must be a list of dicts with the keys 'class', "
+            f"'diameter', 'density' and 'proportion'; received {grains}")
+    grains = sorted(grains, key=lambda g: g["class"])
+    section = {k: [g[k] for g in grains] for k in ("diameter", "density", "proportion")}
+    # optional settling_speed (m/s, constant in height): all classes or none
+    given = ["settling_speed" in g for g in grains]
+    if any(given) and not all(given):
+        raise ValueError("in update_parameters, give settling_speed for every grain class or none")
+    if all(given):
+        section["settling_speed"] = [g["settling_speed"] for g in grains]
+    return section
+
+
+def _emission_section(emissions, current: dict, bins: int) -> dict:
+    """The [emission] section from update_parameters' emissions: a list of
+    dicts, or "single" for the first class of the current section (a dict)
+    for each of the bins classes."""
+    if isinstance(emissions, str) and emissions == "single":
+        return {k: [current[k][0]] * bins for k in ("lower", "upper", "profile", "Suzuki_k")}
+    if not isinstance(emissions, list):
+        raise ValueError("in update_parameters, emissions must be a list of dicts or the string "
+                         f"'single'; received {emissions}")
+    if not all(isinstance(e, dict) and {"class", "lower", "upper"} <= set(e)
+               and ("Suzuki_k" in e or "Suzuki_peak" in e) for e in emissions):
+        raise ValueError(
+            "in update_parameters, emissions must be a list of dicts with the keys 'class', "
+            f"'lower', 'upper', and either 'Suzuki_k' or 'Suzuki_peak'; received {emissions}")
+    emissions = sorted(emissions, key=lambda e: e["class"])
+    return {
+        "lower": [e["lower"] for e in emissions],
+        "upper": [e["upper"] for e in emissions],
+        "profile": [e.get("profile", 0) for e in emissions],      # 0: Suzuki, 1: uniform
+        "Suzuki_k": [Suzuki_k_from_peak(e["Suzuki_peak"], e["lower"], e["upper"])
+                     if "Suzuki_peak" in e else e["Suzuki_k"] for e in emissions],
+    }
+
+
+def _parameter_dict(params) -> dict:
+    """The sections of a parameter file that params give (save_parameters)."""
+    d = {
+        "source": _source_dict(params.source),
+        "grains": _grains_dict(params.grains),
+        "emission": _emission_dict(params.emission),
+        "solver": _solver_dict(params.solver),
+        "physical": _physical_dict(params.physical),
+    }
+    if params.output.Nz > 0:
+        d["output"] = _output_dict(params.output)
+    return d
+
+
+def save_parameters(params, file="parameters.toml"):
+    if os.path.exists(file):
+        print(
+            "WARNING: {outname} already exists and will be replaced".format(
+                outname=file
+            )
+        )
+    with open(file, "w") as f:
+        toml.dump(_parameter_dict(params), f)
 
 
 def _check_keys(paramset: dict, file) -> None:

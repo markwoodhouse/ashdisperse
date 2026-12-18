@@ -160,16 +160,42 @@ def test_run_warns_about_keys_it_does_not_use(monkeypatch):
 
 
 def test_update_parameters_takes_every_file_key():
-    import inspect
-
     from ashdisperse.params.params import _FILE_KEYS
-    names = set(inspect.signature(ad.update_parameters).parameters)
     for section in ("source", "solver", "physical", "output"):
-        assert not _FILE_KEYS[section] - names - {"utmcode"}, section
+        for key in _FILE_KEYS[section] - {"utmcode"}:
+            assert f" {key}," in ad.update_parameters.__doc__ or f" {key}\n" in ad.update_parameters.__doc__, key
     p = ad.load_parameters(str(DATA.parents[1] / "hekla.toml"))
     ad.update_parameters(p, element_split=3000.0, element_min_N_log2=5, grain_dom_log2=[0, 1, 0, 0, 2])
     assert p.solver.element_split == 3000.0 and p.solver.element_min_N_log2 == 5
     assert p.solver.grain_dom_log2.tolist() == [0, 1, 0, 0, 2]
+    with pytest.raises(TypeError, match="did you mean 'MER'"):
+        ad.update_parameters(p, MRE=2e6)
+    with pytest.raises(TypeError, match="utmcode follows from latitude and longitude"):
+        ad.update_parameters(p, utmcode=32627)
+
+
+def test_update_parameters_checks_the_whole_set():
+    p = ad.load_parameters(str(DATA.parents[1] / "hekla.toml"))
+    before = ad.params.params._parameter_dict(p)
+    source, solver = p.source, p.solver
+    # an emission top above the new plume top: refused here, and p is unchanged
+    p.emission.upper[1] = 0.5 * p.source.PlumeHeight
+    before["emission"]["upper"][1] = p.emission.upper[1]
+    with pytest.raises(ValueError, match="upper must not exceed the plume height"):
+        ad.update_parameters(p, MER=5e6, PlumeHeight=0.4 * p.source.PlumeHeight)
+    with pytest.raises(ValueError, match="MER must be positive"):
+        ad.update_parameters(p, MER=-1.0, Nx_log2=6)
+    assert ad.params.params._parameter_dict(p) == before
+    # None leaves a key as it is; only the sections changed are replaced
+    ad.update_parameters(p, MER=None, Kappa_h=150.0)
+    assert p.source is source and p.solver is solver and p.physical.Kappa_h == 150.0
+    # the Kappa_v_model settings are kept while the model is "none"
+    ad.update_parameters(p, blh=750.0)
+    ad.update_parameters(p, Kappa_v_model="boundary-layer")
+    assert p.physical.blh == 750.0 and p.physical.Kappa_v_model == "boundary-layer"
+    # the UTM zone follows the vent
+    ad.update_parameters(p, longitude=175.57, latitude=-39.28)
+    assert p.source.utmcode == 32760
 
 
 def test_cut_messages_once(capsys):
