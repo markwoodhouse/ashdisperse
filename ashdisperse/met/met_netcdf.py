@@ -197,7 +197,10 @@ class MetDataset:
                         geopot_q = geopot * units("m^2/s^2")
 
                     height = metcalc.geopotential_to_height(geopot_q)
-                    dat["height"] = height.metpy.convert_units("m")
+                    # plain values in m (the units in the attributes): a
+                    # quantity in the dataset loses its units, with a
+                    # warning, at every interpolation
+                    dat["height"] = height.metpy.convert_units("m").metpy.dequantify()
                     dat["height"].attrs.update({
                         "long_name": "Geometric height from geopotential",
                         "units": "m",
@@ -366,27 +369,27 @@ class MetProfileExtractor:
         else:
             raise KeyError("No height or geopotential variable found in dataset")
         
-        Z = Z.values * Z.metpy.units
+        Z = Z.metpy.unit_array
         Z = Z.to("m")
 
         # --- Extract wind components ---
         U = data_interp["wind_u"]
-        U = U.values * U.metpy.units
+        U = U.metpy.unit_array
         U = U.to("m/s")
 
         V = data_interp["wind_v"]
-        V = V.values * V.metpy.units
+        V = V.metpy.unit_array
         V = V.to("m/s")
 
         # --- Extract temperature ---
         T = data_interp["temperature"]
-        T = T.values * T.metpy.units
+        T = T.metpy.unit_array
         T = T.to("K")
 
         # --- Extract relative humidity ---
         if "rel_humidity" in data_interp:
             RH = data_interp["rel_humidity"]
-            RH = RH.values * RH.metpy.units
+            RH = RH.metpy.unit_array
             RH = RH.to("%")
         else:       # (older ERA5 downloads): dry air
             warn("met data without relative humidity: the air density is "
@@ -400,7 +403,7 @@ class MetProfileExtractor:
             P = data_interp["level"]
         else:
             raise KeyError("No pressure coordinate found in dataset")
-        P = P.values * P.metpy.units
+        P = P.metpy.unit_array
         P = P.to("Pa")
         
         # --- Compute derived quantities ---

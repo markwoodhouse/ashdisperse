@@ -47,7 +47,6 @@ def _solve(**kw):
     return p, met, ad.solve(p, met)
 
 
-@pytest.mark.filterwarnings("ignore::ashdisperse.GrainResolutionWarning")
 def test_run_solves_and_writes_what_the_file_names(capsys):
     _, _, ref = _solve()
     r = ad.run(_file(BASE + MET), quiet=True)
@@ -63,7 +62,6 @@ def test_run_solves_and_writes_what_the_file_names(capsys):
                           ad.raster(ref, resolution=5000.0, extent=[-50e3, 50e3, -20e3, 80e3]).ash_load.values)
 
 
-@pytest.mark.filterwarnings("ignore::ashdisperse.GrainResolutionWarning")
 def test_run_resolves_min_load():
     p, met, _ = _solve()
     ref, _ = ad.resolve_load(p, met, 1.0, error=0.4, contour_tol=2000.0, max_N_log2=6, verbose=False)
@@ -74,7 +72,6 @@ def test_run_resolves_min_load():
     assert np.array_equal(r.C0_FT, ref.C0_FT)
 
 
-@pytest.mark.filterwarnings("ignore::ashdisperse.GrainResolutionWarning")
 def test_run_ensemble():
     members = ("[[ensemble]]\nMER = 2e6\nduration = 3600.0\n"
                "[[ensemble]]\nproportion = [0.2, 0.8]\nprofile = [1, 1]\nupper = [8000.0, 9000.0]\n")
@@ -95,7 +92,6 @@ def test_run_ensemble():
         ad.run(_file(BASE + MET + "[[ensemble]]\nupper = [8000.0]\n"), quiet=True)
 
 
-@pytest.mark.filterwarnings("ignore::ashdisperse.GrainResolutionWarning")
 def test_run_profile_file_and_position():
     z = np.array([0.0, 5e3, 20e3])
     Path("met.txt").write_text("# z u v\n" + "\n".join(f"{a}, 10.0  {b}  # wind" for a, b in zip(z, (0.0, 5.0, 5.0))))

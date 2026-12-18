@@ -246,6 +246,7 @@ def apply_Kappa_v_model(parameters, met):
     if ph.Kappa_v_model == "none":
         ph.clear_Kappa_v_model_table()
         return parameters
+    ph.validate()          # before the model is evaluated with its settings
     use_bl, use_local, B, zl, Kl = _model_parts(ph, met)
     z, values = Kappa_v_model_table(ph, met)
     ph.set_Kappa_v_model_table(z, values)

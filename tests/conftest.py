@@ -21,3 +21,7 @@ def pytest_configure(config):
     # Not in pyproject.toml: pytest would import numba for it before the
     # settings above are made, and numba reads them when it is imported.
     config.addinivalue_line("filterwarnings", "error::numba.core.errors.NumbaPendingDeprecationWarning")
+    # Many tests solve on coarse grids on purpose, and would each warn that
+    # classes are not resolved; the tests of the warning catch it with
+    # pytest.warns, which this does not affect.
+    config.addinivalue_line("filterwarnings", "ignore::ashdisperse.GrainResolutionWarning")

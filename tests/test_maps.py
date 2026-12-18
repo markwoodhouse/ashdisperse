@@ -221,7 +221,8 @@ def test_geopackage_and_its_styles(tmp_path):
     with pytest.warns(ad.AshDisperseWarning, match="is replaced"):
         ad.write_geopackage(f, P.sel(level=1.4), crs="EPSG:4326")
     assert set(gpd.list_layers(f).name) == {"Disturbing", "vent", "layer_styles"}
-    with pytest.raises(ValueError, match="nowhere reaches"):
+    with pytest.raises(ValueError, match="nowhere reaches"), \
+            pytest.warns(ad.AshDisperseWarning, match="has no layer"):
         ad.write_geopackage(f, P.sel(level=1e6))
 
 
@@ -313,7 +314,7 @@ def test_a_geotiff_around_the_world_is_put_together(tmp_path):
     x = da.x.values
     assert x[-1] - x[0] < 0.05 * maps.period(3857) and np.allclose(np.diff(x), x[1] - x[0])
     assert np.isfinite(da.values).sum() == pytest.approx(np.isfinite(wide.values).sum(), rel=0.02)
-    i = int(np.nanargmax(np.nanmax(da.values, axis=0)))
+    i = int(np.argmax(np.nan_to_num(da.values, nan=-np.inf).max(axis=0)))     # (columns of NaN: -inf)
     lon = maps.transform(3857, 4326, x[i], -4.7e6)[0] % 360.0
     at = maps.transform(4326, 32760, 175.57, -39.28)
     assert lon == pytest.approx(maps.transform(32760, 4326, at[0] + 500e3, at[1])[0] % 360.0, abs=0.3)

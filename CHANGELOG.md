@@ -182,7 +182,20 @@ found again.
 - Docs: how the elements are solved, the agreement with the Fortran code and
   the solve times of both.
 
+### Removed
+- The old forms `update_parameters(params, met, ...)` and
+  `refine(result, parameters, met_data)`, deprecated in 0.9.0: every
+  setting of `update_parameters` is by keyword, and `refine` takes
+  `(parameters, met_data, previous)`. The old `refine` order is refused
+  with a message saying so.
+
 ### Fixed
+- Loading met data no longer warns, hundreds of times in a session, that
+  units are stripped (`UnitStrippedWarning`): the heights derived from
+  geopotential are kept as plain values in m, and the profiles are taken
+  with their units directly. The profiles are the same, bit for bit.
+- A `Kappa_v_model` with a zero `mixing_length` or `blh` is refused before
+  the model is evaluated with it (a division by zero first).
 - **The winds are turned from true north to the grid north of the vent's UTM
   zone.** Before, the deposit was turned about the vent by the angle between
   them: 0.9° for Ruapehu, 1.2° for Hekla, at most 3°. Its shape does not

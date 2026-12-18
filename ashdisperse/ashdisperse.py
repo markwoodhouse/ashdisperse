@@ -19,7 +19,6 @@ Example:
     result.to_geotiff("AshLoad.tif", threshold=1e-4)
 """
 import time
-import warnings
 
 import numpy as np
 from numba import get_num_threads, parallel_chunksize
@@ -163,15 +162,9 @@ def refine(parameters, met_data, previous, full=False, timer=False):
     |C0| >= fft_tol |C0(0, 0)| are copied, with their convergence flags,
     unless full=True; the other modes are solved.  With full=True the
     result equals solve(parameters, met_data).  parameters are not changed.
-
-    The old order refine(previous, parameters, met_data) still works, with
-    a DeprecationWarning.
     """
     if isinstance(parameters, AshDisperseResult):
-        warnings.warn("refine(result, parameters, met_data) is deprecated: "
-                      "call refine(parameters, met_data, result).",
-                      DeprecationWarning, stacklevel=2)
-        parameters, met_data, previous = met_data, previous, parameters
+        raise TypeError("refine takes (parameters, met_data, previous): the previous result comes last")
     if not isinstance(previous, AshDisperseResult):
         raise TypeError(f"refine: previous must be an AshDisperseResult, not {type(previous).__name__}")
     return _solve(parameters, met_data, previous, full, timer, False)

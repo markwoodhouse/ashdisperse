@@ -430,15 +430,6 @@ def test_grain_N_log2_validation(met):
         ad.solve(_params(Nx_log2=6, Ny_log2=6, grain_N_log2=[5]), met)      # one per grain
 
 
-def test_grain_N_log2_parameter_file_roundtrip(tmp_path):
-    from ashdisperse.params import load_parameters, save_parameters
-    p = _params(Nx_log2=6, Ny_log2=6, grain_N_log2=[5, 6])
-    f = tmp_path / "p.toml"
-    save_parameters(p, file=str(f))
-    q = load_parameters(str(f))
-    assert list(q.solver.grain_N_log2) == [5, 6]
-
-
 def test_converged_flag_set_on_normal_solve(met, recwarn):
     set_num_threads(2)
     r = ad.solve(_params(), met)
@@ -889,17 +880,6 @@ def test_result_file_keeps_solver_settings(met, tmp_path):
     assert (s.Nx_log2, s.maxN_log2, s.epsilon) == (4, 8, 1e-8)
 
 
-def test_import_uses_every_cpu():
-    import subprocess
-    import sys
-    code = ("import numba, ashdisperse\n"
-            "from ashdisperse.config.config import get_available_cpus\n"
-            "print(numba.get_num_threads(), "
-            "min(get_available_cpus(), numba.config.NUMBA_NUM_THREADS))")
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
-                         check=True).stdout.split()
-    assert out[0] == out[1]
-
 
 def test_fft_truncation_keeps_off_axis_spectrum(met):
     # Fine grains in the veering wind: the spectrum lies along a ridge off
@@ -1036,13 +1016,8 @@ def test_kappa_v_elements(met):
             assert err <= v.fit_tol and bias <= MET_FIT_BIAS * v.fit_tol
 
 
-def test_kappa_v_profile_parameters(tmp_path, met):
-    from ashdisperse.params import load_parameters, save_parameters
-    p = _kv_params(*_BL)
-    f = tmp_path / "p.toml"
-    save_parameters(p, file=str(f))
-    q = load_parameters(str(f))
-    assert np.array_equal(q.physical.Kappa_v_z, _BL[0]) and np.array_equal(q.physical.Kappa_v_values, _BL[1])
+def test_kappa_v_profile_parameters():
+    q = _kv_params(*_BL)
     assert q.physical.Kappa_v == 50.0
     # one value is a constant, with or without heights
     for z in (None, [500.0]):
@@ -1193,14 +1168,8 @@ def test_kappa_v_model_points(met):
     assert np.array_equal(Kappa_v_model_points(q.physical, met), met.z_data)
 
 
-def test_kappa_v_model_parameters(met, tmp_path):
-    from ashdisperse.params import load_parameters, save_parameters
-    p = _kvm_params("local")
-    p.physical.mixing_length = 80.0
-    fn = tmp_path / "p.toml"
-    save_parameters(p, file=str(fn))
-    q = load_parameters(str(fn))
-    assert (q.physical.Kappa_v_model, q.physical.mixing_length) == ("local", 80.0)
+def test_kappa_v_model_parameters(met):
+    q = _kvm_params("local")
     ad.update_parameters(q, Kappa_v_model="boundary-layer", blh=800.0, u_star=0.2, heat_flux=-10.0)
     assert (q.physical.Kappa_v_model, q.physical.blh, q.physical.heat_flux) == ("boundary-layer", 800.0, -10.0)
     with pytest.raises(ValueError, match="Kappa_v_model must be"):
@@ -1277,19 +1246,8 @@ def test_given_settling_speed(met):
     assert np.max(np.abs(r.C0_FT - ad.solve(_params(Nx_log2=4, Ny_log2=4), met).C0_FT)) > 1e-4 * np.abs(r.C0_FT).max()
 
 
-def test_given_settling_speed_parameters(tmp_path, met):
-    from ashdisperse.params import load_parameters, save_parameters
+def test_given_settling_speed_parameters(met):
     q = _params(Nx_log2=4, Ny_log2=4)
-    q.grains.set_settling_speed(np.array([2.0, 0.3]))
-    fn = tmp_path / "p.toml"
-    save_parameters(q, file=str(fn))
-    assert list(load_parameters(str(fn)).grains.settling_speed) == [2.0, 0.3]
-    from ashdisperse.params import copy_parameters
-    assert list(copy_parameters(q).grains.settling_speed) == [2.0, 0.3]
-    r = ad.solve(q, met)
-    nc = str(tmp_path / "r.nc")
-    r.to_netcdf(nc)
-    assert list(ad.load_result(nc).params.grains.settling_speed) == [2.0, 0.3]
     g = [dict(**{"class": 0}, diameter=1e-3, density=1400.0, proportion=0.5, settling_speed=1.0),
          dict(**{"class": 1}, diameter=1e-4, density=2000.0, proportion=0.5, settling_speed=0.1)]
     ad.update_parameters(q, grains=g, emissions="single")
@@ -1359,6 +1317,53 @@ def test_parameter_file_keys(tmp_path):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         load_parameters(str(saved))
+
+
+def _sections(p):
+    """The sections of a parameter file that p gives (save_parameters)."""
+    from ashdisperse.params.emission_params import _emission_dict
+    from ashdisperse.params.grain_params import _grains_dict
+    from ashdisperse.params.output_params import _output_dict
+    from ashdisperse.params.physical_params import _physical_dict
+    from ashdisperse.params.solver_params import _solver_dict
+    from ashdisperse.params.source_params import _source_dict
+    return {"source": _source_dict(p.source), "grains": _grains_dict(p.grains),
+            "emission": _emission_dict(p.emission), "solver": _solver_dict(p.solver),
+            "physical": _physical_dict(p.physical), "output": _output_dict(p.output)}
+
+
+def test_parameters_round_trip_every_key(met, tmp_path):
+    # every key of a parameter file, none at its default, through a parameter
+    # file, copy_parameters and a result file; a key that save_parameters
+    # does not write fails here
+    from ashdisperse.params import copy_parameters, load_parameters, save_parameters
+    from ashdisperse.params.params import _FILE_KEYS
+    p = _params(Nx_log2=4, Ny_log2=3, fft_tol=1e-9)
+    ad.update_parameters(
+        p, name="Round trip", latitude=64.1, longitude=-19.4, radius=8000.0, PlumeHeight=9000.0,
+        MER=2e6, duration=7200.0,
+        domX=1.25, domY=1.5, minN_log2=5, maxN_log2=8, epsilon=1e-9, met_cheb_N=40, z_top=45000.0,
+        element_factor=25.0, element_split=4000.0, element_min_N_log2=6, fft_window=3, met_fit_tol=1e-5,
+        grain_N_log2=[3, 2], grain_dom_log2=[0, 1], banded=False, met_partition="cost",
+        interest_extent=[-2e5, 3e5, -1e5, 2e5],
+        Kappa_h=150.0, Kappa_v=[30.0, 12.0], Kappa_v_z=[0.0, 3000.0], g=9.8, mu=1.8e-5,
+        Kappa_v_model="local", blh=900.0, u_star=0.3, heat_flux=-20.0, mixing_length=90.0,
+        start=0.0, stop=5000.0, step=2500.0)
+    p.grains.set_settling_speed(np.array([2.0, 0.3]))
+    p.emission.profile[1] = 1
+    p.emission.lower[1] = 1000.0
+    p.emission.Suzuki_k[0] = 6.0
+    want = _sections(p)
+    for section, keys in want.items():
+        assert set(keys) == _FILE_KEYS[section] - {"upper_map_factor"}, section     # (no longer written)
+    f = tmp_path / "p.toml"
+    save_parameters(p, file=str(f))
+    assert _sections(load_parameters(str(f))) == want
+    assert _sections(copy_parameters(p)) == want
+    # a result file: the parameters the solve used
+    r = ad.solve(p, met)
+    r.to_netcdf(str(tmp_path / "r.nc"))
+    assert _sections(ad.load_result(str(tmp_path / "r.nc")).params) == _sections(r.params)
 
 
 def test_parameter_file_defaults(tmp_path):
@@ -1464,9 +1469,7 @@ def test_no_output_heights(tmp_path):
 
 @pytest.mark.parametrize("banded", [True, False])
 def test_solve_and_refine_without_output_heights(met, banded, tmp_path):
-    import warnings
     from ashdisperse.params import OutputParameters
-    warnings.filterwarnings("ignore", category=ad.GrainResolutionWarning)
     p = _params(Nx_log2=4, Ny_log2=4, banded=banded)
     fine = _params(Nx_log2=5, Ny_log2=5, banded=banded)
     a = ad.solve(p, met)
@@ -1872,16 +1875,11 @@ def test_resolve_load_doubling_stops_at_the_box(met):
         assert wx / 2 < cover[0] or wy / 2 < cover[1]
 
 
-def test_update_parameters_old_met_argument(met):
-    # update_parameters(params, Met, ...) (the old form) warns and ignores
-    # the met data; other settings are by keyword only
+def test_update_parameters_by_keyword_only(met):
+    # (update_parameters(params, Met, ...) was the old form)
     p = _params()
-    name = p.source.name
-    with pytest.warns(DeprecationWarning, match="no longer takes the met data"):
-        q = ad.update_parameters(p, met, Nx_log2=6, Ny_log2=6)
-    assert q.solver.Nx_log2 == 6 and q.source.name == name
-    with pytest.raises(TypeError, match="keyword arguments only"):
-        ad.update_parameters(p, "run")
+    with pytest.raises(TypeError, match="positional"):
+        ad.update_parameters(p, met, Nx_log2=6)
     with pytest.raises(TypeError, match="name must be a str"):
         ad.update_parameters(p, name=3.0)
 
@@ -1897,28 +1895,9 @@ def test_solve_and_refine_leave_parameters_unchanged(met):
     q = _params(Nx_log2=5, Ny_log2=5)
     fine = ad.refine(q, met, r)
     assert q.model is None
-    # the old argument order warns and gives the same result
-    with pytest.warns(DeprecationWarning, match="refine\\(parameters, met_data, result\\)"):
-        old = ad.refine(r, q, met)
-    assert np.array_equal(old.C0_FT, fine.C0_FT)
+    assert fine.params.solver.Nx_log2 == 5
+    # the old argument order, refine(result, parameters, met_data), is refused
+    with pytest.raises(TypeError, match="previous result comes last"):
+        ad.refine(r, q, met)
     with pytest.raises(TypeError, match="previous must be an AshDisperseResult"):
         ad.refine(q, met, None)
-
-
-def test_threading_layer_can_be_chosen_after_import():
-    # importing ashdisperse does not start numba's threads
-    import subprocess
-    import sys
-    code = ("import ashdisperse as ad, numba as nb\n"
-            "ad.config.set_threading_layer('workqueue')\n"
-            "@nb.njit(parallel=True)\n"
-            "def f(n):\n"
-            "    s = 0.0\n"
-            "    for i in nb.prange(n):\n"
-            "        s += i\n"
-            "    return s\n"
-            "f(10)\n"
-            "print(nb.threading_layer())\n")
-    env = {k: v for k, v in os.environ.items() if k != "NUMBA_THREADING_LAYER"}
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, check=True)
-    assert out.stdout.strip().splitlines()[-1] == "workqueue"

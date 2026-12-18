@@ -94,3 +94,30 @@ except Stop:
     assert set(during) == {1}
     assert after == before
     assert max(before) > 1 or os.cpu_count() == 1
+
+
+def test_import_uses_every_cpu():
+    code = ("import numba, ashdisperse\n"
+            "from ashdisperse.config.config import get_available_cpus\n"
+            "print(numba.get_num_threads(), "
+            "min(get_available_cpus(), numba.config.NUMBA_NUM_THREADS))")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                         check=True).stdout.split()
+    assert out[0] == out[1]
+
+
+def test_threading_layer_can_be_chosen_after_import():
+    # importing ashdisperse does not start numba's threads
+    code = ("import ashdisperse as ad, numba as nb\n"
+            "ad.config.set_threading_layer('workqueue')\n"
+            "@nb.njit(parallel=True)\n"
+            "def f(n):\n"
+            "    s = 0.0\n"
+            "    for i in nb.prange(n):\n"
+            "        s += i\n"
+            "    return s\n"
+            "f(10)\n"
+            "print(nb.threading_layer())\n")
+    env = {k: v for k, v in os.environ.items() if k != "NUMBA_THREADING_LAYER"}
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, check=True)
+    assert out.stdout.strip().splitlines()[-1] == "workqueue"

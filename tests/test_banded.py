@@ -193,7 +193,7 @@ def test_cost_partition(met):  # noqa: F811
 
 
 def test_parameters(tmp_path, met):  # noqa: F811
-    from ashdisperse.params import SolverParameters, load_parameters, save_parameters
+    from ashdisperse.params import SolverParameters
     s = SolverParameters()
     assert s.banded and s.met_partition == "auto" and s.maxN_log2 == 9 and s.partition_by_cost()
     s = SolverParameters(banded=False)
@@ -202,13 +202,6 @@ def test_parameters(tmp_path, met):  # noqa: F811
     assert not SolverParameters(met_partition="bisect").partition_by_cost()
     with pytest.raises(ValueError, match="met_partition must be"):
         ad.solve(_params(met_partition="best"), met)
-
-    p = _params(Nx_log2=3, Ny_log2=3)
-    ad.update_parameters(p, banded=False, met_partition="cost")
-    f = tmp_path / "p.toml"
-    save_parameters(p, file=str(f))
-    q = load_parameters(str(f))
-    assert not q.solver.banded and q.solver.met_partition == "cost"
 
     # results record how they were solved; a file that does not say is from
     # before the banded solver

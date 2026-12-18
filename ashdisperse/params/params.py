@@ -1,5 +1,4 @@
 import os
-import warnings
 from typing import Optional
 
 import numpy as np
@@ -198,7 +197,7 @@ def copy_parameters(A):
 
 def update_parameters(
     A,
-    *args,
+    *,
     name=None,
     domX=None,
     domY=None,
@@ -257,17 +256,6 @@ def update_parameters(
     needs Kappa_v.  start, stop and step NaN: no output heights.
     """
 
-    # every setting is by keyword; update_parameters(A, Met, ...) was the
-    # old form (the met data are no longer used here: solve applies them)
-    if args:
-        from ..met.met import MetData
-        if len(args) == 1 and isinstance(args[0], MetData):
-            warnings.warn("update_parameters no longer takes the met data: "
-                          "call update_parameters(params, ...) without it.",
-                          DeprecationWarning, stacklevel=2)
-        else:
-            raise TypeError("update_parameters takes the parameters and then keyword "
-                            f"arguments only ({len(args)} more positional given)")
     if name is not None and not isinstance(name, str):
         raise TypeError(f"update_parameters: name must be a str, not {type(name).__name__}")
 
