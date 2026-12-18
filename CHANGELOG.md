@@ -97,6 +97,10 @@ found again.
     out the classes an area of interest drops entirely, which are not
     modelled however far they would travel.
   - Percentages are never in exponent form: 99.6% printed as "1e+02%".
+  - A step line is printed once per solve: when a class's estimate could
+    not be checked (at `max_N_log2`), the same line was printed again.
+  - The Fortran port prints the same lines (its `detail` flag is
+    `verbose="detail"`).
   - The resolution-limit and wrap-around warnings say what is wrong and what
     to raise in plain words; the wrap-around warning lists the five classes
     with most load at the edge.

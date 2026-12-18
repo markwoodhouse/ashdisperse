@@ -523,6 +523,7 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
         warnings.simplefilter("ignore", GrainResolutionWarning)
         result = solve(p, met_data)
         grid = _ContourGrid(result, min_load, extent)
+        fresh = True        # a new solve: report it (once, however often the loop goes round without one)
         while True:
             err, band, edge, peak = _class_estimates(result)
             shift = np.zeros(Ng)
@@ -566,14 +567,15 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
                     size = 0.0
             err = err * scale
             pred = float(shift.sum()) if np.all(np.isfinite(shift)) else np.inf
-            if verbose:
+            if verbose and fresh:
                 c = f"contour within {km(pred)}, " if np.isfinite(tol) else "no contour yet, "
                 print(f"  {change}: {c}load within {load(err.sum())}", flush=True)
-            if detail:
+            if detail and fresh:
                 c = f"contour shift {pred / 1e3:.2g} km (tolerance {tol / 1e3:.2g}), " if np.isfinite(tol) else ""
                 print(f"    {c}load errors (kg/m²) " + ", ".join(f"{e:.2g}" for e in err))
                 if note is not None:
                     print(note)
+            fresh = False
             g = _class_to_widen(result, edge, err, error, gN, top, p, cover, max_N_log2, max_memory_GB)
             if g is not None:
                 change = (f"{labels[g]} reached the edge of its domain ({load(edge[g])}): domain "
@@ -590,6 +592,7 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
                 p = q
                 prev = None          # the new modes are not a resolution check
                 steps += 1
+                fresh = True
                 continue
             check = False
             if pred <= tol and err.sum() <= error:
@@ -640,6 +643,7 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
             result = refine(q, met_data, result)
             p = q
             steps += 1
+            fresh = True
 
     wraps = edge.sum() > error
     if wraps:
