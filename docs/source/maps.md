@@ -98,7 +98,7 @@ axes in km.
 
 With an area of interest (`[solver] interest_extent` or `interest_radius`),
 the maps and files of a result stop at its box, as the ash outside it is not
-all modelled. `extent=(xmin, ymin, xmax, ymax)`, in m from the vent, gives
+all modelled. `extent=(xmin, xmax, ymin, ymax)`, in m from the vent, gives
 more or less.
 
 ## QGIS

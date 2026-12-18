@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+import contextlib
+import contextvars
 import datetime
 import os
 import tkinter as tk
@@ -19,6 +21,37 @@ from ..queryreport import (print_text, print_title, print_warning,
                            query_yes_no)
 from ..interest import cut_fraction, emission_bands, estimate_dispersal_distance, interest_region
 from ..utilities import latlon_point_to_utm_code, string_to_datetime
+
+# The messages about the emission that the area of interest cuts out
+# (set_model_parameters, at every solve): None prints each one; inside
+# report_cuts_once, (quiet, the messages printed so far).
+_cut_reports = contextvars.ContextVar("cut_reports", default=None)
+
+
+@contextlib.contextmanager
+def report_cuts_once(quiet: bool = False):
+    """Print each message about the emission that the area of interest cuts
+    out once inside this, however many solves there are (resolve_load's
+    refinements, the members of an ensemble); with quiet, leave out the
+    information and print only the warnings, once.  Nested, the outer's
+    messages count and either's quiet holds."""
+    outer = _cut_reports.get()
+    state = (quiet, set()) if outer is None else (outer[0] or quiet, outer[1])
+    token = _cut_reports.set(state)
+    try:
+        yield
+    finally:
+        _cut_reports.reset(token)
+
+
+def _report_cut(text: str, warning: bool = False) -> None:
+    state = _cut_reports.get()
+    if state is not None:
+        quiet, seen = state
+        if text in seen or (quiet and not warning):
+            return
+        seen.add(text)
+    (print_warning if warning else print_text)(text)
 
 
 def print_grain_parameters(grain_params):
@@ -712,11 +745,12 @@ def set_model_parameters(params, met, square=False):
             if f > 0.0:
                 bands = ", ".join(f"{a/1e3:.2f}-{b/1e3:.2f}" for a, b in gaps[j] if b > a)
                 bands = f" and at {bands} km" if bands else ""
-                print_text(f"Grain class {j}: emission above {cuts[j]/1e3:.2f} km{bands} "
-                           f"({100*f:.3g}% of its mass) lands {where} and is not modelled")
+                _report_cut(f"Grain class {j}: emission above {cuts[j]/1e3:.2f} km{bands} "
+                            f"({100*f:.3g}% of its mass) lands {where} and is not modelled")
             if lost[j] > 0.0:
-                print_warning(f"Grain class {j}: {100*lost[j]:.3g}% of its mass lands inside, but in thin "
-                              f"bands of release heights between others landing outside, and is not modelled")
+                _report_cut(f"Grain class {j}: {100*lost[j]:.3g}% of its mass lands inside, but in thin "
+                            f"bands of release heights between others landing outside, and is not modelled",
+                            warning=True)
 
     return params
 

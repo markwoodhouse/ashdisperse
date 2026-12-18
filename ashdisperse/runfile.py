@@ -11,7 +11,7 @@ from .ashdisperse import solve
 from .config import set_num_threads
 from .core import AshDisperseResult
 from .interface import set_met
-from .interface.interface import MET_SOURCES
+from .interface.interface import MET_SOURCES, report_cuts_once
 from .load_resolution import resolve_load
 from .met import MetData, read_profile
 from .met.diffusivity import surface_layer_from_netcdf
@@ -100,7 +100,8 @@ def run(file, quiet: bool = False) -> AshDisperseResult | list[AshDisperseResult
         return resolve_load(p, met, min_load, error=float(opts.get("load_error", 0.5 * min_load)),
                             contour_tol=tol if tol > 0 else None, verbose=not quiet, **options)[0]
 
-    results = [one(p) for p in (members or [params])]
+    with report_cuts_once(quiet):          # each message once, not at every solve
+        results = [one(p) for p in (members or [params])]
 
     written = []
     if opts.get("output"):

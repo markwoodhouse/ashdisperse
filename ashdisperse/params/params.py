@@ -240,7 +240,22 @@ def update_parameters(
     mixing_length=None,
     banded=None,
     met_partition=None,
+    element_min_N_log2=None,
+    element_split=None,
+    grain_dom_log2=None,
 ):
+    """Change the parameters A in place, and return them.
+
+    Every key of the [source], [solver], [physical] and [output] sections of
+    a parameter file can be given by its name (all by keyword), except
+    utmcode, which follows from latitude and longitude.  The grain classes
+    and their emission profiles are changed together: grains, a list of
+    dicts with the keys class, diameter, density, proportion (and
+    settling_speed for all or none), and emissions, a list of dicts with
+    the keys class, lower, upper and Suzuki_k or Suzuki_peak (and profile),
+    or "single" to give every class the first class's profile.  Kappa_v_z
+    needs Kappa_v.  start, stop and step NaN: no output heights.
+    """
 
     # every setting is by keyword; update_parameters(A, Met, ...) was the
     # old form (the met data are no longer used here: solve applies them)
@@ -303,6 +318,12 @@ def update_parameters(
         A.physical.mixing_length = np.float64(mixing_length)
     if element_factor is not None:
         A.solver.element_factor = element_factor
+    if element_min_N_log2 is not None:
+        A.solver.element_min_N_log2 = int(element_min_N_log2)
+    if element_split is not None:
+        A.solver.element_split = float(element_split)
+    if grain_dom_log2 is not None:
+        A.solver.set_grain_dom_log2(np.array(grain_dom_log2, dtype=np.int64).ravel())
     if grain_N_log2 is not None:
         A.solver.set_grain_N_log2(np.array(grain_N_log2, dtype=np.int64))
     if Nx_log2 is not None:

@@ -188,8 +188,8 @@ def plot_heights(
     lo = vmin if vmin is not None else (levels[0] if levels is not None else None)
     vmin, vmax = _range(top, lo, vmax, logscale)
     lv = _levels(vmin, vmax, levels, logscale)
-    extent = fields.default_extent(result, q, sel, ks, lv[0])
-    if extent is None:
+    box = fields.default_box(result, q, sel, ks, lv[0])
+    if box is None:
         raise ValueError(f"the concentration nowhere reaches {lv[0]:g} {q.units}")
     norm = _norm(lv, logscale)
 
@@ -202,7 +202,8 @@ def plot_heights(
     cs = None
     shown = []
     for ax, z in zip(axes.flat, zs):
-        da = fields.field(result, "conc", grain, float(z), resolution=resolution, extent=extent)
+        da = fields.field(result, "conc", grain, float(z), resolution=resolution,
+                          extent=fields.to_extent(box))
         data = np.ma.masked_less_equal(da.values, 0.0) if logscale else da.values
         if (da.values >= lv[0]).any():
             cs = ax.contourf(da.x.values, da.y.values, data, levels=lv, norm=norm, cmap=cmap, extend="max")

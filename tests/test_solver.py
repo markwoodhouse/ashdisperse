@@ -397,8 +397,8 @@ def test_per_grain_resolution_equals_own_grid(met):
     assert np.array_equal(mixed.C0_FT[..., 1], fine.C0_FT[..., 1])
     assert np.array_equal(mixed.Cz_FT[..., 1], fine.Cz_FT[..., 1])
     # grains combine as before
-    tot_mixed = mixed.field(resolution=5000.0, extent=(-3e5, -3e5, 3e5, 3e5)).values
-    tot_fine = fine.field(resolution=5000.0, extent=(-3e5, -3e5, 3e5, 3e5)).values
+    tot_mixed = mixed.field(resolution=5000.0, extent=(-3e5, 3e5, -3e5, 3e5)).values
+    tot_fine = fine.field(resolution=5000.0, extent=(-3e5, 3e5, -3e5, 3e5)).values
     assert np.abs(tot_mixed - tot_fine).max() < 0.05 * tot_fine.max()
 
 

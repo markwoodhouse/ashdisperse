@@ -61,6 +61,13 @@ The default, `spacing=0.25` (i.e. 1/4 φ) suits most cases.
 
 Narrower sources need narrower bins.
 
+Fine classes travel far, and a grid of one size for every class rarely
+resolves them all: `solve` then warns that some classes are not resolved.
+Solve with `ad.resolve_load(params, met, min_load)` (or `[run] min_load`)
+instead. It refines each class's grid only as far as the load contour
+`min_load` and the load above it need, so that the coarse classes stay on
+small grids; see {doc}`method`.
+
 ## `[emission]`: the source profile of each class
 
 | key | default | meaning |

@@ -55,6 +55,7 @@ import numpy as np
 
 from .ashdisperse import GrainResolutionWarning, refine, solve
 from .interest import interest_half_widths
+from .interface.interface import report_cuts_once
 from .params.params import copy_parameters
 from .warn import AshDisperseWarning, warn
 
@@ -264,7 +265,7 @@ class _ContourGrid:
         from .core import fields as F
         q = F.quantity("ash_load")
         Ng = result.params.grains.bins
-        box = F.default_extent(result, q, list(range(Ng)), [None], min_load)
+        box = F.default_box(result, q, list(range(Ng)), [None], min_load)
         self.ok = box is not None
         if not self.ok:
             return
@@ -459,7 +460,7 @@ def resolve_load(parameters, met_data, min_load, error=None, max_N_log2=11,
     scale = np.ones(Ng)
     checked = np.zeros(Ng, dtype=bool)     # classes whose estimate a refinement has checked
     prev = None     # class refined, its predicted shift, the contour nodes, |grad L| and its load there
-    with warnings.catch_warnings():
+    with warnings.catch_warnings(), report_cuts_once(quiet=not verbose):
         # the estimates here replace the edge test of solve
         warnings.simplefilter("ignore", GrainResolutionWarning)
         result = solve(p, met_data)

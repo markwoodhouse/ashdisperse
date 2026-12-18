@@ -47,7 +47,7 @@ def test_series_equals_own_grid(result):
 
 def test_field_total_is_sum_of_classes_and_matches_points(result):
     r = result
-    ext = (-1e5, -1e5, 1e5, 1e5)
+    ext = (-1e5, 1e5, -1e5, 1e5)
     tot = r.field(extent=ext, resolution=4000.0)
     parts = [r.field(grain=g, extent=ext, resolution=4000.0) for g in range(r.grain_classes)]
     assert np.allclose(tot.values, sum(p.values for p in parts), rtol=0, atol=1e-12 * float(tot.max()))
@@ -187,9 +187,9 @@ def test_maps_and_files_stop_at_the_area_of_interest(result, tmp_path):
         got = [da.x.values[0] - x0, da.x.values[-1] - x0, da.y.values[0] - y0, da.y.values[-1] - y0]
         assert got[1] == pytest.approx(e[1]) and got[0] >= e[0] - 1 and got[2] >= e[2] - 1 and got[3] <= e[3] + 1
         # the same values as without it, and more on request
-        same = result.field(resolution=1000.0, extent=tuple(np.array(got)[[0, 2, 1, 3]]))
+        same = result.field(resolution=1000.0, extent=tuple(got))
         assert np.allclose(da.values, same.values, rtol=0, atol=1e-12 * top)
-        assert r.field(extent=(-9e4, -9e4, 9e4, 9e4)).x.values[-1] - x0 >= 9e4
+        assert r.field(extent=(-9e4, 9e4, -9e4, 9e4)).x.values[-1] - x0 >= 9e4
         _, ax, _ = r.plot(vmin=1e-3 * top, show=False)
         assert ax.get_xlim()[1] - x0 <= e[1] + 1000.0
         assert r.contours([1e-3 * top]).total_bounds[2] - x0 <= e[1] + 1000.0
@@ -277,3 +277,13 @@ def test_one_output_height(result, met, tmp_path):
     r.to_netcdf(str(f))
     xr.load_dataset(f).assign_attrs(stop=ds.stop - 0.5 * ds.step).to_netcdf(str(f), engine="h5netcdf")
     assert np.array_equal(ad.load_result(str(f)).altitudes, r.altitudes)
+
+
+def test_field_extent_order(result):
+    # (xmin, xmax, ymin, ymax) as everywhere else; the old order is refused
+    da = result.field(extent=(-5e4, 1e5, -2e4, 3e4), resolution=5000.0)
+    x0, y0 = result.vent_xy
+    assert da.x.values[0] - x0 <= -5e4 and da.x.values[-1] - x0 >= 1e5
+    assert da.y.values[0] - y0 <= -2e4 and da.y.values[-1] - y0 >= 3e4
+    with pytest.raises(ValueError, match="xmin, xmax, ymin, ymax"):
+        result.field(extent=(-5e4, -2e4, 1e5, -3e4))

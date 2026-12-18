@@ -75,6 +75,22 @@ found again.
   the least time.
 
 ### Changed
+- **`extent` is `(xmin, xmax, ymin, ymax)` everywhere.** `result.field`,
+  `result.plot`, `contours`, `to_geotiff` and `to_geopackage` took
+  `(xmin, ymin, xmax, ymax)`, unlike `[solver] interest_extent`, `raster`,
+  `resolve_load` and `[run] raster_extent`; they now take the same order.
+  Change any calls that give `extent` to these: an extent in the old order
+  is refused when it is not a box in the new order, but not otherwise.
+  (`bounds`, in degrees, stays `(west, south, east, north)`, as in
+  GeoPandas.)
+- **The messages about the emission that the area of interest cuts out are
+  printed once.** `resolve_load` and `ad.run` printed them at every solve and
+  refinement; now each one is printed once, and `ad.run(quiet=True)` and
+  `resolve_load(verbose=False)` leave them out (the warning about ash lost
+  in thin bands is still shown once). A plain `solve` prints them as before.
+- **`update_parameters` takes every key of the `[source]`, `[solver]`,
+  `[physical]` and `[output]` sections**, with `element_min_N_log2`,
+  `element_split` and `grain_dom_log2` added, and has a docstring.
 - **Output heights are optional, and there are none by default.** A parameter
   file without an `[output]` section, and `OutputParameters()`, used to keep
   concentrations at 41 heights up to 40 km; now only the ground is kept. Its

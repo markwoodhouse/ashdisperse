@@ -205,8 +205,25 @@ def interest_box(result) -> tuple[float, float, float, float] | None:
     return (-R, -R, R, R) if R > 0 else None
 
 
-def default_extent(result, q: Quantity, sel: list[int], ks: list[int | None],
-                   threshold: float) -> tuple[float, float, float, float] | None:
+def to_box(extent) -> tuple[float, float, float, float]:
+    """The box (xmin, ymin, xmax, ymax) of an extent (xmin, xmax, ymin,
+    ymax), both m from the vent, after checking it."""
+    e = [float(v) for v in np.ravel(extent)]
+    if len(e) != 4 or not (e[0] < e[1] and e[2] < e[3]):
+        raise ValueError(f"extent must be (xmin, xmax, ymin, ymax), m from the vent, with xmin < xmax and "
+                         f"ymin < ymax; received {tuple(extent)}.  (Before 0.10.0, field, plot and the GIS "
+                         "outputs took (xmin, ymin, xmax, ymax).)")
+    return e[0], e[2], e[1], e[3]
+
+
+def to_extent(box) -> tuple[float, float, float, float]:
+    """The extent (xmin, xmax, ymin, ymax) of a box (xmin, ymin, xmax,
+    ymax)."""
+    return box[0], box[2], box[1], box[3]
+
+
+def default_box(result, q: Quantity, sel: list[int], ks: list[int | None],
+                threshold: float) -> tuple[float, float, float, float] | None:
     """Bounding box (m from the vent: xmin, ymin, xmax, ymax) of the points
     where some class is at least threshold / (number of classes), on its own
     grid, padded by one grid cell: the total is below threshold outside it.
@@ -246,9 +263,10 @@ def resolved_level(result, q: Quantity) -> float | None:
     return result.resolved_load / (1.0 if q.name == "ash_load" else float(result.params.source.duration))
 
 
-def grid_axes(extent, resolution) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Grid lines at multiples of resolution covering extent."""
-    xmin, ymin, xmax, ymax = extent
+def grid_axes(box, resolution) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Grid lines at multiples of resolution covering box (xmin, ymin,
+    xmax, ymax)."""
+    xmin, ymin, xmax, ymax = box
     xs = resolution * np.arange(floor(xmin / resolution), ceil(xmax / resolution) + 1)
     ys = resolution * np.arange(floor(ymin / resolution), ceil(ymax / resolution) + 1)
     return xs, ys
@@ -272,16 +290,18 @@ def field(
         if top <= 0.0:
             raise ValueError(f"{q.long_name} is zero everywhere for grain class(es) {sel}")
         t = 1e-4 * top if threshold is None else threshold
-        extent = default_extent(result, q, sel, [k], t)
-        if extent is None:
+        box = default_box(result, q, sel, [k], t)
+        if box is None:
             raise ValueError(
                 f"{q.long_name} nowhere reaches threshold = {t:g} {q.units} "
                 f"(largest {top:.3g} {q.units}) for grain class(es) {sel}")
+    else:
+        box = to_box(extent)
     if resolution is None:
-        side = max(extent[2] - extent[0], extent[3] - extent[1])
+        side = max(box[2] - box[0], box[3] - box[1])
         resolution = min(min(_spacing(result, g) for g in sel), side / (MIN_POINTS - 1))
         resolution = max(resolution, side / (MAX_POINTS - 1))
-    xs, ys = grid_axes(extent, resolution)
+    xs, ys = grid_axes(box, resolution)
     total = np.zeros((ys.size, xs.size))
     for g in sel:
         total += evaluate_grid(result, q, g, k, xs, ys)

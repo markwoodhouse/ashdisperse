@@ -161,3 +161,35 @@ def test_run_warns_about_keys_it_does_not_use(monkeypatch):
         ad.load_parameters(_file(BASE + '[run]\nraster_ouput = "f.nc"\n'))
     with pytest.warns(ad.AshDisperseWarning, match=r"\[ensemble\[2\]\] MRE: not a parameter"):
         ad.load_parameters(_file(BASE + "[[ensemble]]\nMER = 1e6\n[[ensemble]]\nMRE = 1e6\n"))
+
+
+def test_update_parameters_takes_every_file_key():
+    import inspect
+
+    from ashdisperse.params.params import _FILE_KEYS
+    names = set(inspect.signature(ad.update_parameters).parameters)
+    for section in ("source", "solver", "physical", "output"):
+        assert not _FILE_KEYS[section] - names - {"utmcode"}, section
+    p = ad.load_parameters(str(DATA.parents[1] / "hekla.toml"))
+    ad.update_parameters(p, element_split=3000.0, element_min_N_log2=5, grain_dom_log2=[0, 1, 0, 0, 2])
+    assert p.solver.element_split == 3000.0 and p.solver.element_min_N_log2 == 5
+    assert p.solver.grain_dom_log2.tolist() == [0, 1, 0, 0, 2]
+
+
+def test_cut_messages_once(capsys):
+    from ashdisperse.interface.interface import _report_cut, report_cuts_once
+    for _ in range(2):
+        _report_cut("cut A")
+    assert capsys.readouterr().out.count("cut A") == 2        # outside: every time, as before
+    with report_cuts_once():
+        for _ in range(3):
+            _report_cut("cut A")
+            _report_cut("cut B")
+    out = capsys.readouterr().out
+    assert out.count("cut A") == 1 and out.count("cut B") == 1
+    with report_cuts_once(quiet=True):
+        _report_cut("cut A")
+        _report_cut("lost C", warning=True)
+        _report_cut("lost C", warning=True)
+    out = capsys.readouterr().out
+    assert "cut A" not in out and out.count("lost C") == 1

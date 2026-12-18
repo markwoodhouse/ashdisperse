@@ -305,7 +305,8 @@ class AshDisperseResult:
         resolution : grid spacing (m); default the finest grid spacing of the
             classes, refined to at least 512 and coarsened to at most 2048
             points across the larger side of the extent
-        extent : (xmin, ymin, xmax, ymax), m from the vent; default the box
+        extent : (xmin, xmax, ymin, ymax), m from the vent (as everywhere
+            else; before 0.10.0 it was (xmin, ymin, xmax, ymax)); default the box
             where the field may reach threshold, within the area of interest
             ([solver] interest_extent or interest_radius) if there is one
         threshold : value bounding the default extent; default 1e-4 of the
