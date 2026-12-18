@@ -16,7 +16,7 @@ from .load_resolution import resolve_load
 from .met import MetData, read_profile
 from .met.diffusivity import surface_layer_from_netcdf
 from .params import Parameters, copy_parameters, update_parameters
-from .params.params import parameters_from_file, read_parameter_file
+from .params.params import parameters_from_file, per_class, read_parameter_file
 from .raster import raster, write_raster
 from .utilities import string_to_datetime
 from .warn import warn
@@ -179,12 +179,13 @@ def _members(params: Parameters, tables: list[dict], file) -> list[Parameters]:
     members = []
     for q, t in enumerate(tables, start=1):
         p = update_parameters(copy_parameters(params), MER=t.get("MER"), duration=t.get("duration"))
+        # proportion: one value per class; the emission keys: a number for
+        # every class, or one value per class
         for key in ("proportion", "lower", "upper", "profile", "Suzuki_k"):
             if key not in t:
                 continue
-            if len(t[key]) != Ng:
-                raise ValueError(f"{file}: ensemble[{q}] {key} has {len(t[key])} values for {Ng} grain classes")
+            values = per_class(t[key], Ng, f"{file}: ensemble[{q}] {key}", number=key != "proportion")
             setattr(p.grains if key == "proportion" else p.emission, key,
-                    np.array(t[key], dtype=np.int64 if key == "profile" else np.float64))
+                    np.array(values, dtype=np.int64 if key == "profile" else np.float64))
         members.append(p)
     return members

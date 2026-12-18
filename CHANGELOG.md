@@ -75,6 +75,15 @@ found again.
   the least time.
 
 ### Changed
+- **One emission profile for every grain class.** Each key of `[emission]`
+  (`lower`, `upper`, `profile`, `Suzuki_k`) is now a number, the same for
+  every class, or a list of one value per class, and the two can be mixed;
+  so are those of an `[[ensemble]]` member. A list of one value for several
+  classes is refused. The Fortran code reads the same.
+  - `update_parameters` takes these keys too (`Suzuki_k=8` changes every
+    class), and `emissions` can be one dict, a profile for every class.
+    New grains need their emission in the same call; a key not given keeps
+    its value if it is the same for every class.
 - **`extent` is `(xmin, xmax, ymin, ymax)` everywhere.** `result.field`,
   `result.plot`, `contours`, `to_geotiff` and `to_geopackage` took
   `(xmin, ymin, xmax, ymax)`, unlike `[solver] interest_extent`, `raster`,

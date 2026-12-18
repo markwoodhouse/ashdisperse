@@ -8,7 +8,7 @@ Only these keys are required:
 
 - `[source] latitude` and `longitude`;
 - the `[grains]` lists `diameter`, `density` and `proportion`;
-- the `[emission]` lists `lower`, `upper` and `Suzuki_k`.
+- the `[emission]` keys `lower`, `upper` and `Suzuki_k`.
 
 Lists have one entry per grain class. Units are SI: m, s, kg.
 
@@ -75,6 +75,24 @@ small grids; see {doc}`method`.
 | `lower`, `upper` | — | the heights between which the class is released (m, 0 ≤ lower < upper ≤ H) |
 | `profile` | 0 | 0: Suzuki, 1: uniform |
 | `Suzuki_k` | — | Suzuki's k: large k concentrates the release near the top |
+
+Each key is a number, the same for every class, or a list of one value per
+class, and the two can be mixed:
+
+```toml
+[emission]            # one profile for every class
+lower = 0.0
+upper = 10000.0
+Suzuki_k = 10.0
+
+[emission]            # the same bottom and shape, a top for each class
+lower = 0.0
+upper = [10000.0, 10000.0, 8000.0, 6000.0, 6000.0]
+Suzuki_k = 10.0
+```
+
+A list of one value, for several classes, is refused: it is more likely a
+list with classes missing. `save_parameters` writes one value per class.
 
 `ashdisperse.params.Suzuki_k_from_peak` and `Suzuki_peak_from_k` convert between k and
 the height of the profile's peak.
@@ -181,7 +199,8 @@ directory.
 
 Each `[[ensemble]]` table is one member: the parameters above with any of
 `MER`, `duration`, `proportion`, `lower`, `upper`, `profile` and `Suzuki_k`
-replaced. `ad.run` then returns a list of results. The output files are
+replaced. As in `[emission]`, `lower`, `upper`, `profile` and `Suzuki_k` are
+each a number for every class or a list of one value per class. `ad.run` then returns a list of results. The output files are
 `name_m001.nc`, `name_m002.nc` and so on, and the raster holds every member.
 
 The Fortran code differs in three ways:
@@ -203,14 +222,23 @@ ad.update_parameters(params, MER=2e6, Kappa_h=200.0, Nx_log2=9, interest_radius=
 ad.save_parameters(params, "hekla_2.toml")
 ```
 
-`update_parameters` takes any key of the `[source]`, `[solver]`, `[physical]`
-and `[output]` sections (but `utmcode`, which follows from the vent), and
+`update_parameters` takes any key of the `[source]`, `[emission]`, `[solver]`,
+`[physical]` and `[output]` sections (but `utmcode`, which follows from the
+vent), and
 changes `params` itself. It reads them as a parameter file is read, and checks
 the whole set: a change that leaves it inconsistent is refused, and `params`
 stays as it was. `help(ad.update_parameters)` lists the keys.
 
 Changing `PlumeHeight` also moves the top of any emission profile that reaches
 the plume top; the other profiles stay where they are.
+
+The emission profiles can be given as `emissions`: a dict, one profile for
+every class, or a list of dicts, one for each class:
+
+```python
+ad.update_parameters(params, emissions={"lower": 0.0, "upper": 9e3, "Suzuki_peak": 8e3})
+ad.update_parameters(params, Suzuki_k=8)      # every class; the rest as they were
+```
 
 `ad.set_parameters()` asks for the parameters interactively.
 `ad.copy_parameters(params)` makes an independent copy, for ensembles.

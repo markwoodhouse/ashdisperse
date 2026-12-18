@@ -92,6 +92,16 @@ def test_run_ensemble():
         ad.run(_file(BASE + MET + "[[ensemble]]\nupper = [8000.0]\n"), quiet=True)
 
 
+def test_ensemble_members_share_an_emission_profile():
+    from ashdisperse.runfile import _members
+    p = ad.load_parameters(_file(BASE))
+    a, b = _members(p, [{"upper": 8000.0, "Suzuki_k": 6}, {"upper": [8000.0, 7000.0]}], "f")
+    assert list(a.emission.upper) == [8e3, 8e3] and list(a.emission.Suzuki_k) == [6.0, 6.0]
+    assert list(b.emission.upper) == [8e3, 7e3]
+    with pytest.raises(ValueError, match=r"ensemble\[1\] proportion needs one value per grain class"):
+        _members(p, [{"proportion": 0.5}], "f")
+
+
 def test_run_profile_file_and_position():
     z = np.array([0.0, 5e3, 20e3])
     Path("met.txt").write_text("# z u v\n" + "\n".join(f"{a}, 10.0  {b}  # wind" for a, b in zip(z, (0.0, 5.0, 5.0))))
@@ -161,7 +171,7 @@ def test_run_warns_about_keys_it_does_not_use(monkeypatch):
 
 def test_update_parameters_takes_every_file_key():
     from ashdisperse.params.params import _FILE_KEYS
-    for section in ("source", "solver", "physical", "output"):
+    for section in ("source", "emission", "solver", "physical", "output"):
         for key in _FILE_KEYS[section] - {"utmcode"}:
             assert f" {key}," in ad.update_parameters.__doc__ or f" {key}\n" in ad.update_parameters.__doc__, key
     p = ad.load_parameters(str(DATA.parents[1] / "hekla.toml"))

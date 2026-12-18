@@ -1420,6 +1420,37 @@ def test_update_emission_profile_and_plume_height():
     assert list(p.emission.upper) == [8e3, 8e3]
 
 
+def test_shared_emission_profile():
+    # a number in [emission] is every class's value, a list one per class
+    from ashdisperse.params.params import _parameter_dict, parameters_from_dict
+    g = dict(diameter=[1e-3, 1e-4, 1e-5], density=[1400.0] * 3, proportion=[0.3, 0.3, 0.4])
+    src = dict(latitude=63.98, longitude=-19.67, PlumeHeight=10e3)
+    listed = parameters_from_dict(dict(source=src, grains=g, emission=dict(
+        lower=[0.0] * 3, upper=[10e3, 9e3, 8e3], profile=[0] * 3, Suzuki_k=[10.0] * 3)))
+    mixed = parameters_from_dict(dict(source=src, grains=g, emission=dict(
+        lower=0, upper=[10e3, 9e3, 8e3], Suzuki_k=10.0)))
+    assert _parameter_dict(mixed) == _parameter_dict(listed)
+    for bad in ([0.0], [0.0, 0.0]):
+        with pytest.raises(ValueError, match=f"lower has {len(bad)} values for 3 grain classes"):
+            parameters_from_dict(dict(source=src, grains=g, emission=dict(lower=bad, upper=8e3,
+                                                                          Suzuki_k=10.0)))
+    # update_parameters: the keys, and a dict for every class
+    p = ad.update_parameters(mixed, Suzuki_k=8)
+    assert list(p.emission.Suzuki_k) == [8.0] * 3 and list(p.emission.upper) == [10e3, 9e3, 8e3]
+    ad.update_parameters(p, emissions={"lower": 1e3, "upper": 7e3, "Suzuki_peak": 6e3})
+    assert list(p.emission.lower) == [1e3] * 3 and list(p.emission.Suzuki_k) == [6.0] * 3
+    ad.update_parameters(p, upper=[9e3, 8e3, 7e3], PlumeHeight=9e3)
+    assert list(p.emission.upper) == [9e3, 8e3, 7e3]
+    # new grains: the emission keys not given keep a value shared by every class
+    one = [{"class": 0, "diameter": 1e-4, "density": 2000.0, "proportion": 1.0}]
+    with pytest.raises(ValueError, match="upper has 3 values for 1 grain classes"):
+        ad.update_parameters(p, grains=one, Suzuki_k=5)
+    with pytest.raises(ValueError, match="new grains need their emission too"):
+        ad.update_parameters(p, grains=one)
+    ad.update_parameters(p, grains=one, upper=5e3)
+    assert (p.grains.bins, list(p.emission.lower), list(p.emission.Suzuki_k)) == (1, [1e3], [6.0])
+
+
 def test_output_heights():
     # start, start + step, ... and then stop, never past it (the Fortran
     # code's test has the same cases)

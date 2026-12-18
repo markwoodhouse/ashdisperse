@@ -33,6 +33,21 @@ def _i64(values) -> np.ndarray:
     return np.asarray(values, dtype=np.int64).ravel()
 
 
+def per_class(value, n: int, where: str, number: bool = True) -> list:
+    """value as a list of one value per grain class (n of them): a number
+    (if number) is the value of every class, and a list must have n
+    values.  where names the key in the messages."""
+    if np.ndim(value) == 0:
+        if not number:
+            raise ValueError(f"{where} needs one value per grain class, a list of {n}")
+        return [value] * n
+    values = list(np.ravel(value))
+    if len(values) != n:
+        raise ValueError(f"{where} has {len(values)} values for {n} grain classes: give one "
+                         "value per class, or a number for all of them")
+    return values
+
+
 param_spec = {}
 param_spec["solver"] = optional_record(SolverParameters)
 param_spec["grains"] = optional_record(GrainParameters)
@@ -294,27 +309,33 @@ def _warn_utmcode(source: SourceParameters, file) -> None:
 def update_parameters(A, **changes):
     """Change the parameters A in place, and return them.
 
-    Every key of the [source], [solver], [physical] and [output] sections of
-    a parameter file can be given by its name, by keyword (the list below),
-    except utmcode, which follows from latitude and longitude.  A key given
-    as None is left as it is.  The changes are read as a parameter file is,
+    Every key of the [source], [emission], [solver], [physical] and
+    [output] sections of a parameter file can be given by its name, by
+    keyword (the list below), except utmcode, which follows from latitude
+    and longitude.  A key given as None is left as it is.  As in a file,
+    lower, upper, profile and Suzuki_k are each a number, the same for
+    every grain class, or a list of one value per class.  The changes are read as a parameter file is,
     with the same conversions and checks, and the whole set is then
     checked: a change that leaves it inconsistent fails here, and leaves A
     as it was.
 
     - PlumeHeight also moves the top of any emission profile that reaches
-      the plume top (unless emissions are given as a list).
+      the plume top (unless emissions are given as a list or a dict, or
+      upper is given).
     - Kappa_v alone is a constant; with Kappa_v_z, the values at those
       heights.  Kappa_v_z needs Kappa_v.
     - start, stop and step: those not given keep their values, or take the
       defaults (0, 40 km and 1 km) if there were no heights; all three NaN:
       no output heights.
-    - The grain classes and their emission profiles are changed together:
-      grains, a list of dicts with the keys class, diameter, density,
-      proportion (and settling_speed for all or none), and emissions, a list
-      of dicts with the keys class, lower, upper and Suzuki_k or Suzuki_peak
-      (and profile), or "single" to give every class the first class's
-      profile.
+    - grains, a list of dicts with the keys class, diameter, density,
+      proportion (and settling_speed for all or none), changes the grain
+      classes; their emission is then given too, by emissions or the keys
+      of [emission] (a key not given keeps its value if it is the same for
+      every class).
+    - emissions, the emission profiles: a dict with the keys lower, upper
+      and Suzuki_k or Suzuki_peak (and profile), one profile for every
+      class; a list of such dicts, each with the key class, one for each
+      class; or "single" to give every class the first class's profile.
     """
     changes = {k: v for k, v in changes.items() if v is not None}
     _check_update_keys(changes)
@@ -323,8 +344,10 @@ def update_parameters(A, **changes):
     if "Kappa_v_z" in changes and "Kappa_v" not in changes:
         raise ValueError("Kappa_v_z needs Kappa_v (the values at those heights)")
     grains, emissions = changes.pop("grains", None), changes.pop("emissions", None)
-    if (grains is None) != (emissions is None):
-        raise ValueError("Need to update both grains and emissions")
+    if grains is not None and emissions is None and not any(_SECTION_OF[k] == "emission"
+                                                             for k in changes):
+        raise ValueError("update_parameters: new grains need their emission too (emissions, "
+                         "or the keys lower, upper, profile and Suzuki_k)")
     if "upper_map_factor" in changes:
         _warn_upper_map_factor(changes["upper_map_factor"], "update_parameters")
 
@@ -336,9 +359,18 @@ def update_parameters(A, **changes):
 
     if grains is not None:
         d["grains"] = _grains_section(grains)
+        changed.add("grains")
+        if emissions is None:
+            # the emission keys not given keep their value if it is the same
+            # for every class (the others must be given)
+            for k in _FILE_KEYS["emission"] - set(changes):
+                values = d["emission"].get(k, [0])
+                if len(set(values)) == 1:
+                    d["emission"][k] = values[0]
+    if emissions is not None:
         d["emission"] = _emission_section(emissions, d["emission"], len(d["grains"]["diameter"]))
-        changed |= {"grains", "emission"}
-    if "PlumeHeight" in changes and not isinstance(emissions, list):
+        changed.add("emission")
+    if "PlumeHeight" in changes and not isinstance(emissions, (list, dict)) and "upper" not in changes:
         # emission up to the plume top stays up to the plume top
         H = float(A.source.PlumeHeight)
         d["emission"]["upper"] = [float(changes["PlumeHeight"]) if abs(u - H) <= 1e-12 * H else u
@@ -364,8 +396,8 @@ def update_parameters(A, **changes):
 
 
 # the keyword of update_parameters -> its section of a parameter file
-_SECTION_OF = {k: s for s in ("source", "solver", "physical", "output")
-               for k in _FILE_KEYS[s] - {"utmcode"}}
+_UPDATE_SECTIONS = ("source", "emission", "solver", "physical", "output")
+_SECTION_OF = {k: s for s in _UPDATE_SECTIONS for k in _FILE_KEYS[s] - {"utmcode"}}
 _UPDATE_KEYS = set(_SECTION_OF) | {"grains", "emissions"}
 _KAPPA_V_MODEL_KEYS = ("Kappa_v_model", "blh", "u_star", "heat_flux", "mixing_length")
 
@@ -373,7 +405,7 @@ update_parameters.__doc__ += "\n    The keys, by section:\n\n" + "".join(
     textwrap.fill(", ".join(sorted(k for k in _SECTION_OF if _SECTION_OF[k] == s)), 76,
                   initial_indent=f"    - [{s}] ", subsequent_indent="      ",
                   break_on_hyphens=False) + "\n"
-    for s in ("source", "solver", "physical", "output")) + "    - grains, emissions (above)\n"
+    for s in _UPDATE_SECTIONS) + "    - grains, emissions (above)\n"
 
 
 def _check_update_keys(changes: dict) -> None:
@@ -411,27 +443,30 @@ def _grains_section(grains) -> dict:
 
 
 def _emission_section(emissions, current: dict, bins: int) -> dict:
-    """The [emission] section from update_parameters' emissions: a list of
-    dicts, or "single" for the first class of the current section (a dict)
-    for each of the bins classes."""
+    """The [emission] section from update_parameters' emissions: a dict,
+    one profile for each of the bins classes; a list of dicts, one for each
+    class; or "single" for the first class of the current section (a
+    dict)."""
     if isinstance(emissions, str) and emissions == "single":
         return {k: [current[k][0]] * bins for k in ("lower", "upper", "profile", "Suzuki_k")}
-    if not isinstance(emissions, list):
-        raise ValueError("in update_parameters, emissions must be a list of dicts or the string "
-                         f"'single'; received {emissions}")
-    if not all(isinstance(e, dict) and {"class", "lower", "upper"} <= set(e)
-               and ("Suzuki_k" in e or "Suzuki_peak" in e) for e in emissions):
+    shared = isinstance(emissions, dict)
+    profiles = [emissions] if shared else emissions
+    if not isinstance(profiles, list) or not all(
+            isinstance(e, dict) and {"lower", "upper"} <= set(e) and (shared or "class" in e)
+            and ("Suzuki_k" in e or "Suzuki_peak" in e) for e in profiles):
         raise ValueError(
-            "in update_parameters, emissions must be a list of dicts with the keys 'class', "
-            f"'lower', 'upper', and either 'Suzuki_k' or 'Suzuki_peak'; received {emissions}")
-    emissions = sorted(emissions, key=lambda e: e["class"])
-    return {
-        "lower": [e["lower"] for e in emissions],
-        "upper": [e["upper"] for e in emissions],
-        "profile": [e.get("profile", 0) for e in emissions],      # 0: Suzuki, 1: uniform
+            "in update_parameters, emissions must be a dict with the keys 'lower', 'upper' and "
+            "either 'Suzuki_k' or 'Suzuki_peak' (and 'profile'), a list of such dicts with the "
+            f"key 'class' too, or the string 'single'; received {emissions}")
+    profiles = sorted(profiles, key=lambda e: e.get("class", 0))
+    section = {
+        "lower": [e["lower"] for e in profiles],
+        "upper": [e["upper"] for e in profiles],
+        "profile": [e.get("profile", 0) for e in profiles],      # 0: Suzuki, 1: uniform
         "Suzuki_k": [Suzuki_k_from_peak(e["Suzuki_peak"], e["lower"], e["upper"])
-                     if "Suzuki_peak" in e else e["Suzuki_k"] for e in emissions],
+                     if "Suzuki_peak" in e else e["Suzuki_k"] for e in profiles],
     }
+    return {k: v * bins for k, v in section.items()} if shared else section
 
 
 def _parameter_dict(params) -> dict:
@@ -515,7 +550,9 @@ def parameters_from_dict(paramset: dict) -> Parameters:
     """Parameters from a parameter-file dictionary.
 
     [source] latitude and longitude, and [grains] and [emission] (diameter,
-    density, proportion; lower, upper, Suzuki_k), are required.  Every other
+    density, proportion; lower, upper, Suzuki_k), are required.  Each key
+    of [emission] is a number, the same for every grain class, or a list
+    of one value per class.  Every other
     key, and the [solver], [physical] and [output] sections, may be left out
     and then take the defaults of the parameter classes, which are those of
     the Fortran code: radius 10 km, PlumeHeight 10 km, MER 1e6 kg/s,
@@ -540,11 +577,17 @@ def parameters_from_dict(paramset: dict) -> Parameters:
     params.grains.set_settling_speed(
         np.array(paramset["grains"].get("settling_speed", []), dtype=np.float64))
     
+    # each key a number, for every class, or a list of one value per class
     params.emission = EmissionParameters()
     e = paramset["emission"]
-    # older files have no profile: 0 (Suzuki) for every class
-    profile = e["profile"] if "profile" in e else [0] * len(e["upper"])
-    params.emission.from_lists(_f64(e["lower"]), _f64(e["upper"]), _i64(profile), _f64(e["Suzuki_k"]))
+    n = params.grains.bins
+    for key in ("lower", "upper", "Suzuki_k"):
+        if key not in e:
+            raise ValueError(f"[emission] {key} is required")
+    em = {k: per_class(e.get(k, 0), n, f"[emission] {k}")      # profile 0: Suzuki
+          for k in ("lower", "upper", "profile", "Suzuki_k")}
+    params.emission.from_lists(_f64(em["lower"]), _f64(em["upper"]), _i64(em["profile"]),
+                               _f64(em["Suzuki_k"]))
 
     params.solver = solver_from_dict(paramset.get("solver", {}))
 
