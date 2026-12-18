@@ -1,6 +1,9 @@
 """Command line: run AshDisperse from a parameters file (or prompts) and met
-data, and write maps, GeoTIFFs and the result.
+data, and write maps, GeoTIFFs and the result.  As for the Fortran code, the
+file's [met] and [run] sections are used (ad.run), and the options override
+them.
 
+    ashdisperse hekla.toml                     # its [met] and [run]
     ashdisperse -p hekla.toml -m local -f era5.nc -d "2024-05-01 12:00" -o out
     python -m ashdisperse --help
 """
@@ -11,29 +14,34 @@ import pathlib
 import sys
 from datetime import datetime, timezone
 
-MET_SOURCES = ("interface", "local", "gfs", "gfs-archive", "ecmwf")   # as interface.MET_SOURCES
+# interface.MET_SOURCES, and the Fortran code's netcdf (= local) and profile
+MET_SOURCES = ("interface", "local", "netcdf", "profile", "gfs", "gfs-archive", "ecmwf")
 
 
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="ashdisperse",
         description="Run AshDisperse: the ash load (and other fields) of a steady eruption.",
-        epilog="Without --parameters the parameters are asked for; without --met-source "
-               "the met data are.")
+        epilog="The parameter file's [met] and [run] sections are used, as by ad.run and the "
+               "Fortran code, and the options override them. Without a parameter file the "
+               "parameters are asked for; without [met] or --met-source the met data are.")
+    p.add_argument("file", nargs="?", type=pathlib.Path, metavar="FILE",
+                   help="parameters file (TOML), as -p")
     p.add_argument("-p", "--parameters", type=pathlib.Path, metavar="FILE",
                    help="parameters file (TOML)")
     m = p.add_argument_group("met data")
     m.add_argument("-m", "--met-source", "--met_source", dest="met_source", choices=MET_SOURCES,
-                   default="interface", metavar="SOURCE",
-                   help="where the met data come from: interface (prompts; the default), "
-                        "local (a NetCDF file), or a download: gfs (GFS forecast, about the "
-                        "last two weeks), gfs-archive (GFS on AWS, 2021 onwards) or ecmwf "
-                        "(ERA5, needs a ~/.cdsapirc)")
+                   metavar="SOURCE",
+                   help="where the met data come from (default: the file's [met] source, else "
+                        "interface): interface (prompts), local or netcdf (a NetCDF file), "
+                        "profile (a text file, met.read_profile), or a download: gfs (GFS "
+                        "forecast, about the last two weeks), gfs-archive (GFS on AWS, 2021 "
+                        "onwards) or ecmwf (ERA5, needs a ~/.cdsapirc)")
     m.add_argument("-d", "--met-datetime", "--met_datetime", dest="met_datetime",
                    metavar="'YYYY-MM-DD HH:MM'", help="time of the met data (all but interface)")
     m.add_argument("-f", "--met-file", dest="met_file", type=pathlib.Path, metavar="FILE",
-                   help="NetCDF met file (local: required; a download: where it is written, "
-                        "default ./MetData/<source>_download.nc)")
+                   help="met file (local, netcdf, profile: required; a download: where it is "
+                        "written, default ./MetData/<source>_download.nc)")
     s = p.add_argument_group("solver")
     s.add_argument("--min-load", type=float, metavar="KG_M2",
                    help="refine each grain class's grid until this contour of the total load "
@@ -75,8 +83,8 @@ def _parser() -> argparse.ArgumentParser:
                         "(ashdisperse.load_raster reads it); its extent: the area of interest, "
                         "else the --min-load contour. A bare file name is written in the --out "
                         "directory, a path as given")
-    o.add_argument("--raster-resolution", type=float, default=1000.0, metavar="M",
-                   help="spacing of that grid (default 1000 m)")
+    o.add_argument("--raster-resolution", type=float, metavar="M",
+                   help="spacing of that grid (default: [run] raster_resolution, else 1000 m)")
     o.add_argument("--save-result", action="store_true",
                    help="write the result as NetCDF (reload with ashdisperse.load_result)")
     o.add_argument("--no-timer", dest="timer", action="store_false", help="do not print solve times")
@@ -84,23 +92,30 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    if args.file is not None:
+        if args.parameters is not None:
+            parser.error("give the parameters file once: FILE or -p FILE")
+        args.parameters = args.file
     if args.parameters is not None and not args.parameters.is_file():
         parser.error(f"parameters file {args.parameters} does not exist")
-    if args.met_source != "interface" and args.met_datetime is None:
-        parser.error(f"--met-datetime is required with --met-source {args.met_source}")
-    if args.met_source == "local" and args.met_file is None:
-        parser.error("--met-file is required with --met-source local")
-    if args.met_source == "local" and not args.met_file.is_file():
+    if args.met_file is not None and args.met_source in ("local", "netcdf", "profile") \
+            and not args.met_file.is_file():
         parser.error(f"met file {args.met_file} does not exist")
+    if args.parameters is None:
+        # (with a file, its [met] and [run] may give them)
+        if args.met_source not in (None, "interface", "profile") and args.met_datetime is None:
+            parser.error(f"--met-datetime is required with --met-source {args.met_source}")
+        if args.met_source in ("local", "netcdf", "profile") and args.met_file is None:
+            parser.error(f"--met-file is required with --met-source {args.met_source}")
+        for name in ("load_error", "contour_tol"):
+            if getattr(args, name) is not None and args.min_load is None:
+                parser.error(f"--{name.replace('_', '-')} needs --min-load")
     if args.met_datetime is not None:
         from ashdisperse.utilities import string_to_datetime
         try:
             string_to_datetime(args.met_datetime)
         except ValueError as e:
             parser.error(str(e))
-    for name in ("load_error", "contour_tol"):
-        if getattr(args, name) is not None and args.min_load is None:
-            parser.error(f"--{name.replace('_', '-')} needs --min-load")
     for name in ("min_load", "load_error", "contour_tol", "interest_radius", "vmin", "threshold",
                  "raster_resolution"):
         v = getattr(args, name)
@@ -114,18 +129,60 @@ def _check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
             parser.error("--interest-extent must be XMIN XMAX YMIN YMAX with XMIN < XMAX, YMIN < YMAX")
 
 
-def _set_interest_area(params, args) -> None:
+def _set_interest_area(solver: dict, args) -> None:
     """The area of interest from the command line, replacing the parameter
-    file's (a box there would otherwise take precedence over a radius)."""
-    from ashdisperse.params import update_parameters
+    file's [solver] (solver; a box there would otherwise take precedence
+    over a radius)."""
     if args.interest_extent is not None:
-        if params.solver.interest_radius > 0:
+        if solver.get("interest_radius", 0.0) > 0:
             print("  --interest-extent replaces the parameter file's interest_radius")
-        update_parameters(params, interest_extent=args.interest_extent, interest_radius=0.0)
+        solver.update(interest_extent=[float(v) for v in args.interest_extent], interest_radius=0.0)
     elif args.interest_radius is not None:
-        if params.solver.interest_extent.size == 4:
+        if len(solver.get("interest_extent", [])) == 4:
             print("  --interest-radius replaces the parameter file's interest_extent")
-        update_parameters(params, interest_radius=args.interest_radius, interest_extent=[])
+        solver.update(interest_radius=float(args.interest_radius), interest_extent=[])
+
+
+def _sections(args: argparse.Namespace) -> tuple[dict, str]:
+    """The sections of the parameter file (or of the parameters asked for),
+    with the options in them, and the name of the file for messages."""
+    import ashdisperse as ad
+    from ashdisperse.params.params import _parameter_dict, read_parameter_file
+    if args.parameters is not None:
+        paramset, file = read_parameter_file(args.parameters), str(args.parameters)
+    else:
+        paramset, file = _parameter_dict(ad.set_parameters()), "the parameters"
+    met_set = dict(paramset.get("met", {}))
+    for key, v in (("source", args.met_source), ("file", args.met_file), ("datetime", args.met_datetime)):
+        if v is not None:
+            met_set[key] = str(v)
+    if met_set:
+        paramset["met"] = met_set
+    run_set = dict(paramset.get("run", {}))
+    for key in ("min_load", "load_error", "contour_tol", "threads", "raster_resolution"):
+        if getattr(args, key) is not None:
+            run_set[key] = getattr(args, key)
+    for key in ("load_error", "contour_tol"):
+        if getattr(args, key) is not None and not run_set.get("min_load"):
+            raise ValueError(f"--{key.replace('_', '-')} needs --min-load or [run] min_load")
+    if args.raster is not None:
+        raster = pathlib.Path(args.raster)
+        run_set["raster_output"] = str(args.out / raster if raster.name == args.raster else raster)
+    paramset["run"] = run_set
+    _set_interest_area(paramset.setdefault("solver", {}), args)
+    return paramset, file
+
+
+def _met_stem(met_set: dict) -> str:
+    """_<source>_<YYYYmmddHHMM> of the met data, for file names ('' when
+    they were asked for)."""
+    from ashdisperse.utilities import string_to_datetime
+    source = met_set.get("source", "interface")
+    if source == "interface" or "datetime" not in met_set:
+        return ""
+    t = met_set["datetime"]
+    t = string_to_datetime(t) if isinstance(t, str) else t
+    return f"_{source}_{t:%Y%m%d%H%M}"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -135,16 +192,19 @@ def main(argv: list[str] | None = None) -> int:
 
     from ashdisperse.warn import plain_warnings
     with plain_warnings():          # "AshDisperse warning: ...", without the source line
-        return _run(args)
+        try:
+            return _run(args)
+        except ValueError as e:     # a setting that does not work (as the Fortran code: 2)
+            print(f"AshDisperse error: {e}", file=sys.stderr)
+            return 2
 
 
 def _run(args: argparse.Namespace) -> int:
     import matplotlib
     matplotlib.use("Agg")           # files only: never block on a window
-    import matplotlib.pyplot as plt
 
-    import ashdisperse as ad
     from ashdisperse import config
+    from ashdisperse.runfile import run_sections
 
     print("Running AshDisperse")
     run_start = datetime.now(timezone.utc).strftime("%Y%m%d%H%M")
@@ -156,38 +216,32 @@ def _run(args: argparse.Namespace) -> int:
     else:
         config.set_default_threads()
 
-    params = ad.load_parameters(args.parameters) if args.parameters is not None else ad.set_parameters()
-    met = ad.set_met(params, source=args.met_source, datetime=args.met_datetime,
-                     met_filename=None if args.met_file is None else str(args.met_file))
-    _set_interest_area(params, args)
+    paramset, file = _sections(args)
+    results, ensemble = run_sections(paramset, file, timer=args.timer, prompts=True)
 
-    if args.name is not None:
-        stem = args.name
-    elif args.met_source == "interface":
-        stem = f"AshDisperse_{params.source.name}_{run_start}"
-    else:
-        met_date = args.met_datetime.replace("-", "").replace(":", "").replace(" ", "")
-        stem = f"AshDisperse_{params.source.name}_{args.met_source}_{met_date}_{run_start}"
+    name = str(results[0].params.source.name)
+    stem = args.name if args.name is not None else \
+        f"AshDisperse_{name}{_met_stem(paramset.get('met', {}))}_{run_start}"
     args.out.mkdir(parents=True, exist_ok=True)
-    out = lambda suffix: str(args.out / f"{stem}{suffix}")   # noqa: E731
 
-    if args.min_load is not None:
-        result, _ = ad.resolve_load(params, met, args.min_load, error=args.load_error,
-                                    contour_tol=args.contour_tol)
-    else:
-        result = ad.solve(params, met, timer=args.timer)
+    written = []
+    for q, result in enumerate(results, start=1):
+        tag = f"_m{q:03d}" if ensemble else ""
+        out = lambda suffix: str(args.out / f"{stem}{tag}{suffix}")   # noqa: E731
+        written += _python_outputs(result, args, out)
+    for f in written:
+        print(f"  wrote {f}")
+    return 0
 
+
+def _python_outputs(result, args: argparse.Namespace, out) -> list[str]:
+    """The outputs that only the Python command line writes: the result
+    (--save-result), the GeoTIFF and the maps.  out(suffix): a file name."""
+    import matplotlib.pyplot as plt
     written = []
     if args.save_result:
         written.append(out(".nc"))
         result.to_netcdf(written[-1])
-    if args.raster is not None:
-        ras = ad.raster([result], resolution=args.raster_resolution, min_load=args.min_load)
-        file = pathlib.Path(args.raster)
-        if file.name == args.raster:
-            file = args.out / file
-        file.parent.mkdir(parents=True, exist_ok=True)
-        written.append(ad.write_raster(str(file), ras))
     if args.geotiff:
         written.append(result.to_geotiff(out("_load.tif"), threshold=args.threshold))
     kw = dict(vmin=args.vmin, basemap=args.basemap, show=False)
@@ -200,10 +254,7 @@ def _run(args: argparse.Namespace) -> int:
             written.append(out(f"_load_grain{g}.png"))
             result.plot(grain=g, save=written[-1], **kw)
             plt.close("all")
-
-    for f in written:
-        print(f"  wrote {f}")
-    return 0
+    return written
 
 
 if __name__ == "__main__":

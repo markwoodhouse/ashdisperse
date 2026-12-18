@@ -121,3 +121,17 @@ def test_threading_layer_can_be_chosen_after_import():
     env = {k: v for k, v in os.environ.items() if k != "NUMBA_THREADING_LAYER"}
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, check=True)
     assert out.stdout.strip().splitlines()[-1] == "workqueue"
+
+
+def test_moved_names_still_work_with_a_warning():
+    import importlib
+
+    import ashdisperse as ad
+    for name, module in ad._MOVED.items():
+        assert name not in vars(ad), name
+        with pytest.warns(DeprecationWarning, match=f"has moved to {module}.{name}"):
+            obj = getattr(ad, name)
+        assert obj is getattr(importlib.import_module(module), name)
+    with pytest.raises(AttributeError):
+        ad.no_such_name
+    assert ad.utm_epsg(-6.1, 105.4) == 32748 and ad.utm_epsg(63.98, -19.67) == 32627

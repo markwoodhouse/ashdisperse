@@ -18,6 +18,13 @@ A banded solver of the vertical equations, the Fortran code's, makes solves
 found again.
 
 ### Added
+- **`exceedance` reads raster files one at a time, and scales members.** It
+  takes a raster, or a list of rasters or raster file names, read in turn
+  (`workers` at once) so that thousands of runs need the memory of one
+  raster: all 3,650 Krakatau rasters at once would need about 33 GB. `scale`
+  multiplies each member's load (the load is linear in the erupted mass), one
+  value per member or a list of draws that share its weight. Sunda's own
+  exceedance loop does both.
 - `ad.run("hekla.toml")` does a whole run from one parameter file, as the
   Fortran code does: it takes the met data from its `[met]` section, solves
   (or resolves the contour `min_load`), and writes the files that `[run]`
@@ -75,6 +82,27 @@ found again.
   the least time.
 
 ### Changed
+- **The command line reads `[met]` and `[run]`, as `ad.run` and the Fortran
+  code do**, and its options override them: `ashdisperse hekla.toml` runs the
+  file. The file may be given as `FILE` or `-p FILE`, `-m` also takes
+  `netcdf` and `profile`, and an `[[ensemble]]` gives each member its files.
+  Settings that do not work are reported as `AshDisperse error: ...` with
+  exit status 2. A file without `[met]`, and no `-m`, asks for the met data
+  as before.
+- `solve` no longer samples the source on the grid only to discard it
+  (`solver.source_fourier` gives the Fourier coefficients alone): for 32
+  classes at 1024², the peak while building the source falls from 856 MB to
+  570 MB. The coefficients are unchanged, bit for bit.
+- **A smaller top level.** `raster_axes`, `raster_box` and `raster_load`
+  (now in `ashdisperse.raster`), `emission_bands`, `cut_fraction`,
+  `estimate_dispersal_distance` and `advected_settling_trajectories`
+  (`ashdisperse.interest`), `Kappa_v_model_table` and
+  `surface_layer_from_netcdf` (`ashdisperse.met.diffusivity`),
+  `legacy_normalisation_factors` (`ashdisperse.core.results`), `setup`
+  (`ashdisperse.ashdisperse`), and `save_inputs` and `load_inputs`
+  (`ashdisperse.interface`) are no longer in `ad.`: the old names still work,
+  with a `DeprecationWarning`, until 1.0. `ad.utm_epsg(lat, lon)` gives the
+  EPSG code of the UTM zone the package works in.
 - **One emission profile for every grain class.** Each key of `[emission]`
   (`lower`, `upper`, `profile`, `Suzuki_k`) is now a number, the same for
   every class, or a list of one value per class, and the two can be mixed;

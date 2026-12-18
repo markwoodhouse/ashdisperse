@@ -32,12 +32,15 @@ and resolution.  For example::
     ad.write_raster("loads.nc", ras)
     ras = ad.load_raster("loads.nc")                  # Python or Fortran file
     p = ad.exceedance(ras, [0.1, 1.0, 10.0])          # P(load >= level)
+    p = ad.exceedance(files, levels, scale=mass / mass_ref)   # thousands of files
     L = ad.load_at_probability(ras, [0.5, 0.1])       # and the other way round
     ad.plot_map(p)                                    # ashdisperse.maps
     ras = ad.combine_rasters(["run1.nc", "run2.nc"])  # runs made separately
 """
 from __future__ import annotations
 
+import itertools
+from concurrent.futures import ThreadPoolExecutor
 from typing import Mapping, Sequence
 
 import numpy as np
@@ -285,36 +288,134 @@ def _member_weights(M: int, weights) -> np.ndarray:
     return w / w.sum()
 
 
-def _on_the_raster(ds: xa.Dataset, values, dim, coord, name, **attrs) -> xa.DataArray:
-    """values(dim, y, x) with what is needed to map them (ashdisperse.maps)."""
+def _on_the_raster(ds: xa.Dataset, values, dim, coord, name, members: int | None = None,
+                   **attrs) -> xa.DataArray:
+    """values(dim, y, x) with what is needed to map them (ashdisperse.maps);
+    members: of all the rasters (default ds's)."""
     coords = {dim: coord, "x": ds.x, "y": ds.y}
     for c in ("easting", "northing"):
         if c in ds.coords:
             coords[c] = ds[c]
     attrs.update({k: ds.attrs[k] for k in _WHERE if k in ds.attrs})
     return xa.DataArray(values, dims=(dim, "y", "x"), coords=coords, name=name,
-                        attrs=dict(attrs, members=int(ds.sizes["member"])))
+                        attrs=dict(attrs, members=int(ds.sizes["member"] if members is None else members)))
 
 
-def exceedance(ds: xa.Dataset, levels, weights=None) -> xa.DataArray:
+def exceedance(rasters, levels, weights=None, scale=None, workers: int = 1) -> xa.DataArray:
     """The probability, over the members, that the ash load is at least each
     of levels (kg/m^2): P(level, y, x).
 
-    levels may be a dict of names, such as {"Disturbing": 1.4, "Disruptive":
-    14}: they are then the coordinate level_name, and the titles of the
-    panels of ``ad.plot_map``.  weights: one per member (default equal).
-    Warns if a level is below the load that the members were resolved for."""
+    Args:
+        rasters: a raster (raster(), load_raster(), combine_rasters()), or a
+            sequence of rasters or of raster file names, all on the same axes.
+            Files are read one at a time, so thousands of runs need the
+            memory of one raster and the result only. The members are
+            numbered in order across them.
+        levels: the load levels (kg/m^2). A dict of names, such as
+            {"Disturbing": 1.4, "Disruptive": 14}, gives the coordinate
+            level_name, and the titles of the panels of ``ad.plot_map``.
+        weights: one per member (default equal).
+        scale: multiplies each member's load, which is proportional to the
+            erupted mass (MER x duration): one value per member, or for each
+            member a list of values, draws that share its weight equally, so
+            that one solve serves several source masses.
+        workers: files read at once (a network share is much faster read in
+            parallel).
+
+    Warns if a level is below the load that the members were resolved for
+    (scaled).
+    """
     names = None
     if isinstance(levels, Mapping):
         names, levels = [str(k) for k in levels], list(levels.values())
     lev = np.atleast_1d(np.asarray(levels, dtype=np.float64))
-    L = ds["ash_load"].values
-    w = _member_weights(L.shape[0], weights)
-    warn_unresolved(float(lev.min()), _resolved(ds), "kg/m²")
-    P = np.stack([np.tensordot(w, L >= v, axes=1) for v in lev])
-    out = _on_the_raster(ds, P, "level", ("level", lev, dict(units="kg/m**2")), "exceedance_probability",
+    single = isinstance(rasters, xa.Dataset)
+    items = [rasters] if single else list(rasters)
+    if not items:
+        raise ValueError("exceedance: no rasters")
+    ref = items[0] if isinstance(items[0], xa.Dataset) else load_raster(items[0])
+
+    P = np.zeros((lev.size, ref.y.size, ref.x.size))
+    total = 0.0                  # of the weights
+    resolved = []                # each member's resolved load, scaled
+    m = 0                        # members so far
+    for name, x, y, L, res in _member_loads(items, ref, workers):
+        if not (np.array_equal(x, ref.x.values) and np.array_equal(y, ref.y.values)):
+            raise ValueError(f"exceedance: {name} has other axes than the first raster")
+        for k in range(L.shape[0]):
+            w = _nth(weights, m, "weights")
+            draws = np.atleast_1d(np.asarray(1.0 if scale is None else _nth(scale, m, "scale"),
+                                             dtype=np.float64))
+            if w < 0 or draws.size == 0 or np.any(draws < 0):
+                raise ValueError(f"exceedance: member {m + 1} has a negative weight or scale, or no scale")
+            for s in draws:
+                Ls = L[k] if s == 1.0 else L[k] * s
+                for j, v in enumerate(lev):
+                    P[j] += (w / draws.size) * (Ls >= v)
+            if res is not None and np.isfinite(res[k]):
+                resolved.append(float(res[k]) * float(draws.max()))
+            total += w
+            m += 1
+    for given, what in ((weights, "weights"), (scale, "scale")):
+        if given is not None and len(given) != m:
+            raise ValueError(f"exceedance: {what} must have one entry per member ({m}), not {len(given)}")
+    if not total > 0:
+        raise ValueError("weights must be one non-negative value per member, not all zero")
+    warn_unresolved(float(lev.min()), max(resolved) if resolved else None, "kg/m²")
+    out = _on_the_raster(ref, P / total, "level", ("level", lev, dict(units="kg/m**2")),
+                         "exceedance_probability", members=m,
                          long_name="probability that the ash load is at least level")
     return out if names is None else out.assign_coords(level_name=("level", names))
+
+
+def _nth(values, m: int, what: str):
+    """values[m] (1 if values is None), with a clear message past its end."""
+    if values is None:
+        return 1.0
+    if m >= len(values):
+        raise ValueError(f"exceedance: {what} has {len(values)} entries, and there are more members")
+    return values[m]
+
+
+def _member_loads(items, ref: xa.Dataset, workers: int):
+    """(name, x, y, ash_load(member, y, x), resolved_load(member) or None) of
+    each raster of items (Datasets or file names; ref is the first, loaded).
+    Files are read workers at a time, a few ahead, and parsed one by one."""
+    import netCDF4
+
+    def read(f):
+        with open(f, "rb") as fh:
+            return fh.read()
+
+    def from_dataset(name, ds):
+        res = ds["resolved_load"].values if "resolved_load" in ds else None
+        return name, ds.x.values, ds.y.values, ds["ash_load"].values, res
+
+    def from_bytes(name, buf):
+        with netCDF4.Dataset(str(name), memory=buf) as f:
+            f.set_auto_mask(False)
+            if "ash_load" not in f.variables or f["ash_load"].dimensions != ("member", "y", "x"):
+                raise ValueError(f"{name}: not an AshDisperse raster (ash_load(member, y, x))")
+            res = f["resolved_load"][:] if "resolved_load" in f.variables else None
+            return name, f["x"][:], f["y"][:], np.asarray(f["ash_load"][:], dtype=np.float64), res
+
+    files = [i for i, r in enumerate(items) if not isinstance(r, xa.Dataset)]
+    pending = {}
+    with ThreadPoolExecutor(max(1, workers)) as ex:
+        ahead = iter(files[1:] if not isinstance(items[0], xa.Dataset) else files)
+        for i in itertools.islice(ahead, 4 * max(1, workers)):
+            pending[i] = ex.submit(read, items[i])
+        for i, r in enumerate(items):
+            if i == 0:
+                yield from_dataset(r if not isinstance(r, xa.Dataset) else "raster 1", ref)
+            elif isinstance(r, xa.Dataset):
+                yield from_dataset(f"raster {i + 1}", r)
+            else:
+                buf = pending.pop(i).result()
+                nxt = next(ahead, None)
+                if nxt is not None:
+                    pending[nxt] = ex.submit(read, items[nxt])
+                yield from_bytes(r, buf)
 
 
 def load_at_probability(ds: xa.Dataset, probabilities, weights=None) -> xa.DataArray:

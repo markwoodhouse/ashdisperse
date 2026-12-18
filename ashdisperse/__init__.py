@@ -9,7 +9,7 @@ for _var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
     _os.environ.setdefault(_var, "1")
 _os.environ.setdefault("OMP_SCHEDULE", "dynamic")
 
-from importlib import resources
+from importlib import resources as _resources
 
 from ashdisperse import numba_cache as _numba_cache
 
@@ -18,21 +18,16 @@ _numba_cache.install()
 
 from ashdisperse.ashdisperse import (GrainResolutionWarning,
                                      SolverConvergenceWarning, grain_cutoff,
-                                     load_result, refine, setup, solve)
+                                     load_result, refine, solve)
 from ashdisperse.core import AshDisperseResult
-from ashdisperse.core.results import legacy_normalisation_factors
-from ashdisperse.interest import (advected_settling_trajectories, cut_fraction,
-                                  emission_bands, estimate_dispersal_distance)
-from ashdisperse.interface import (load_inputs, save_inputs, set_met,
-                                   set_parameters)
+from ashdisperse.interface import set_met, set_parameters
 from ashdisperse.load_resolution import (LoadResolution,
                                          ResolutionLimitWarning,
                                          WrapAroundWarning, resolve_load)
 from ashdisperse.maps import (UnresolvedLevelWarning, plot_map,
                               write_geopackage, write_geotiff)
+from ashdisperse.mapping import latlon_to_utm_epsg as utm_epsg
 from ashdisperse.met import load_met, save_met, wind_plot
-from ashdisperse.met.diffusivity import (Kappa_v_model_table,
-                                         surface_layer_from_netcdf)
 from ashdisperse.params import EmissionParameters as _EmissionParameters
 from ashdisperse.params import GrainParameters as _GrainParameters
 from ashdisperse.params import OutputParameters as _OutputParameters
@@ -45,13 +40,41 @@ from ashdisperse.params import (copy_parameters, load_parameters,
                                 update_parameters)
 from ashdisperse.raster import (combine_rasters, exceedance,
                                 load_at_probability, load_raster, raster,
-                                raster_axes, raster_box, raster_load,
                                 write_raster)
 from ashdisperse.runfile import run
 from ashdisperse.version import __version__
 from ashdisperse.warn import AshDisperseWarning
 
 __author__ = "Mark J. Woodhouse"
+
+# Names that were at the top level until 0.10.0, and where they are now: they
+# still work from here, with a DeprecationWarning, until 1.0.
+_MOVED = {
+    "raster_axes": "ashdisperse.raster",
+    "raster_box": "ashdisperse.raster",
+    "raster_load": "ashdisperse.raster",
+    "emission_bands": "ashdisperse.interest",
+    "cut_fraction": "ashdisperse.interest",
+    "estimate_dispersal_distance": "ashdisperse.interest",
+    "advected_settling_trajectories": "ashdisperse.interest",
+    "Kappa_v_model_table": "ashdisperse.met.diffusivity",
+    "surface_layer_from_netcdf": "ashdisperse.met.diffusivity",
+    "legacy_normalisation_factors": "ashdisperse.core.results",
+    "setup": "ashdisperse.ashdisperse",
+    "save_inputs": "ashdisperse.interface",
+    "load_inputs": "ashdisperse.interface",
+}
+
+
+def __getattr__(name):
+    if name in _MOVED:
+        import importlib
+        import warnings
+        module = _MOVED[name]
+        warnings.warn(f"ashdisperse.{name} has moved to {module}.{name}; the old name "
+                      "will be removed in 1.0", DeprecationWarning, stacklevel=2)
+        return getattr(importlib.import_module(module), name)
+    raise AttributeError(f"module 'ashdisperse' has no attribute {name!r}")
 
 def initialize(verbose: bool=False) -> None:
     """
@@ -101,8 +124,8 @@ def initialize(verbose: bool=False) -> None:
             print("    Successfully set parameters")
 
         step = "load the meteorological data"
-        ref = resources.files(__name__).joinpath('data/metdata.npz')
-        with resources.as_file(ref) as metdata:
+        ref = _resources.files(__name__).joinpath('data/metdata.npz')
+        with _resources.as_file(ref) as metdata:
             met = load_met(metdata)
         if verbose:
             print("    Successfully set meteorological data")

@@ -60,9 +60,21 @@ def run(file, quiet: bool = False) -> AshDisperseResult | list[AshDisperseResult
     Returns:
         The AshDisperseResult, or the list of the members' with [[ensemble]].
     """
-    paramset = read_parameter_file(file)
+    results, ensemble = run_sections(read_parameter_file(file), file, quiet)
+    return results if ensemble else results[0]
+
+
+def run_sections(paramset: dict, file, quiet: bool = False, timer: bool = False,
+                 prompts: bool = False) -> tuple[list[AshDisperseResult], bool]:
+    """run on the sections of a parameter file (read_parameter_file), which
+    the command line changes first.  file names it in messages.  With
+    prompts, the met data are asked for when [met] is missing or its source
+    is "interface".  Returns the results (one, or the members') and whether
+    there was an [[ensemble]]."""
     met_set = paramset.get("met", {})
     opts = dict(paramset.get("run", {}))
+    if prompts and not met_set:
+        met_set = {"source": "interface"}
     if not met_set:
         raise ValueError(f"{file}: run needs a [met] section: source, file and datetime "
                          "(or use load_parameters, set_met and solve)")
@@ -86,13 +98,13 @@ def run(file, quiet: bool = False) -> AshDisperseResult | list[AshDisperseResult
                          "(m from the vent), or set [solver] interest_extent, interest_radius or "
                          "[run] min_load")
 
-    met = _met(params, met_set, file, quiet)
+    met = _met(params, met_set, file, quiet, prompts)
     if opts.get("threads", 0) > 0:
         set_num_threads(int(opts["threads"]))
 
     def one(p):
         if min_load <= 0:
-            return solve(p, met)
+            return solve(p, met, timer=True) if timer else solve(p, met)
         tol = float(opts.get("contour_tol", 0.0))
         options = {k: conv(opts[k]) for k, conv in
                    (("contour_tol_rel", float), ("max_N_log2", int), ("max_memory_GB", float))
@@ -116,7 +128,7 @@ def run(file, quiet: bool = False) -> AshDisperseResult | list[AshDisperseResult
     if not quiet:
         for f in written:
             print(f"  wrote {f}")
-    return results[0] if members is None else results
+    return results, members is not None
 
 
 def _made(name) -> Path:
@@ -151,8 +163,10 @@ def _fill_surface_layer(paramset: dict, file) -> None:
     paramset["physical"] = {**layer, **paramset.get("physical", {})}
 
 
-def _met(params: Parameters, met_set: dict, file, quiet: bool) -> MetData:
+def _met(params: Parameters, met_set: dict, file, quiet: bool, prompts: bool = False) -> MetData:
     source = met_set.get("source")
+    if prompts and source == "interface":
+        return set_met(params, source="interface")
     if source == "netcdf":
         source = "local"          # the Fortran code's name
     sources = ("netcdf", "profile", *(s for s in MET_SOURCES if s != "interface"))

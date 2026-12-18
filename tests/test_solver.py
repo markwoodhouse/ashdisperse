@@ -855,7 +855,7 @@ def test_source_normalisation_tag(met, tmp_path):
     ds.to_netcdf(old)
     with pytest.warns(UserWarning, match="normalised per unit z/H"):
         ad.load_result(str(old))
-    fac = ad.legacy_normalisation_factors([2000.0, 0.0, 3000.0], [10000.0, 10000.0, 7000.0],
+    fac = ad.core.results.legacy_normalisation_factors([2000.0, 0.0, 3000.0], [10000.0, 10000.0, 7000.0],
                                           [0, 0, 1], 10000.0)
     assert np.allclose(fac, [1.25, 1.0, 10000.0])
 

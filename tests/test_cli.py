@@ -34,18 +34,47 @@ def test_argument_errors(argv, message, capsys):
 def test_interest_area_replaces_the_files(capsys):
     # the command line's area of interest replaces the parameter file's,
     # whether a box or a disc (a box would otherwise take precedence)
-    import numpy as np
     from ashdisperse.__main__ import _parser, _set_interest_area
-    p = _hekla()
-    ad.update_parameters(p, interest_extent=[-1e5, 1e5, -2e5, 2e5])
-    _set_interest_area(p, _parser().parse_args(["--interest-radius", "3e5"]))
-    assert p.solver.interest_radius == 3e5 and p.solver.interest_extent.size == 0
+    solver = dict(interest_extent=[-1e5, 1e5, -2e5, 2e5])
+    _set_interest_area(solver, _parser().parse_args(["--interest-radius", "3e5"]))
+    assert solver == dict(interest_radius=3e5, interest_extent=[])
     assert "replaces the parameter file's interest_extent" in capsys.readouterr().out
-    _set_interest_area(p, _parser().parse_args(["--interest-extent", "-1e5", "1e5", "-5e4", "2e5"]))
-    assert p.solver.interest_radius == 0 and np.array_equal(p.solver.interest_extent, [-1e5, 1e5, -5e4, 2e5])
+    _set_interest_area(solver, _parser().parse_args(["--interest-extent", "-1e5", "1e5", "-5e4", "2e5"]))
+    assert solver == dict(interest_radius=0.0, interest_extent=[-1e5, 1e5, -5e4, 2e5])
     assert "replaces the parameter file's interest_radius" in capsys.readouterr().out
-    _set_interest_area(p, _parser().parse_args([]))
-    assert np.array_equal(p.solver.interest_extent, [-1e5, 1e5, -5e4, 2e5])
+    _set_interest_area(solver, _parser().parse_args([]))
+    assert solver == dict(interest_radius=0.0, interest_extent=[-1e5, 1e5, -5e4, 2e5])
+
+
+@pytest.mark.skipif(not os.path.isfile(ERA5_HEKLA), reason="local ERA5 file not available")
+def test_file_met_and_run_sections(tmp_path, monkeypatch, capsys):
+    # as the Fortran code: the file's [met] and [run] are used, the options
+    # override them, and errors in them exit with 2
+    from test_run import BASE
+    monkeypatch.chdir(tmp_path)
+    met = f'[met]\nsource = "netcdf"\nfile = "{ERA5_HEKLA}"\ndatetime = "{ERA5_TIME}"\n'
+    (tmp_path / "f.toml").write_text(BASE + met + '[run]\noutput = "file.nc"\nmin_load = 1e9\n'
+                                     "raster_resolution = 5000.0\n")
+    rc = main(["f.toml", "--plots", "none", "--min-load", "0.5", "--load-error", "0.4",
+               "--raster", "r.nc", "--interest-radius", "1e5", "--no-timer"])
+    assert rc == 0
+    r = ad.load_result("file.nc")
+    assert r.resolved_load == 0.5 and r.params.solver.interest_radius == 1e5
+    ras = ad.load_raster("r.nc")
+    assert float(ras.x[1] - ras.x[0]) == 5000.0
+    ref = ad.run(str(tmp_path / "f.toml"), quiet=True)       # without the options
+    assert ref.resolved_load == 1e9
+    # the file's [[ensemble]]: one set of outputs per member
+    (tmp_path / "e.toml").write_text(BASE + met + "[[ensemble]]\nMER = 2e6\n[[ensemble]]\nSuzuki_k = 4\n")
+    assert main(["-p", "e.toml", "--plots", "none", "--save-result", "--name", "e", "--no-timer"]) == 0
+    assert sorted(f.name for f in tmp_path.glob("e_m*.nc")) == ["e_m001.nc", "e_m002.nc"]
+    assert list(ad.load_result("e_m002.nc").params.emission.Suzuki_k) == [4.0, 4.0]
+    capsys.readouterr()
+    (tmp_path / "g.toml").write_text(BASE + '[met]\nsource = "netcdf"\n')
+    assert main(["g.toml", "--plots", "none"]) == 2
+    assert "AshDisperse error" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        main(["f.toml", "-p", "f.toml"])
 
 
 def test_help_prints_only_help(capsys):

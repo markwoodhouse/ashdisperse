@@ -34,7 +34,7 @@ from .interface import (set_met, set_met_parameters, set_model_parameters,
 from .met.diffusivity import apply_Kappa_v_model
 from .params import copy_parameters
 from .warn import AshDisperseWarning, warn
-from .solver import ade_ft_refine, ade_ft_refine_banded, source_xy_dimless
+from .solver import ade_ft_refine, ade_ft_refine_banded, source_fourier
 from .spectral import grid_freq
 from .utilities.geo import grid_north
 
@@ -279,7 +279,7 @@ def _solve(parameters, met_data, old, full, timer, square_grid):
     Nz = parameters.output.Nz
     x, kx = grid_freq(parameters.solver.Nx)
     y, ky = grid_freq(parameters.solver.Ny)
-    _, fxy_f = source_xy_dimless(x, y, parameters)
+    fxy_f = source_fourier(len(x), len(y), parameters)
 
     if old is None:
         C0_old = np.zeros((0, 1, Ng), dtype=np.complex128)

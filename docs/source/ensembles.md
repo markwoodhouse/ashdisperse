@@ -17,8 +17,8 @@ AshDisperse builds such maps in three steps:
 2. **Put every member's total load on one shared grid.** `ad.raster`
    evaluates each grain class's Fourier series exactly at the grid nodes. Any
    resolution can be chosen, whatever the members' own grids.
-3. **Combine.** `ad.exceedance(raster, levels, weights=None)` gives the
-   probability that the load is at least each level, on that grid.
+3. **Combine.** `ad.exceedance(raster, levels, weights=None, scale=None)`
+   gives the probability that the load is at least each level, on that grid.
 
 ## The area of interest
 
@@ -60,9 +60,16 @@ diffusivities (log-uniform) for each member:
 
 The load is linear in the erupted mass (eruption rate × duration).
 `result.change_MER(...)` and `result.change_duration(...)` rescale a result
-without solving again. A raster's `ash_load` can likewise be scaled per
-member: the raster stores each member's `MER` and `duration`. A study can
-therefore draw several source masses per met sample at no solving cost.
+without solving again. `exceedance` scales each member's load by its `scale`:
+one value per member, or a list of values, draws that share the member's
+weight equally. A study can therefore draw several source masses per met
+sample at no solving cost:
+
+```python
+# each member solved at the mass ras.MER * ras.duration; three draws each
+mass = ras.MER.values * ras.duration.values
+P = ad.exceedance(ras, levels, scale=[draws / m for draws, m in zip(drawn_masses, mass)])
+```
 
 ## Fortran
 
@@ -75,6 +82,15 @@ Then combine the files in Python:
 ```python
 ras = ad.combine_rasters(sorted(glob.glob("members/*.nc")))   # ash_load(member, y, x)
 P = ad.exceedance(ras, [0.1, 1.0, 10.0])
+```
+
+`combine_rasters` holds every member in memory. For thousands of files, give
+`exceedance` the file names instead: it reads them one at a time (`workers`
+at once, which helps on a network share), so it needs the memory of one
+raster only:
+
+```python
+P = ad.exceedance(sorted(glob.glob("members/*.nc")), [0.1, 1.0, 10.0], workers=16)
 ```
 
 `examples/fortran_ensemble.sh` does this for 14 met times.

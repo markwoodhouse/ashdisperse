@@ -2,7 +2,7 @@ API reference
 =============
 
 The main functions are available from the top-level package, ``import
-ashdisperse as ad``.
+ashdisperse as ad``; the others are in their modules, as listed below.
 
 Parameters
 ----------
@@ -62,10 +62,10 @@ Area of interest
 With ``[solver] interest_extent`` or ``interest_radius``, only the emission
 whose ash lands in the area of interest is modelled (``ashdisperse.interest``).
 
-.. autofunction:: ashdisperse.emission_bands
-.. autofunction:: ashdisperse.cut_fraction
-.. autofunction:: ashdisperse.estimate_dispersal_distance
-.. autofunction:: ashdisperse.advected_settling_trajectories
+.. autofunction:: ashdisperse.interest.emission_bands
+.. autofunction:: ashdisperse.interest.cut_fraction
+.. autofunction:: ashdisperse.interest.estimate_dispersal_distance
+.. autofunction:: ashdisperse.interest.advected_settling_trajectories
 
 Results
 -------
@@ -89,6 +89,7 @@ Maps
 .. autofunction:: ashdisperse.plot_map
 .. autofunction:: ashdisperse.write_geotiff
 .. autofunction:: ashdisperse.write_geopackage
+.. autofunction:: ashdisperse.utm_epsg
 
 Configuration
 -------------
