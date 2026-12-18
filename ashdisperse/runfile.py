@@ -98,6 +98,7 @@ def run_sections(paramset: dict, file, quiet: bool = False, timer: bool = False,
                          "(m from the vent), or set [solver] interest_extent, interest_radius or "
                          "[run] min_load")
 
+    detail = bool(opts.get("detail", False)) and not quiet
     met = _met(params, met_set, file, quiet, prompts)
     if opts.get("threads", 0) > 0:
         set_num_threads(int(opts["threads"]))
@@ -110,9 +111,10 @@ def run_sections(paramset: dict, file, quiet: bool = False, timer: bool = False,
                    (("contour_tol_rel", float), ("max_N_log2", int), ("max_memory_GB", float))
                    if k in opts}
         return resolve_load(p, met, min_load, error=float(opts.get("load_error", 0.5 * min_load)),
-                            contour_tol=tol if tol > 0 else None, verbose=not quiet, **options)[0]
+                            contour_tol=tol if tol > 0 else None,
+                            verbose="detail" if detail else not quiet, **options)[0]
 
-    with report_cuts_once(quiet):          # each message once, not at every solve
+    with report_cuts_once(quiet, detail):  # each message once, not at every solve
         results = [one(p) for p in (members or [params])]
 
     written = []

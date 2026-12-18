@@ -14,7 +14,7 @@ $ ashdisperse -p hekla.toml -m gfs-archive -d "2024-05-03 12:00" -o out
 As in `ad.run` and the Fortran code, the file's `[met]` and `[run]` sections
 are used ({doc}`parameters`), and the options override them: `-m`, `-f` and
 `-d` its `[met]` keys, and `--min-load`, `--load-error`, `--contour-tol`,
-`--threads`, `--raster` and `--raster-resolution` its `[run]` keys. With
+`--threads`, `--raster`, `--raster-resolution` and `--detail` its `[run]` keys. With
 `[[ensemble]]` every member is solved, and the files of each end in `_m001`,
 `_m002` and so on. Without a parameter file it asks for the parameters, and
 without `[met]` or `-m` for the met data. A setting that does not work is
@@ -35,8 +35,8 @@ Python parameter file and command line run unchanged:
 
 - `FILE` or `-p`, `-m local|netcdf|profile`, `-f`, `-d`, `--min-load`,
   `--contour-tol`, `--load-error`, `--interest-extent`, `--interest-radius`,
-  `--threads`, `-o`, `--name`, `--raster`, `--raster-resolution` and
-  `--no-timer`.
+  `--threads`, `-o`, `--name`, `--raster`, `--raster-resolution`,
+  `--no-timer` and `--detail`.
 
 It also has its own options:
 

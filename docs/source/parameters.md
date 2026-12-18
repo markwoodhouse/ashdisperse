@@ -196,6 +196,7 @@ directory.
 | `min_load` | | resolve this contour (kg/m²) of the total load with `resolve_load`, instead of solving once |
 | `load_error`, `contour_tol`, `contour_tol_rel`, `max_N_log2`, `max_memory_GB` | as `resolve_load`'s | its other settings |
 | `threads` | all | the number of threads |
+| `detail` | false | also print `resolve_load`'s estimates and self-checks, and each class's emission that the area of interest leaves out (`verbose="detail"`) |
 
 Each `[[ensemble]]` table is one member: the parameters above with any of
 `MER`, `duration`, `proportion`, `lower`, `upper`, `profile` and `Suzuki_k`

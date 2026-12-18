@@ -101,6 +101,9 @@ found again.
     not be checked (at `max_N_log2`), the same line was printed again.
   - The Fortran port prints the same lines (its `detail` flag is
     `verbose="detail"`).
+  - `--detail` on both command lines, or `[run] detail = true` in the
+    parameter file (`ad.run` and the Fortran code), prints the detailed
+    output.
   - The resolution-limit and wrap-around warnings say what is wrong and what
     to raise in plain words; the wrap-around warning lists the five classes
     with most load at the edge.

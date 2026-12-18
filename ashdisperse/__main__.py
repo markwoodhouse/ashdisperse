@@ -88,6 +88,9 @@ def _parser() -> argparse.ArgumentParser:
     o.add_argument("--save-result", action="store_true",
                    help="write the result as NetCDF (reload with ashdisperse.load_result)")
     o.add_argument("--no-timer", dest="timer", action="store_false", help="do not print solve times")
+    o.add_argument("--detail", action="store_true",
+                   help="also print resolve_load's estimates and self-checks, and each class's emission "
+                        "that the area of interest leaves out (default: [run] detail)")
     return p
 
 
@@ -165,6 +168,8 @@ def _sections(args: argparse.Namespace) -> tuple[dict, str]:
     for key in ("load_error", "contour_tol"):
         if getattr(args, key) is not None and not run_set.get("min_load"):
             raise ValueError(f"--{key.replace('_', '-')} needs --min-load or [run] min_load")
+    if args.detail:
+        run_set["detail"] = True
     if args.raster is not None:
         raster = pathlib.Path(args.raster)
         run_set["raster_output"] = str(args.out / raster if raster.name == args.raster else raster)

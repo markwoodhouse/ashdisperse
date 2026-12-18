@@ -278,7 +278,7 @@ _FILE_KEYS = {
     "met": {"source", "file", "datetime", "latitude", "longitude", "surface_file"},
     "run": {"threads", "output", "physical_output", "levels", "met_profile_output", "xScale", "yScale",
             "raster_output", "raster_resolution", "raster_extent", "gpu", "min_load", "load_error",
-            "contour_tol", "contour_tol_rel", "max_N_log2", "max_memory_GB"},
+            "contour_tol", "contour_tol_rel", "max_N_log2", "max_memory_GB", "detail"},
     "ensemble": {"MER", "duration", "proportion", "lower", "upper", "profile", "Suzuki_k"},
 }
 # Options that have been removed: ignored without a warning, so that older

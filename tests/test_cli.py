@@ -77,6 +77,36 @@ def test_file_met_and_run_sections(tmp_path, monkeypatch, capsys):
         main(["f.toml", "-p", "f.toml"])
 
 
+def test_detail_from_the_command_line_or_the_file(tmp_path, monkeypatch):
+    # --detail sets [run] detail, which asks resolve_load for verbose="detail"
+    # (quiet wins); the file's key alone does the same, without a warning
+    import warnings
+    import ashdisperse.runfile as rf
+    from ashdisperse.__main__ import _parser, _sections
+    from test_run import BASE
+    met = '[met]\nsource = "netcdf"\nfile = "x.nc"\ndatetime = "2024-05-03 12:00"\n'
+    (tmp_path / "f.toml").write_text(BASE + met + "[run]\nmin_load = 0.1\n")
+    (tmp_path / "g.toml").write_text(BASE + met + "[run]\nmin_load = 0.1\ndetail = true\n")
+    seen = {}
+    monkeypatch.setattr(rf, "_met", lambda *a, **k: None)
+    monkeypatch.setattr(rf, "resolve_load", lambda p, met, min_load, **k: (seen.update(k), [None])[1])
+    for argv in ([str(tmp_path / "f.toml"), "--detail"], [str(tmp_path / "g.toml")]):
+        args = _parser().parse_args(argv)
+        args.parameters = args.file
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            paramset, _ = _sections(args)
+            assert paramset["run"]["detail"] is True
+            rf.run_sections(paramset, argv[0])
+        assert seen["verbose"] == "detail"
+        rf.run_sections(paramset, argv[0], quiet=True)
+        assert seen["verbose"] is False
+    args = _parser().parse_args([str(tmp_path / "f.toml")])
+    args.parameters = args.file
+    rf.run_sections(_sections(args)[0], "f.toml")
+    assert seen["verbose"] is True
+
+
 def test_help_prints_only_help(capsys):
     with pytest.raises(SystemExit) as e:
         main(["--help"])
