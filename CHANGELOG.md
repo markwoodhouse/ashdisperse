@@ -11,11 +11,15 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.10.0] - 2026-12-19
 
 A banded solver of the vertical equations, the Fortran code's, makes solves
 19 to 30 times faster. Sessions start in seconds: the compiled code is now
 found again.
+
+The met profiles follow the data, and a `Kappa_v_model` the model, to the
+solver's accuracy by default, as in the Fortran code. The solution above
+the plume top is accurate to `epsilon`.
 
 ### Added
 - **`exceedance` reads raster files one at a time, and scales members.** It
@@ -255,85 +259,6 @@ found again.
   read the classes themselves, now that they are ordinary Python classes.
 - Docs: how the elements are solved, the agreement with the Fortran code and
   the solve times of both.
-
-### Removed
-- The old forms `update_parameters(params, met, ...)` and
-  `refine(result, parameters, met_data)`, deprecated in 0.9.0: every
-  setting of `update_parameters` is by keyword, and `refine` takes
-  `(parameters, met_data, previous)`. The old `refine` order is refused
-  with a message saying so.
-
-### Fixed
-- Loading met data no longer warns, hundreds of times in a session, that
-  units are stripped (`UnitStrippedWarning`): the heights derived from
-  geopotential are kept as plain values in m, and the profiles are taken
-  with their units directly. The profiles are the same, bit for bit.
-- A `Kappa_v_model` with a zero `mixing_length` or `blh` is refused before
-  the model is evaluated with it (a division by zero first).
-- **The winds are turned from true north to the grid north of the vent's UTM
-  zone.** Before, the deposit was turned about the vent by the angle between
-  them: 0.9° for Ruapehu, 1.2° for Hekla, at most 3°. Its shape does not
-  change, but the load at a place near the edge of a narrow deposit can: at
-  Akureyri, in the Hekla example, from 0.47 to 0.70 kg/m². Results keep the
-  angle (`result.grid_north`), and `refine` solves all the modes of an older
-  result again. The Fortran code has the same change.
-- Collocation solves (`banded = false`) took minutes instead of seconds if
-  something had loaded scipy's linear algebra before `ashdisperse` was
-  imported: OpenBLAS or MKL then used all the CPUs in each of the solver's
-  threads. A solve now gives them one thread, and restores their number
-  after it. This needs `threadpoolctl`, a new dependency.
-- Proportions that sum to one but for rounding, such as twenty of 0.05, are
-  no longer rejected.
-- `update_parameters`:
-  - `emissions=[{..., "profile": 1}]` gives a uniform profile; `profile` was
-    ignored, and every profile was a Suzuki one;
-  - `PlumeHeight` also moves the top of the emission profiles that reach the
-    plume top. They kept the old height: a higher plume had no emission at
-    its top, without a word, and a lower one could not be solved.
-- `[output]`:
-  - the heights end at `stop`. When it was not a whole number of steps from
-    `start` they went past it: 0 to 10,500 m every 1,000 m ended at 11,000 m,
-    and now ends at 10,000 and 10,500 m;
-  - `start` = `stop` keeps that height; it kept the ground;
-  - `step` = 0 with `stop` > `start` gives a clear error, not a
-    `ZeroDivisionError`.
-
-  The Fortran code has the same heights. Result files written before keep
-  the heights that they were solved at.
-- `load_parameters` warns if `[source] utmcode` is not the vent's UTM zone. It
-  was replaced by the vent's zone without a word, as in the Fortran code.
-- `config.set_num_threads` with more threads than there are uses all of them,
-  not all but one, and respects `NUMBA_NUM_THREADS`.
-- The standard atmosphere of the met prompts asks for a uniform wind; it had
-  none, and could not be solved. Met data without a wind give a clear error.
-- `MetRepo.retrieve` works again; it failed for every file since the met
-  reader was rewritten. Also:
-  - it could draw a month that has no file, and never 29 February; a list of
-    `days` lost its last ones in the shorter months;
-  - `method="sequential"` gives the first times; it failed.
-- `plot_windroses` works without a `col`, its default, and shows its `title`.
-  Between met levels it interpolates the wind's components, not its direction,
-  which was wrong across north.
-- GIS files in degrees or web Mercator of a deposit that crosses 180°
-  longitude: they are in one piece, past 180. They went around the world, with
-  the deposit at either end. Map tiles are drawn across 180° too.
-- `result.contours`: a value equal to a level is in the band that starts there,
-  not in the one below.
-- `load_met_from_repodf` takes the profile with the given index label; it
-  took the one at that position.
-- `initialize` raises an error if a step fails. It printed a message and then
-  reported success.
-- `--raster` with a path, such as `rasters/load.nc`, writes there. The folder
-  was dropped. A bare file name is written in the `--out` directory, as
-  before.
-
-## [0.10.0] - 2026-12-15
-
-The met profiles follow the data, and a `Kappa_v_model` the model, to the
-solver's accuracy by default, as in the Fortran code. The solution above
-the plume top is accurate to `epsilon`.
-
-### Changed
 - **Elements above the plume top, with a decay condition at the top of the
   column**, replace the mapped upper domain (as in the Fortran code):
   - each grain class has elements above the plume top to where its mean
@@ -432,6 +357,77 @@ the plume top is accurate to `epsilon`.
 - `VelocityContainer` records the tolerance in `fit_tol`.
   `profile_partition` takes the tolerance and returns whether the profiles
   fitted in `MAX_ELEMENTS` pieces; `choose_partition` loosens it.
+
+### Removed
+- The old forms `update_parameters(params, met, ...)` and
+  `refine(result, parameters, met_data)`, deprecated in 0.9.0: every
+  setting of `update_parameters` is by keyword, and `refine` takes
+  `(parameters, met_data, previous)`. The old `refine` order is refused
+  with a message saying so.
+
+### Fixed
+- Loading met data no longer warns, hundreds of times in a session, that
+  units are stripped (`UnitStrippedWarning`): the heights derived from
+  geopotential are kept as plain values in m, and the profiles are taken
+  with their units directly. The profiles are the same, bit for bit.
+- A `Kappa_v_model` with a zero `mixing_length` or `blh` is refused before
+  the model is evaluated with it (a division by zero first).
+- **The winds are turned from true north to the grid north of the vent's UTM
+  zone.** Before, the deposit was turned about the vent by the angle between
+  them: 0.9° for Ruapehu, 1.2° for Hekla, at most 3°. Its shape does not
+  change, but the load at a place near the edge of a narrow deposit can: at
+  Akureyri, in the Hekla example, from 0.47 to 0.70 kg/m². Results keep the
+  angle (`result.grid_north`), and `refine` solves all the modes of an older
+  result again. The Fortran code has the same change.
+- Collocation solves (`banded = false`) took minutes instead of seconds if
+  something had loaded scipy's linear algebra before `ashdisperse` was
+  imported: OpenBLAS or MKL then used all the CPUs in each of the solver's
+  threads. A solve now gives them one thread, and restores their number
+  after it. This needs `threadpoolctl`, a new dependency.
+- Proportions that sum to one but for rounding, such as twenty of 0.05, are
+  no longer rejected.
+- `update_parameters`:
+  - `emissions=[{..., "profile": 1}]` gives a uniform profile; `profile` was
+    ignored, and every profile was a Suzuki one;
+  - `PlumeHeight` also moves the top of the emission profiles that reach the
+    plume top. They kept the old height: a higher plume had no emission at
+    its top, without a word, and a lower one could not be solved.
+- `[output]`:
+  - the heights end at `stop`. When it was not a whole number of steps from
+    `start` they went past it: 0 to 10,500 m every 1,000 m ended at 11,000 m,
+    and now ends at 10,000 and 10,500 m;
+  - `start` = `stop` keeps that height; it kept the ground;
+  - `step` = 0 with `stop` > `start` gives a clear error, not a
+    `ZeroDivisionError`.
+
+  The Fortran code has the same heights. Result files written before keep
+  the heights that they were solved at.
+- `load_parameters` warns if `[source] utmcode` is not the vent's UTM zone. It
+  was replaced by the vent's zone without a word, as in the Fortran code.
+- `config.set_num_threads` with more threads than there are uses all of them,
+  not all but one, and respects `NUMBA_NUM_THREADS`.
+- The standard atmosphere of the met prompts asks for a uniform wind; it had
+  none, and could not be solved. Met data without a wind give a clear error.
+- `MetRepo.retrieve` works again; it failed for every file since the met
+  reader was rewritten. Also:
+  - it could draw a month that has no file, and never 29 February; a list of
+    `days` lost its last ones in the shorter months;
+  - `method="sequential"` gives the first times; it failed.
+- `plot_windroses` works without a `col`, its default, and shows its `title`.
+  Between met levels it interpolates the wind's components, not its direction,
+  which was wrong across north.
+- GIS files in degrees or web Mercator of a deposit that crosses 180°
+  longitude: they are in one piece, past 180. They went around the world, with
+  the deposit at either end. Map tiles are drawn across 180° too.
+- `result.contours`: a value equal to a level is in the band that starts there,
+  not in the one below.
+- `load_met_from_repodf` takes the profile with the given index label; it
+  took the one at that position.
+- `initialize` raises an error if a step fails. It printed a message and then
+  reported success.
+- `--raster` with a path, such as `rasters/load.nc`, writes there. The folder
+  was dropped. A bare file name is written in the `--out` directory, as
+  before.
 
 ## [0.9.8] - 2026-12-16
 

@@ -10,7 +10,11 @@ Chebyshev spectral elements in the vertical), so that it can run hazard
 ensembles of thousands of members.
 
 A Fortran port of the solver, with an optional GPU solver, reads the same
-parameter files and met data and writes results this package reads.
+parameter files and met data and writes results this package reads.  From
+0.10.0 the two codes share their MAJOR.MINOR version: both are raised when the
+parameter files, the result files or the results change, so a Python 0.10.x
+reads and writes the same files, and gives the same results, as a Fortran
+0.10.x.  The PATCH number of each is its own.
 
 The documentation is in ``docs/`` (build it with ``make -C docs html``;
 ``.readthedocs.yaml`` configures Read the Docs), and examples are in

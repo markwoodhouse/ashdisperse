@@ -6,6 +6,11 @@ plotting or interactive input: it reads the same parameter files and met
 data as the Python package, and writes NetCDF files that the Python package
 reads. Use it for large ensembles.
 
+From 0.10.0 the two codes share their MAJOR.MINOR version: both are raised
+when the parameter files, the result files or the results change, so a
+Python 0.10.x and a Fortran 0.10.x read and write the same files and give
+the same results. The PATCH number of each is its own.
+
 ## Build
 
 It needs gfortran (with OpenMP), OpenBLAS, NetCDF-Fortran and FFTW3. On
